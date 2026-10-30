@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Fix the brightness slider staying unavailable on macOS when a monitor was not answering DDC at discovery; the app retries for about two minutes. Windows is pending.
+
 ## 0.1.5 - 2026-10-29
 
 ### Added

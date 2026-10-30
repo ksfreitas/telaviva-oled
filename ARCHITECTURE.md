@@ -51,7 +51,7 @@ The following are intended responsibility boundaries within one application, not
 
 ### Manual monitor controls
 
-The user selects an external monitor and adjusts its brightness or volume. The application uses the corresponding DDC capability when available. Discovery, unsupported-capability reporting, retry limits, and connection behavior require design and hardware validation. The retry budget is decided (3 attempts per primitive, 0.2 s then 1.0 s) and applies on both platforms; hardware validation is pending. On both platforms, drafts, coalescing and the DDC retry for these controls run on the core controls handle (see [Controls handle](#controls-handle)). Brightness and volume values are stored as whole raw units (see [External monitor reconnect restore and whole-unit manual values](#external-monitor-reconnect-restore-and-whole-unit-manual-values--2026-10-21)).
+The user selects an external monitor and adjusts its brightness or volume. The application uses the corresponding DDC capability when available. Discovery, unsupported-capability reporting, retry limits, and connection behavior require design and hardware validation. The retry budget is decided (3 attempts per primitive, 0.2 s then 1.0 s) and applies on both platforms; hardware validation is pending. The macOS shell also retries a failed initial brightness read on a bounded schedule of 2 to 60 seconds, about two minutes in total ([ADR 0044](adr/0044-retry-failed-initial-brightness-read.md)); Windows is pending. On both platforms, drafts, coalescing and the DDC retry for these controls run on the core controls handle (see [Controls handle](#controls-handle)). Brightness and volume values are stored as whole raw units (see [External monitor reconnect restore and whole-unit manual values](#external-monitor-reconnect-restore-and-whole-unit-manual-values--2026-10-21)).
 
 ### Presence protection
 
@@ -272,6 +272,7 @@ Status: the Windows code is in the repository and covered by automated tests. Wi
 - [ADR-0032](adr/0032-reopen-ddc-ports-after-topology-change.md): Reopen DDC ports after a topology change or a failed attempt instead of keeping the first transport, without reporting the monitor to the core again (Accepted)
 - [ADR-0033](adr/0033-wait-for-ddc-readiness-after-wake.md): Wait up to 30 s for DDC to answer after a display wakes, retrying transient failures every 2 s without using up the per-primitive attempts, in the shared controls dispatcher (Accepted)
 - [ADR-0034](adr/0034-local-diagnostic-logs.md): Keep always-on local diagnostic logs of brightness decisions and DDC attempts, with monitors as hashed ids, through a bounded core ring drained by `tv_diagnostics_drain`, the macOS unified log and a rotating Windows file (Accepted)
+- [ADR-0044](adr/0044-retry-failed-initial-brightness-read.md): Retry a failed initial brightness read of a monitor on a bounded schedule (2, 5, 10, 30 and 60 s) and resubmit the discovery when it succeeds; implemented on macOS, Windows pending (Accepted)
 
 ## About screen and update check — 2026-10-17
 

@@ -234,6 +234,25 @@ fn dim_survives_an_unsupported_rediscovery_and_is_restored_by_a_later_supported_
     assert_eq!(s["monitors"][0]["brightness"]["raw"].as_f64(), Some(45.0));
 }
 
+// A monitor first seen with a failed brightness read is unsupported. A later supported report for
+// the same id makes the slider usable, and each discovery opens a newer connection generation.
+#[test]
+fn unsupported_brightness_becomes_supported_after_second_discovery_and_exposes_the_slider_state() {
+    let mut core = Core::new(CoreOptions::default()).unwrap();
+    let s = discover_monitor_as(&mut core, "m1", "stable", false, json!(null));
+    assert_eq!(s["monitors"][0]["brightness"]["supported"], false);
+    assert_eq!(s["monitors"][0]["brightness"]["status"], "unsupported");
+    let first_generation = monitor_generation(&s, "m1").as_u64().unwrap();
+    let s = discover_monitor(&mut core, "m1", json!(40));
+    assert_eq!(s["monitors"][0]["brightness"]["supported"], true);
+    assert_eq!(s["monitors"][0]["brightness"]["status"], "ready");
+    assert_eq!(s["monitors"][0]["brightness"]["raw"].as_f64(), Some(40.0));
+    assert!(s["monitors"][0]["brightness"]["normalized"]
+        .as_f64()
+        .is_some());
+    assert!(monitor_generation(&s, "m1").as_u64().unwrap() > first_generation);
+}
+
 #[test]
 fn monitor_never_dimmed_and_rediscovered_at_the_same_level_gets_no_action() {
     let mut core = Core::new(CoreOptions::default()).unwrap();

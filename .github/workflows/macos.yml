@@ -63,6 +63,8 @@ jobs:
         run: tools/tests/test-builtin-auto-brightness-owner.sh
       - name: Test DDC transactions
         run: tools/tests/test-ddc-transaction.sh
+      - name: Test brightness recovery policy
+        run: tools/tests/test-brightness-recovery.sh
       - name: Test hardware-key routing
         run: tools/tests/test-hardware-key-router.sh
       - name: Test default audio output monitor

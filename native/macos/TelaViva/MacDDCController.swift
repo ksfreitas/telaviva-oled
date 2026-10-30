@@ -24,6 +24,12 @@ final class MacDDCController {
     private var connectionGenerations: [String: UInt64] = [:]
     private var lastReportedDisplayStates: [String: ReportedDisplayState] = [:]
     private var incompleteBrightnessAtDiscovery = Set<String>()
+    // Bounded retry schedule for monitors whose initial brightness read failed.
+    private var brightnessRecovery = BrightnessRecoveryPolicy()
+    // True while one brightness recovery retry is queued on `queue`.
+    private var recoveryTimerPending = false
+    // True once the retry budget is spent, so brightness_recovery_gave_up logs once per budget.
+    private var brightnessRecoveryGaveUp = false
     private var latestSnapshotRevision: UInt64?
     private var latestMonitors: [String: CoreMonitor] = [:]
     private var stopped = false
@@ -167,6 +173,8 @@ final class MacDDCController {
     private func enumerate() {
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
+            self.brightnessRecovery.reset()
+            self.brightnessRecoveryGaveUp = false
             self.discoverDisplays(recoverInitialBrightness: true)
         }
     }
@@ -244,6 +252,8 @@ final class MacDDCController {
                        "displays": diagnosticRows]
         let previous = displays
         displays = next
+        // A monitor that went away no longer needs its brightness recovery.
+        incompleteBrightnessAtDiscovery.formIntersection(next.keys)
         for (key, old) in previous where next[key] == nil {
             if let service = old.service { Unmanaged<AnyObject>.fromOpaque(service).release() }
         }
@@ -280,8 +290,10 @@ final class MacDDCController {
             if previousTransport == nil {
                 let brightness = readVCP(transport: transport, code: 0x10)
                 let volume = readVCP(transport: transport, code: 0x62)
-                if brightness == nil, transport.service != nil {
+                if brightness == nil {
+                    // A missing service is included too: a later pass can find it and read brightness.
                     incompleteBrightnessAtDiscovery.insert(key)
+                    DiagnosticLog.ddc("brightness_recovery_pending monitor=\(DiagnosticLog.shortId(key)) service=\(transport.service != nil ? "present" : "missing")")
                 } else {
                     incompleteBrightnessAtDiscovery.remove(key)
                 }
@@ -301,6 +313,7 @@ final class MacDDCController {
         refreshDisplayStatesOnQueue(recoverInitialBrightness: recoverInitialBrightness)
         publishDisconnectedDisplays(Set(displays.keys))
         publishHardwareKeyDisplays()
+        scheduleBrightnessRecoveryIfNeeded()
     }
 
     private func setAllDisplaysAsleep() {
@@ -317,6 +330,8 @@ final class MacDDCController {
     private func refreshDisplayStates() {
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
+            self.brightnessRecovery.reset()
+            self.brightnessRecoveryGaveUp = false
             self.discoverDisplays(recoverInitialBrightness: true)
         }
     }
@@ -328,6 +343,7 @@ final class MacDDCController {
                let brightness = readVCP(transport: transport, code: 0x10) {
                 let volume = readVCP(transport: transport, code: 0x62)
                 incompleteBrightnessAtDiscovery.remove(monitorID)
+                DiagnosticLog.ddc("brightness_recovered monitor=\(DiagnosticLog.shortId(monitorID)) brightness=\(brightnessSummary(brightness))")
                 // Initial discovery happened while the display was asleep, so
                 // there was no trustworthy baseline. Rebuild this one monitor
                 // from a fresh physical read before reporting it awake.
@@ -343,6 +359,32 @@ final class MacDDCController {
                 ]])
             }
             reportDisplayState(monitorID, state: state)
+        }
+    }
+
+    /// Retries the initial brightness read of monitors that failed it, on a bounded schedule.
+    private func scheduleBrightnessRecoveryIfNeeded() {
+        if incompleteBrightnessAtDiscovery.isEmpty {
+            brightnessRecovery.reset()
+            brightnessRecoveryGaveUp = false
+            return
+        }
+        guard !recoveryTimerPending, !stopped else { return }
+        guard let delay = brightnessRecovery.nextDelay() else {
+            if !brightnessRecoveryGaveUp {
+                brightnessRecoveryGaveUp = true
+                DiagnosticLog.ddc("brightness_recovery_gave_up monitors=\(incompleteBrightnessAtDiscovery.count)")
+            }
+            return
+        }
+        recoveryTimerPending = true
+        let attempt = brightnessRecovery.attempt
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.recoveryTimerPending = false
+            guard !self.stopped else { return }
+            DiagnosticLog.ddc("brightness_recovery_attempt n=\(attempt) after=\(delay)s")
+            self.discoverDisplays(recoverInitialBrightness: true)
         }
     }
 

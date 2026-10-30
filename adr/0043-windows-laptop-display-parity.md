@@ -22,7 +22,7 @@ Bring every handoff item to the Windows shell, with the handoff's proposed optio
 
 ## Alternatives
 
-- Not implemented because the handoff marks them as undecided: the wake re-read of a known monitor that was discovered with brightness unsupported (7.6 d), in-place rediscovery (7.6 e) and the adaptive give-up of calibration recovery (7.5 item 6: delete the record and show a notice, or keep blocking).
+- Not implemented because the handoff marks them as undecided: the wake re-read of a known monitor that was discovered with brightness unsupported (7.6 d), in-place rediscovery (7.6 e) and the adaptive give-up of calibration recovery (7.5 item 6: delete the record and show a notice, or keep blocking). Item 7.6 d is decided in [ADR 0044](0044-retry-failed-initial-brightness-read.md): implemented on macOS only, still pending on Windows.
 - `lock-macos-settings-window-size` is scoped to macOS by the owner and is not part of this work.
 - Routing the built-in screen through the DDC monitor path was already rejected in ADR 0035, and the Windows shell keeps the panel out of the core `monitors` map.
 
