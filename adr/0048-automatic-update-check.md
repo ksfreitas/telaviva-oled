@@ -38,7 +38,7 @@ The owner wants the app to look for a new release by itself, with one switch to 
 ## Consequences
 
 - Privacy, in plain words: while the app runs with the switch on, GitHub can see the client IP address in at most one request every 6 hours. That is at most four requests in any 24 hours, with or without launch at login, because the attempt time is kept across launches. Nothing else is sent. The app cannot avoid sending the IP address, because the connection needs it.
-- Consent of existing users: a user who upgrades from 0.1.6 has no stored value, so the check turns on for them. Version 0.1.6 told users that the app contacts GitHub only from the About page. The CHANGELOG entry for this change says so and says where to turn the check off.
+- Consent of existing users: a user who upgrades from 0.1.5 has no stored value, so the check turns on for them. Version 0.1.5 told users that the app contacts GitHub only from the About page. The CHANGELOG entry for this change says so and says where to turn the check off.
 - The 30 second throttle of "Check now" counts an automatic attempt too, because an automatic attempt runs through the same shared update checker, which stamps its own in-memory attempt time. That time is separate from the stored `lastUpdateAttempt`.
 - A due automatic attempt always sends a request unless one is running or one started less than 30 seconds ago; it does not reuse a result that settled less than 6 hours ago, so the interval between background requests stays 6 hours.
 - An available update is seen only after the user opens About. The menu bar and the tray show nothing.

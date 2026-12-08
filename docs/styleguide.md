@@ -129,13 +129,13 @@ The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape 
   - Keyboard: "Keyboard controls" (the routing switch, its status line, and stepper rows for the brightness and volume key steps, 1 to 15 pt). A "Permissions" section, with Accessibility and Input Monitoring rows, appears only while routing is on.
   - Automatic brightness: the follow switch with its help and, when unavailable, the reason. "External monitors" lists each monitor with its follow status line (Calibrated, Not calibrated and so on). A monitor that can be calibrated also shows its calibration points, with Calibrate and Remove, and an add row with a stepper row in percent. Calibration runs in a sheet with a slider.
   - Advanced: "Camera" (the camera picker, the camera status line, the Keep camera on switch with its help and warning, and the camera help) and "Inference device" (the device picker, its help, the In use or not-decided line, and the notice when the chosen device is unavailable or failed).
-  - About: a centered identity block (the 96 pt app icon, the name in 22 pt bold, the version and the copyright line); "Updates" (a switch, "Check for updates automatically", as its first row, with its help as a caption under it; then a status line, "Last checked: {0}", "Check now" and, when an update is available, "Open release page"); and "About" (the rows "Third-party components" with "Licenses…" and "Project site" with "Open").
+  - About: a centered identity block (the 96 pt app icon, the name in 22 pt bold, the version and the copyright line); "Updates" (a switch, "Check for updates automatically", as its first row, with its help as a caption under it; then a status line, "Last checked: {0}", "Check now" and, when an update is available, "Open release page"); and "About" (the rows "Third-party components" with "Licenses…", which opens a sheet with the notices, and "Project site" with "Open").
 
 ## Copy rules
 
 - Use sentence case for labels, headings, buttons and status text: "Keep awake", "Automatic brightness".
 - Every string exists in en-US and pt-BR with the same meaning; the two key sets in `Localization.swift` match. The pt-BR wording from the board is used as written.
-- A button that opens a window, panel, sheet or list inside the app, or that needs more input, ends with an ellipsis (the single character …, not three dots): "TelaViva Settings…". A button that hands off to another app or to System Settings uses a plain verb without an ellipsis: "Open Settings", "Open", "Open release page". The one exception in the code is "Licenses…", which reveals the bundled notices folder in Finder and keeps its ellipsis.
+- A button that opens a window, panel, sheet or list inside the app, or that needs more input, ends with an ellipsis (the single character …, not three dots): "TelaViva Settings…". A button that hands off to another app or to System Settings uses a plain verb without an ellipsis: "Open Settings", "Open", "Open release page". "Licenses…" opens a sheet inside the app, so it follows this rule too.
 - Units follow the number as a suffix: "5 s", "10 pt", "40%".
 - Status text states the fact: "Granted", "Not granted", "Calibrated", "Last checked: {0}".
 
@@ -191,6 +191,7 @@ The macOS column names the Swift types. The Windows column is pending for every 
 | Sidebar tile colors | `SettingsTab.tileColor`, drawn by `SettingsSidebarTile` | Pending |
 | Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Pending |
 | Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Pending |
+| Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Pending |
 
 ## How to add or change a screen
 

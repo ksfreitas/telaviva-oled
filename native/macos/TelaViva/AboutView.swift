@@ -14,6 +14,8 @@ struct AboutView: View {
     let autoUpdate: AutoUpdateScheduler
     /// Mirrors the saved preference while the page is open.
     @State private var autoCheck = true
+    /// Presents the third-party notices sheet.
+    @State private var showNotices = false
 
     /// Reads the stored preference up front, so the switch does not show ON for a first frame when it is OFF.
     init(installedVersion: String, locale: String, checker: UpdateChecker, autoUpdate: AutoUpdateScheduler) {
@@ -79,10 +81,9 @@ struct AboutView: View {
                     }
                     Spacer(minLength: 0)
                     Button(string("about.thirdParty.licenses")) {
-                        guard let folder = licensesFolder else { return }
-                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                        showNotices = true
                     }
-                    .disabled(licensesFolder == nil)
+                    .accessibilityHint(string("about.thirdParty.hint"))
                 }
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -105,6 +106,9 @@ struct AboutView: View {
             autoCheck = autoUpdate.isEnabled
         }
         .onChange(of: autoCheck) { _, new in autoUpdate.isEnabled = new }
+        .sheet(isPresented: $showNotices) {
+            ThirdPartyNoticesSheet(locale: locale)
+        }
     }
 
     private func string(_ key: String) -> String {
@@ -122,13 +126,6 @@ struct AboutView: View {
     /// The project address without its scheme, for display (github.com/owner/repo).
     private static var projectDisplay: String {
         (AboutView.projectURL.host ?? "") + AboutView.projectURL.path
-    }
-
-    /// The bundled third-party notices folder, or nil when it is not in the app bundle.
-    private var licensesFolder: URL? {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("ThirdPartyLicenses"),
-              FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
     }
 
     /// Time of the last settled check in the app locale, relative to today where that reads naturally; nil before any settled check.

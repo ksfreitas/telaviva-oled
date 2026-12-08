@@ -66,7 +66,7 @@ Wire the scheduler into app start on macOS, add the switch to the About page wit
 
 - Create `adr/0048-automatic-update-check.md` following ADR 0026's layout: context (the About-only check is rarely seen), decision (automatic check on by default, one switch, 6 h, persisted attempt, silent failure, same request as ADR 0026, shell-stored preference, About-open and "Check now" unchanged), alternatives rejected (core `settings.json` key: older builds quarantine the file; opt-in: users never learn of updates; polling every hour: more requests for no gain; auto download or install: out of scope and against ADR 0026; a notification or badge: not in Vitalis, left for a later ADR), consequences.
 - State the privacy consequence in plain words: while the app runs with the switch on, GitHub sees the client IP address in at most one request every 6 hours, and the app cannot avoid that. With launch at login that is up to four requests a day. Nothing else is sent.
-- State the consent point: users upgrading from 0.1.6 have no stored value, so the check turns on for them. The CHANGELOG entry says so and where to turn it off.
+- State the consent point: users upgrading from 0.1.5 have no stored value, so the check turns on for them. The CHANGELOG entry says so and where to turn it off.
 - Add one amendment line to ADR 0026 (`Amended by ADR 0048: the check also runs automatically`) without rewriting its text; keep the `Rejected` bullet and mark it superseded.
 
 ### 2. Pure policy and preferences (macOS)
@@ -136,7 +136,7 @@ Run everything below, then open the built app and check the About page by hand.
 
 ## Acceptance Criteria
 
-- A fresh install, and an upgrade from 0.1.6, check for an update at launch and at most once every 6 hours afterwards, with no user action.
+- A fresh install, and an upgrade from 0.1.5, check for an update at launch and at most once every 6 hours afterwards, with no user action.
 - The About page has a switch, on by default, labeled in en-US and pt-BR; turning it off stops new background requests immediately; one already in flight finishes; the switch survives a restart.
 - At most one request per 6 hours leaves the app in the background, verified by the unit tests and by the system log, and it is the same request as before (GET `releases/latest`, `User-Agent: TelaVivaOLED/<version>`, no identifier).
 - Opening About and "Check now" behave exactly as before.
@@ -167,7 +167,7 @@ Typecheck every app source with `swiftc -typecheck` as `packaging/macos/build-ap
 
 1. **Windows now or later?** AGENTS.md asks for both platforms in the same change unless the owner scopes one, and Vitalis shipped macOS only. Default: this plan covers both, macOS is implemented now and the Windows step 7 stays open for the owner, as in the previous macOS 27 task. **Decided by the owner:** macOS only in this change; the Windows checks stay open for later.
 2. **Visible signal beyond About.** Vitalis shows the result only in About. Default: the same here; a badge, menu item or notification would need its own decision. Without one, a user still sees an available update only after opening About.
-3. **Existing users become opted in.** The default is `true` for anyone with no stored value, including users of 0.1.6, who were told the app contacts GitHub only from About. Default: accept it, record it in ADR 0048 and the changelog (Vitalis did the same).
+3. **Existing users become opted in.** The default is `true` for anyone with no stored value, including users of 0.1.5, who were told the app contacts GitHub only from About. Default: accept it, record it in ADR 0048 and the changelog (Vitalis did the same).
 4. **Switch off and About.** Opening About still checks once with the switch off, as ADR 0026 says. Default: keep, because it is an explicit user action; say so in the help text of the docs.
 
 ## Implementation Status
@@ -193,4 +193,4 @@ Typecheck every app source with `swiftc -typecheck` as `packaging/macos/build-ap
 - Hourly polling was avoided on purpose: one one-shot timer per attempt keeps wakeups at about four a day, in line with the low-CPU, low-battery guidance in AGENTS.md.
 - Vitalis writes `lastUpdateAttempt` even when no repository is configured; TelaViva always has one (`ksfreitas/telaviva-oled`), so this does not apply.
 - Vitalis's stale points to avoid copying: its user guide still said the check runs only from About, and a test named `...KeepsItOffByDefault` used the in-memory store while the real default was on. Name tests after what they assert and update every document in the same change.
-- No release is created by this feature; the version bump and the `v0.1.6` tag are separate steps.
+- The feature ships in 0.1.6, together with the macOS 27 design; the release is a separate step.

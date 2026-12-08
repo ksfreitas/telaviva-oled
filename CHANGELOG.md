@@ -2,15 +2,12 @@
 
 ## Unreleased
 
-### Added
-
-- The macOS app also checks for a newer release by itself, at launch if a check is due and then at most once every 6 hours while it runs. The check is on by default, so users upgrading from 0.1.6 get it too; turn it off with "Check for updates automatically" in Settings > About. It is the same anonymous GET to the GitHub releases API as before: it sends no identifier, only the app version in the `User-Agent` header, and downloads nothing. GitHub sees your IP address in at most one such request every 6 hours. The result appears only in About, with no notification. Windows is pending.
-
 ## 0.1.6 - 2026-12-08
 
 ### Added
 
 - The macOS visual language is written down in `docs/styleguide.md`, and ADR 0046 records the decisions behind it.
+- The macOS app also checks for a newer release by itself, at launch if a check is due and then at most once every 6 hours while it runs. The check is on by default, so users upgrading from 0.1.5 get it too; turn it off with "Check for updates automatically" in Settings > About. It is the same anonymous GET to the GitHub releases API as before: it sends no identifier, only the app version in the `User-Agent` header, and downloads nothing. GitHub sees your IP address in at most one such request every 6 hours. The result appears only in About, with no notification. Windows is pending.
 
 ### Changed
 
@@ -22,6 +19,7 @@
 
 - Fix the brightness slider staying unavailable on macOS when a monitor was not answering DDC at discovery; the app retries for about two minutes. Windows is pending.
 - macOS: a monitor keeps its calibration and per-monitor settings after lock, wake and reconnect; the monitor id no longer contains the connector location or the EDID UUID. Calibrations and per-monitor settings saved before this change are not carried over and need one new calibration. Hardware checks are pending.
+- macOS: **Licenses…** in the About page opens a window with the license notices inside the app. It used to reveal the notices folder in Finder, which opened the parent folder with the folder only highlighted and looked empty. Windows is unchanged.
 
 ## 0.1.5 - 2026-10-29
 
