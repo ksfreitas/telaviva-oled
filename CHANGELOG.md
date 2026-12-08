@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.6 - 2026-12-08
+
 ### Added
 
 - The macOS visual language is written down in `docs/styleguide.md`, and ADR 0046 records the decisions behind it.
