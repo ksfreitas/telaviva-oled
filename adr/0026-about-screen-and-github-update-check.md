@@ -50,3 +50,7 @@ Neither shell showed the installed version, the project address or the credits, 
 ## Amendment 2026-10-18: macOS About entry point
 
 At the owner's request, remove the About button from the macOS menu-bar popup. The About page remains in Settings > About. Windows retains its Settings page and tray right-click menu entry. The update-check trigger, network contract and caching policy are unchanged.
+
+## Amendment 2026-12-08: automatic update check
+
+The decision that there is no check at launch, no timer and no setting is superseded by [ADR 0048](0048-automatic-update-check.md): the check also runs automatically, on by default, with one switch. The statements that nothing is persisted, that there is no background polling, and that it runs only when the About page is open or when the user presses "Check now" are superseded too: the switch and the time of the last automatic attempt are now stored in the app preferences, and the check runs from a timer. Everything else in this decision stands.

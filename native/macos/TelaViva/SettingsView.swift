@@ -9,6 +9,8 @@ struct SettingsView: View {
     /// Tab selection shared with the menus; menus set it before showing the window.
     @ObservedObject var navigation: SettingsNavigation
     let updateChecker: UpdateChecker
+    /// The automatic check's schedule and switch state; the About page shows the switch.
+    let autoUpdate: AutoUpdateScheduler
     let installedVersion: String
     var requestHardwareKeyPermission: () -> Void = {
         (NSApp.delegate as? MenuBarController)?.requestHardwareKeyPermission()
@@ -104,7 +106,7 @@ struct SettingsView: View {
         case .keyboard: keyboardTab
         case .ambient: AmbientBrightnessView(core: core, availability: ambientAvailability, calibration: calibration)
         case .advanced: advancedTab
-        case .about: AboutView(installedVersion: installedVersion, locale: locale, checker: updateChecker)
+        case .about: AboutView(installedVersion: installedVersion, locale: locale, checker: updateChecker, autoUpdate: autoUpdate)
         }
     }
 

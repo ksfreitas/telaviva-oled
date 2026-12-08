@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- The macOS app also checks for a newer release by itself, at launch if a check is due and then at most once every 6 hours while it runs. The check is on by default, so users upgrading from 0.1.6 get it too; turn it off with "Check for updates automatically" in Settings > About. It is the same anonymous GET to the GitHub releases API as before: it sends no identifier, only the app version in the `User-Agent` header, and downloads nothing. GitHub sees your IP address in at most one such request every 6 hours. The result appears only in About, with no notification. Windows is pending.
+
 ## 0.1.6 - 2026-12-08
 
 ### Added

@@ -1,7 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// About page: app identity and copyright, the on-demand update check, and the third-party notices and project site.
+/// About page: app identity and copyright, the update check and switch, and the third-party notices and project site.
+/// The page's own check runs when it opens or when Check now is pressed; `AutoUpdateScheduler` schedules the automatic background check separately, and this page only shows its result and the switch.
 struct AboutView: View {
     static let projectURL = URL(string: "https://github.com/ksfreitas/telaviva-oled")!
     static let productName = "TelaViva OLED"
@@ -9,6 +10,19 @@ struct AboutView: View {
     let installedVersion: String
     let locale: String
     @ObservedObject var checker: UpdateChecker
+    /// The automatic check's schedule; the switch below reads and writes its preference.
+    let autoUpdate: AutoUpdateScheduler
+    /// Mirrors the saved preference while the page is open.
+    @State private var autoCheck = true
+
+    /// Reads the stored preference up front, so the switch does not show ON for a first frame when it is OFF.
+    init(installedVersion: String, locale: String, checker: UpdateChecker, autoUpdate: AutoUpdateScheduler) {
+        self.installedVersion = installedVersion
+        self.locale = locale
+        _checker = ObservedObject(wrappedValue: checker)
+        self.autoUpdate = autoUpdate
+        _autoCheck = State(initialValue: autoUpdate.isEnabled)
+    }
 
     var body: some View {
         Form {
@@ -33,6 +47,10 @@ struct AboutView: View {
                 .padding(.vertical, 8)
             }
             Section(string("about.update.title")) {
+                Toggle(string("about.update.auto"), isOn: $autoCheck)
+                Text(string("about.update.autoHelp"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 HStack(alignment: .center, spacing: 12) {
                     statusBlock
                     Spacer(minLength: 0)
@@ -82,7 +100,11 @@ struct AboutView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { checker.checkIfNeeded() }
+        .onAppear {
+            checker.checkIfNeeded()
+            autoCheck = autoUpdate.isEnabled
+        }
+        .onChange(of: autoCheck) { _, new in autoUpdate.isEnabled = new }
     }
 
     private func string(_ key: String) -> String {

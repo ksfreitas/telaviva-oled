@@ -59,6 +59,8 @@ jobs:
         run: tools/tests/test-protection-brightness-draft.sh
       - name: Test update checker
         run: tools/tests/test-update-checker.sh
+      - name: Test automatic update scheduler
+        run: tools/tests/test-auto-update.sh
       - name: Test built-in brightness monitor
         run: tools/tests/test-builtin-brightness-monitor.sh
       - name: Test ambient calibration

@@ -34,7 +34,7 @@ Implementation is in progress. The repository contains a Cargo workspace, shared
 - Use only open-source redistributed dependencies and assets. Initial macOS support targets Apple Silicon; Intel is deferred and DDC compatibility remains connection-specific, including on M1.
 - Follow the process conventions in ARCHITECTURE.md. Documentation and commit language default to en-US.
 - Everything implemented from now on applies to both platforms (macOS and Windows) in the same change, with equivalent behavior, localized strings (en-US and pt-BR) and tests on each, unless the owner explicitly scopes a task to one platform. The MacBook features are called Laptop (en-US) and Notebook (pt-BR) on Windows UI only.
-- The About page's update check is the only network request the app makes: one anonymous HTTPS GET to the GitHub releases API (`ksfreitas/telaviva-oled`, `releases/latest`), made only when the About page is open or "Check now" is pressed. Do not add other network use without an ADR.
+- The update check is the only network request the app makes: one anonymous HTTPS GET to the GitHub releases API (`ksfreitas/telaviva-oled`, `releases/latest`), made when the About page is open, when "Check now" is pressed and, on macOS only, automatically at launch if due and then at most once every 6 hours while the app runs, until the user turns the automatic check off in About (ADR 0048). Do not add other network use without an ADR.
 
 ## Release version
 

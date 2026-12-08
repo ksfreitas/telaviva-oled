@@ -59,7 +59,7 @@ final class UpdateChecker: ObservableObject {
         startCheck()
     }
 
-    /// Called by the "Check now" button. Ignored while a check runs or within 30 s of the last attempt.
+    /// Called by the "Check now" button and by the automatic check. It ignores a settled result, but not a running check or an attempt less than 30 s old.
     func checkNow() {
         guard state != .checking else { return }
         if let lastAttempt, now().timeIntervalSince(lastAttempt) < Self.failureLifetime { return }

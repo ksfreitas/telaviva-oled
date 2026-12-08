@@ -12,6 +12,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     @MainActor lazy var updateChecker: UpdateChecker = UpdateChecker(installedVersion: installedVersion,
                                                                      fetcher: URLSessionUpdateFetcher(),
                                                                      evaluate: MenuBarController.updateEvaluator)
+    /// Schedules the automatic update check; it calls the same shared checker as the About page.
+    @MainActor lazy var autoUpdateScheduler: AutoUpdateScheduler = AutoUpdateScheduler(
+        preferences: UserDefaultsUpdatePreferences(),
+        // checkNow, not checkIfNeeded: a due attempt must not be served from a result that settled under 6 h ago.
+        // The scheduler's 6 h starts when the attempt starts, the reuse window when the request settled.
+        // checkNow still skips while a check runs and within 30 s of the last attempt.
+        performCheck: { [checker = self.updateChecker] in checker.checkNow() })
     /// The Rust controls core: manual sliders, hardware keys and the DDC attempts it asks for.
     private lazy var controls = ControlsDriver(stepper: ControlsBridge(), submit: { [weak self] json in
         self?.core.submitJSON(json) ?? false
@@ -325,6 +332,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         powerSource = IOPSNotificationCreateRunLoopSource(powerSourceChanged, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
         if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .defaultMode) }
         reportPower()
+        // Arms the automatic update check; the scheduler does nothing while the preference is off.
+        autoUpdateScheduler.start()
     }
 
     func requestHardwareKeyPermission() {
@@ -482,6 +491,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         } else {
             // Share the camera's live report with the native Settings scene and menu-bar Settings window.
             let settingsView = SettingsView(core: core, navigation: settingsNavigation, updateChecker: updateChecker,
+                                            autoUpdate: autoUpdateScheduler,
                                             installedVersion: installedVersion, requestHardwareKeyPermission: { [weak self] in
                 self?.requestHardwareKeyPermission()
             }, ambientAvailability: ambientAvailability, inferenceReport: camera.inferenceReport, calibration: calibration,

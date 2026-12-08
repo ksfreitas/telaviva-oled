@@ -141,6 +141,7 @@ private struct UpdateCheckerTests {
         await lastCheckedAtIsKeptAfterRateLimitedAndFailed()
         await successAfterFailureSetsLastCheckedAt()
         await lastCheckedAtIsTheSettleTime()
+        await checkNowAfterSixHoursSendsARequestEvenWhenTheLastResultSettledJustUnderSixHoursAgo()
         print("Update checker tests passed")
     }
 
@@ -424,6 +425,31 @@ private struct UpdateCheckerTests {
                "the slow check settles as up to date")
         expect(harness.checker.lastCheckedAt == startedAt.addingTimeInterval(5),
                "lastCheckedAt is the settle time, not the start time")
+    }
+
+    private static func checkNowAfterSixHoursSendsARequestEvenWhenTheLastResultSettledJustUnderSixHoursAgo() async {
+        let harness = makeHarness(reply: .response(200, Data()), outcome: makeOutcome("up_to_date", remote: "0.1.0"))
+        let start = harness.clock.date
+        // The clock moves 5 s during the first request only, so the result settles at start + 5 s.
+        harness.fetcher.beforeReply = {
+            harness.clock.date.addTimeInterval(5)
+            harness.fetcher.beforeReply = nil
+        }
+        harness.checker.checkIfNeeded()
+        let settled = await waitUntilSettled(harness.checker)
+        expect(settled && harness.checker.state == .upToDate(remote: "0.1.0") && harness.fetcher.calls == 1,
+               "the first check settles as up to date")
+
+        // The result settled 5 s under 6 h ago, so checkIfNeeded reuses it. The automatic check must not use it.
+        harness.clock.date = start.addingTimeInterval(6 * 3600)
+        harness.checker.checkIfNeeded()
+        expect(harness.checker.state == .upToDate(remote: "0.1.0") && harness.fetcher.calls == 1,
+               "checkIfNeeded sends nothing while the result is reusable")
+
+        harness.checker.checkNow()
+        expect(harness.checker.state == .checking, "checkNow starts a due request 6 h after the last attempt")
+        let second = await waitUntilSettled(harness.checker)
+        expect(second && harness.fetcher.calls == 2, "checkNow sends the request despite the reusable result")
     }
 
     private static let releaseURLString = "https://github.com/ksfreitas/telaviva-oled/releases/tag/v0.2.0"

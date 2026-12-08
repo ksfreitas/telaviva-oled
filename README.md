@@ -105,7 +105,7 @@ The [user guide](docs/user-guide.md) covers presence timing, protection reasons,
 - Camera frames are processed in memory and are never stored, transmitted or logged. Device identifiers are not logged.
 - Diagnostic logs show a monitor only as a short hashed id, never by its serial number, name or connection path.
 - Presence means detecting any face. The app does not identify people or enroll faces.
-- The only network request is an anonymous HTTPS GET to the GitHub releases API (`ksfreitas/telaviva-oled`) that looks for a newer version. It is made only when the About page is open or **Check now** is pressed, sends nothing but the app version in the `User-Agent` header, and downloads nothing.
+- The only network request is an anonymous HTTPS GET to the GitHub releases API (`ksfreitas/telaviva-oled`) that looks for a newer version. It is made when the About page is open, when **Check now** is pressed and, on macOS, automatically at launch if a check is due and then at most once every 6 hours while the app runs. The automatic check is on by default and can be turned off in **Settings > About**. As with any request, GitHub sees your IP address; the automatic check makes at most one request every 6 hours. The request sends nothing but the app version in the `User-Agent` header, and it downloads nothing.
 
 ## Build from source
 

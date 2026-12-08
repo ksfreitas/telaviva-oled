@@ -44,7 +44,8 @@ struct TelaVivaApp: App {
     var body: some Scene {
         Settings {
             SettingsView(core: appDelegate.core, navigation: appDelegate.settingsNavigation,
-                         updateChecker: appDelegate.updateChecker, installedVersion: appDelegate.installedVersion,
+                         updateChecker: appDelegate.updateChecker, autoUpdate: appDelegate.autoUpdateScheduler,
+                         installedVersion: appDelegate.installedVersion,
                          inferenceReport: appDelegate.camera.inferenceReport,
                          builtIn: appDelegate.builtInControls)
                 .settingsWindowFrame()
