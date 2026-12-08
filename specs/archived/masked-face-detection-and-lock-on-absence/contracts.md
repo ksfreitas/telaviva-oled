@@ -125,13 +125,16 @@ armed     --[C false]-------------------------------------------------------> id
 armed     --[C true, absent sample, captured_at_ms - arming >= lock_delay_s*1000]--> requested (token n)
 requested --[lock_result ok:true, token n]---------------------------------> locked
 requested --[lock_result ok:false, token n]--------------------------------> failed
-requested --[C false]-------------------------------------------------------> idle
+requested --[option off or dims cleared, or C false with the session active]-> idle
+requested --[session_active becomes true after having been inactive, no result]-> idle
 locked    --[session_active becomes true]------------------------------------> idle (camera generation bumped, resume starts)
 locked    --[present sample or dims cleared]---------------------------------> idle
-failed    --[C false (present, insufficient light, unavailable, option off)]-> idle
+failed    --[lock_result ok:true, token n, session inactive (late success)]--> locked
+failed    --[option off or dims cleared, or C false with the session active]--> idle
+failed    --[session_active becomes true after having been inactive]---------> idle
 ```
 
-Notes: the stage `locked` is the one exception to condition `C`: it ignores the session-inactive part, because the session is expected to become inactive once the lock takes effect. It stays `locked` while the session is inactive and leaves only when the session becomes active again or when no display is presence-dimmed any more (a present sample, or the keep-awake rule clearing the dims); an `insufficient_light` or `unavailable` sample also clears the dims and so ends it. A failed or locked stage never issues a second request in the same episode, because the stage returns to `idle` only when `C` becomes false or the session becomes active. While `locked` and the session is inactive, `camera.mode` is `suspended`. With the option off, the stage is always `idle` and the snapshot differs from the previous release only by the extra `lock` block (`enabled: false`).
+Notes: the stage `locked` is an exception to condition `C`: it ignores the session-inactive part, because the session is expected to become inactive once the lock takes effect. It stays `locked` while the session is inactive and leaves only when the session becomes active again or when no display is presence-dimmed any more (a present sample, or the keep-awake rule clearing the dims); an `insufficient_light` or `unavailable` sample also clears the dims and so ends it. The stages `requested` and `failed` have the same exception for the session-inactive part and for the camera-face part while the session is inactive: the shell's lock result can arrive after the session state change, and a lock that landed after the shell's confirmation window is reported as `ok:false` first. A `requested` or `failed` stage therefore survives the session going inactive and notes it (`seen_inactive`). While the session is inactive, a `lock_result` with `ok:true` and the current token moves `requested` or `failed` to `locked`; a late `ok:false` for `failed` is ignored, and an `ok:true` for `failed` while the session never went inactive is ignored. A `requested` or `failed` stage that has seen the session inactive returns to `idle` as soon as the session is active again, so a request that never receives its result cannot linger. Disabling the option or clearing the dims ends them at any time. A failed or locked stage never issues a second request in the same episode, because the stage returns to `idle` only when `C` becomes false or the session becomes active. While `locked` and the session is inactive, `camera.mode` is `suspended`. With the option off, the stage is always `idle` and the snapshot differs from the previous release only by the extra `lock` block (`enabled: false`).
 
 Threshold normalization (settings load):
 
