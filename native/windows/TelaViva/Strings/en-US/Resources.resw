@@ -292,6 +292,30 @@
   <data name="hardwareKeys.status.listenerUnavailable" xml:space="preserve">
     <value>Keyboard controls are unavailable; Windows continues handling the keys.</value>
   </data>
+  <data name="osd.title" xml:space="preserve">
+    <value>On-screen indicator</value>
+  </data>
+  <data name="osd.volume.toggle" xml:space="preserve">
+    <value>Show when volume changes</value>
+  </data>
+  <data name="osd.volume.help" xml:space="preserve">
+    <value>Leave this off if the monitor already shows the volume on its own screen.</value>
+  </data>
+  <data name="osd.footer" xml:space="preserve">
+    <value>Appears on the adjusted monitor. The laptop screen keeps the Windows indicator.</value>
+  </data>
+  <data name="osd.label.volume" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="osd.caption" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="osd.announce.volume" xml:space="preserve">
+    <value>{0} volume: {1}%</value>
+  </data>
+  <data name="osd.announce.muted" xml:space="preserve">
+    <value>{0} volume: muted</value>
+  </data>
   <data name="settings.tab.general" xml:space="preserve">
     <value>General</value>
   </data>

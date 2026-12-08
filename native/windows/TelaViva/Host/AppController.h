@@ -12,10 +12,12 @@
 
 namespace telaviva {
 class CoreBridge;
+class MonitorHandles;
 }
 
 namespace telaviva::host {
 
+class OsdController;
 class PlatformWindow;
 
 class AppController final : public IFlyoutActions, public ISettingsHost {
@@ -31,6 +33,11 @@ public:
 
     // Runs the first monitor refresh. Call once, after the sinks are wired.
     void start();
+
+    // Gives the on-screen indicator (volume only) and the monitor handle map to the controller. Call on the UI
+    // thread once, after the constructor and before start(); the handles also go to DdcController. Until this is
+    // called, the indicator code does nothing.
+    void setOsd(std::shared_ptr<OsdController> osd, std::shared_ptr<MonitorHandles> handles);
 
     // Owned by the controller; valid until the controller is destroyed.
     telaviva::CoreBridge* bridge();

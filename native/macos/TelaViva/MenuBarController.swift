@@ -105,6 +105,34 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                                             autoBrightness: autoBrightnessOwner.handle(for: .calibration), hooks: hooks)
     }()
     private var hardwareKeyDisplays: [HardwareKeyDisplay] = []
+    /// The on-screen indicator for hardware keys and manual changes. It is created at launch, on the main thread,
+    /// in applicationDidFinishLaunching, so the controls callback (onDraftChanged) never creates it off the main thread.
+    private lazy var osd = OsdController(OsdDependencies(
+        settings: { [weak self] in
+            // Without a controller there is nothing to show, so the indicator stays off.
+            guard let self else { return (brightness: false, volume: false) }
+            let settings = self.core.snapshot.settings
+            return (brightness: settings?.osd_brightness_enabled ?? true, volume: settings?.osd_volume_enabled ?? false)
+        },
+        draft: { [weak self] monitorID, kind in
+            guard let self else { return ControlsDraft(hasDraft: false, draft: 0, status: .ready) }
+            let feature: HardwareKeyFeature = kind == .brightness ? .brightness : .volume
+            return self.controls.queryDraft(monitorID: monitorID, feature: feature)
+        },
+        // The confirmed reading the monitor reported, not the desired value; nil when there is no usable reading.
+        confirmed: { [weak self] monitorID, kind in
+            guard let self, let monitor = self.core.snapshot.monitors?.first(where: { $0.id == monitorID }) else { return nil }
+            let channel = kind == .brightness ? monitor.brightness : monitor.volume
+            guard let channel, channel.supported, let value = channel.value, value.isFinite else { return nil }
+            return min(max(value, 0), 100)
+        },
+        // The same name the popup card shows for the monitor.
+        monitorName: { [weak self] monitorID in
+            self?.core.snapshot.monitors?.first(where: { $0.id == monitorID })?.name ?? monitorID
+        },
+        // The same localized lookup as the rest of the app, in the locale of the snapshot settings.
+        text: { [weak self] key in AppText.string(key, locale: self?.core.snapshot.settings?.locale) }
+    ))
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private var settingsWindow: NSWindow?
@@ -212,6 +240,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.sessionReportWanted = sessionWanted
             // Before the terminating guard, so snapshots keep reaching the core during shutdown restoration.
             self.controls.observe(snapshot)
+            self.osd.snapshotChanged()
             self.ddc.process(snapshot)
             guard !self.terminating else { return }
             self.lockCoordinator.observe(requested: snapshot.lock?.requested ?? false, token: snapshot.lock?.token)
@@ -253,6 +282,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             core?.hardwareKeyStatusKey = key
         }
         hardwareKeyRouter.onPermissionsChange = { [weak core = self.core] permissions in core?.hardwareKeyPermissions = permissions }
+        // Created here on the main thread, so onDraftChanged never initializes the lazy indicator off main.
+        _ = osd
+        // Keys the core consumed for an external monitor feed the on-screen indicator.
+        hardwareKeyRouter.onKeyHandled = { [weak self] action in self?.osd.keyHandled(action) }
         // Permissions are re-read on activation and after the Accessibility trust state changes; no polling.
         activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.hardwareKeyRouter.refreshPermissions()
@@ -270,7 +303,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.syncControlsConfiguration()
         }
         ddc.controls = controls
-        controls.onDraftChanged = { [weak self] _, _ in self?.manualControls.draftChanged() }
+        controls.onDraftChanged = { [weak self] monitorID, _ in
+            self?.manualControls.draftChanged()
+            self?.osd.draftChanged(monitorID: monitorID)
+        }
         ddc.start()
         // Before protection, which may hold automatic brightness again once its own record is recovered.
         autoBrightnessOwner.recoverIfNeeded()

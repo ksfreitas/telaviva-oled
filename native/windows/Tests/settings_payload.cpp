@@ -171,6 +171,8 @@ const std::set<std::string> kSettingsKeys = {
     "keep_awake_with_presence",
     "launch_at_login",
     "hardware_keys_enabled",
+    "osd_brightness_enabled",
+    "osd_volume_enabled",
     "brightness_key_step",
     "volume_key_step",
     "screensaver_targets",
@@ -192,7 +194,7 @@ TEST(settings_payload_has_exactly_the_core_keys)
     CHECK_EQ(root.size(), std::size_t{2});
 
     const std::vector<std::string> keys = keysAtDepth(json, 2);
-    CHECK_EQ(keys.size(), std::size_t{19});
+    CHECK_EQ(keys.size(), std::size_t{21});
     const std::set<std::string> actual(keys.begin(), keys.end());
     CHECK(actual == kSettingsKeys);
 
@@ -219,6 +221,8 @@ TEST(settings_payload_default_values)
     CHECK_EQ(scalarFor(draft, "keep_awake_with_presence"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "launch_at_login"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "hardware_keys_enabled"), std::string("false"));
+    CHECK_EQ(scalarFor(draft, "osd_brightness_enabled"), std::string("true"));
+    CHECK_EQ(scalarFor(draft, "osd_volume_enabled"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "brightness_key_step"), std::string("5"));
     CHECK_EQ(scalarFor(draft, "volume_key_step"), std::string("5"));
     CHECK_EQ(scalarFor(draft, "ambient_follow_enabled"), std::string("false"));
@@ -227,6 +231,19 @@ TEST(settings_payload_default_values)
     const std::string json = telaviva::buildSettingsPayload(draft);
     CHECK(contains(json, R"("screensaver_targets":{})"));
     CHECK(contains(json, R"("protection_disabled":[])"));
+}
+
+TEST(settings_payload_osd_values_are_written_back)
+{
+    // The Windows shell has no brightness row, so the draft values go back to the core unchanged.
+    telaviva::SettingsDraft draft;
+    draft.osdBrightnessEnabled = false;
+    draft.osdVolumeEnabled = true;
+    CHECK_EQ(scalarFor(draft, "osd_brightness_enabled"), std::string("false"));
+    CHECK_EQ(scalarFor(draft, "osd_volume_enabled"), std::string("true"));
+
+    const std::string json = telaviva::buildSettingsPayload(draft);
+    CHECK(contains(json, R"("osd_brightness_enabled":false,"osd_volume_enabled":true)"));
 }
 
 TEST(settings_payload_clamps_presence_interval_both_ends)
@@ -480,7 +497,8 @@ TEST(settings_payload_round_trip_non_default_values)
                          R"("presence_min_brightness_percent":35,"always_on_camera":false,)"
                          R"("screensaver_protection_enabled":true,"keep_awake_with_presence":true,)"
                          R"("launch_at_login":true,)"
-                         R"("hardware_keys_enabled":true,"brightness_key_step":3,"volume_key_step":7,)"
+                         R"("hardware_keys_enabled":true,"osd_brightness_enabled":true,"osd_volume_enabled":false,)"
+                         R"("brightness_key_step":3,"volume_key_step":7,)"
                          R"("inference_device":"auto",)"
                          R"("screensaver_targets":{"win-a":25},"ambient_follow_enabled":true,)"
                          R"("protection_disabled":["win-b"],)"

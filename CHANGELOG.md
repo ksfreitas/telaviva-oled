@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- An on-screen indicator for the external monitor you adjust with the keyboard, on macOS and Windows. It shows the new volume (and, on macOS, the new brightness) on that monitor, like the system indicator, and is controlled by two switches on the Keyboard page of Settings: brightness (on by default, macOS only) and volume (off by default). It never appears for the popup, the built-in screen or automatic changes. Windows has the volume indicator only, because Windows brightness keys are not routed and automatic brightness changes cannot be told apart. See ADR 0049.
+
+### Changed
+
+- Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `osd_brightness_enabled` or `osd_volume_enabled`, as it already does for earlier additive settings. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
+
 ## 0.1.6 - 2026-12-08
 
 ### Added

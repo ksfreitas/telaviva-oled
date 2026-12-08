@@ -188,6 +188,8 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings)
     draft.screensaverProtectionEnabled = settings.screensaver_protection_enabled;
     draft.keepAwakeWithPresence = settings.keep_awake_with_presence;
     draft.hardwareKeysEnabled = settings.hardware_keys_enabled;
+    draft.osdBrightnessEnabled = settings.osd_brightness_enabled;
+    draft.osdVolumeEnabled = settings.osd_volume_enabled;
     draft.brightnessKeyStep = settings.brightness_key_step;
     draft.volumeKeyStep = settings.volume_key_step;
     draft.ambientFollowEnabled = settings.ambient_follow_enabled;
@@ -274,6 +276,8 @@ std::string buildSettingsPayload(const SettingsDraft& input)
     settings.add("keep_awake_with_presence", boolText(draft.keepAwakeWithPresence));
     settings.add("launch_at_login", boolText(draft.launchAtLogin));
     settings.add("hardware_keys_enabled", boolText(draft.hardwareKeysEnabled));
+    settings.add("osd_brightness_enabled", boolText(draft.osdBrightnessEnabled));
+    settings.add("osd_volume_enabled", boolText(draft.osdVolumeEnabled));
     settings.add("brightness_key_step", std::to_string(draft.brightnessKeyStep));
     settings.add("volume_key_step", std::to_string(draft.volumeKeyStep));
     settings.add("inference_device", jsonQuote(draft.inferenceDevice));

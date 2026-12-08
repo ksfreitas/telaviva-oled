@@ -292,6 +292,30 @@
   <data name="hardwareKeys.status.listenerUnavailable" xml:space="preserve">
     <value>O controle pelo teclado está indisponível; o Windows continua tratando as teclas.</value>
   </data>
+  <data name="osd.title" xml:space="preserve">
+    <value>Indicador na tela</value>
+  </data>
+  <data name="osd.volume.toggle" xml:space="preserve">
+    <value>Mostrar ao mudar o volume</value>
+  </data>
+  <data name="osd.volume.help" xml:space="preserve">
+    <value>Deixe desligado se o monitor já mostra o volume na própria tela.</value>
+  </data>
+  <data name="osd.footer" xml:space="preserve">
+    <value>Aparece no monitor ajustado. A tela do notebook continua com o indicador do Windows.</value>
+  </data>
+  <data name="osd.label.volume" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="osd.caption" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="osd.announce.volume" xml:space="preserve">
+    <value>Volume do {0}: {1}%</value>
+  </data>
+  <data name="osd.announce.muted" xml:space="preserve">
+    <value>Volume do {0}: mudo</value>
+  </data>
   <data name="settings.tab.general" xml:space="preserve">
     <value>Geral</value>
   </data>

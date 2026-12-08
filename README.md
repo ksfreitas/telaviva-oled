@@ -26,7 +26,7 @@
 - **Battery aware.** Brightness protection pauses on battery by default. With Keep awake while present enabled, on macOS or Windows, the camera's battery and brightness gates are overridden while it is enabled.
 - **Follow your laptop (optional).** On a MacBook or a Windows laptop, external monitors can follow the built-in panel's brightness, including its automatic brightness, through calibration points you manage.
 - **Protect the laptop screen.** The built-in screen of a MacBook or a Windows laptop dims like an external monitor when you step away or the screensaver starts, and is restored afterwards. An optional setting turns off the system's automatic brightness while the screen is protected. A **Monitored display** choice (Automatic by default, remembered by priority like the camera) decides when the camera runs, and the built-in camera is ignored while the lid is closed.
-- **Hardware keys (optional).** Volume, mute and (on macOS) brightness keys can drive the external monitor.
+- **Hardware keys (optional).** Volume, mute and (on macOS) brightness keys can drive the external monitor. An on-screen indicator, like the system one, shows the new volume (and on macOS the new brightness) on the monitor that changed; each can be turned off.
 - **Selectable inference device.** Automatic uses a validated integrated GPU on Windows or validated CoreML on Apple Silicon, with CPU fallback on both platforms. Neural Engine and GPU selections on macOS are preferences; CoreML may run unsupported operations on the CPU.
 - **Private by design.** Everything runs on your device, with no telemetry and no stored camera images. See [Privacy](#privacy).
 - **English and Portuguese.** The interface is available in English (US) and Portuguese (Brazil).

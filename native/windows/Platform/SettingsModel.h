@@ -23,6 +23,8 @@ struct SettingsDraft {
     bool screensaverProtectionEnabled = false;
     bool keepAwakeWithPresence = false;
     bool hardwareKeysEnabled = false;
+    bool osdBrightnessEnabled = true;
+    bool osdVolumeEnabled = false;
     int brightnessKeyStep = 5;
     int volumeKeyStep = 5;
     bool ambientFollowEnabled = false;

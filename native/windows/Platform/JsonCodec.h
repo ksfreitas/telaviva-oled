@@ -42,6 +42,8 @@ using AmbientCurvesSnapshot = std::map<std::string, std::vector<AmbientCurvePoin
 struct SettingsSnapshot {
     bool presence_protection_enabled = false;
     bool hardware_keys_enabled = false;
+    bool osd_brightness_enabled = true;
+    bool osd_volume_enabled = false;
     bool ambient_follow_enabled = false;
     std::string locale;
     double presence_sampling_interval_s = 0.0;

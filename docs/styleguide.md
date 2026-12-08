@@ -126,10 +126,27 @@ The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape 
 - **Pages.**
   - General: the language picker (system language, English, Português) and the "Launch at login" switch.
   - Protection: "OLED protection" (dim when no face is detected, dim while the screensaver is active), "Presence checks" (the presence threshold slider, the monitored display picker, the battery switch, and the check and return interval sliders), "Keep awake" (its switch, a status line, and the permission buttons only while permission is missing), "Lock" (the lock switch and a stepper row, 1 to 60 s) and "Monitors in protection" (a switch per monitor and, when protectable, the MacBook screen with its option and notice).
-  - Keyboard: "Keyboard controls" (the routing switch, its status line, and stepper rows for the brightness and volume key steps, 1 to 15 pt). A "Permissions" section, with Accessibility and Input Monitoring rows, appears only while routing is on.
+  - Keyboard: "Keyboard controls" (the routing switch, its status line, and stepper rows for the brightness and volume key steps, 1 to 15 pt). "On-screen indicator" (macOS: two switches, brightness with the sun symbol and volume with the speaker symbol, each with its help text, and a footer; Windows: the volume switch only; both are disabled while keyboard routing is off and keep their values). A "Permissions" section, with Accessibility and Input Monitoring rows, appears only while routing is on.
   - Automatic brightness: the follow switch with its help and, when unavailable, the reason. "External monitors" lists each monitor with its follow status line (Calibrated, Not calibrated and so on). A monitor that can be calibrated also shows its calibration points, with Calibrate and Remove, and an add row with a stepper row in percent. Calibration runs in a sheet with a slider.
   - Advanced: "Camera" (the camera picker, the camera status line, the Keep camera on switch with its help and warning, and the camera help) and "Inference device" (the device picker, its help, the In use or not-decided line, and the notice when the chosen device is unavailable or failed).
   - About: a centered identity block (the 96 pt app icon, the name in 22 pt bold, the version and the copyright line); "Updates" (a switch, "Check for updates automatically", as its first row, with its help as a caption under it; then a status line, "Last checked: {0}", "Check now" and, when an update is available, "Open release page"); and "About" (the rows "Third-party components" with "Licenses…", which opens a sheet with the notices, and "Project site" with "Open").
+
+## On-screen indicator anatomy
+
+The on-screen indicator shows the new brightness or volume of an external monitor after a hardware key changed it. Each platform has one window, created on first use and reused for every change. Both platforms share these rules:
+
+- **Where it appears.** On the monitor that changed, and only for hardware keys. It never appears for the popup, for the built-in screen or for a switch that is off. The [user guide](user-guide.md#on-screen-indicator) describes the switches and the behavior.
+- **Timing.** The indicator fades out 1.5 s after the last change. Screen readers announce the new value after 0.4 s without a change.
+- **Motion and transparency.** No animation under Reduce Motion. An opaque fill under Reduce Transparency, with transparency effects off, or with high contrast.
+- **Appearance.** Light and dark follow the system. No new color is added: the indicator uses system materials and the existing tokens.
+- **Muted.** A slashed speaker and an empty bar. The muted look shows whenever the value is 0, which covers mute and a volume key pressed down to 0.
+- **macOS.** A borderless, non-activating `NSPanel` that ignores the mouse, at the status-bar level, on all Spaces and over full-screen apps. It is 300 pt wide, with 18 pt corners and the glass material (`glassEffect` on macOS 26 and later, `NSVisualEffectView` with `.hudWindow` before). Its padding is 14 pt at the top and 16 pt at the sides and bottom.
+  - Row 1: a 30 pt icon circle (`sun.max`, `speaker.wave.2` or `speaker.slash`), the title at 13 pt semibold with the monitor name at 11 pt secondary under it, and the percentage at 13 pt with tabular digits at the right.
+  - Row 2, 12 pt below: a bar of 16 segments, 6 pt high, with 3 pt gaps and rounded ends. The partial segment is filled in proportion.
+  - Placement: top right, 12 pt from the right edge and 10 pt below the menu bar. On a screen with no menu bar, top center.
+- **Windows (volume only).** The window is meant to be click-through and never take focus, and is hidden from the taskbar and Alt+Tab; click-through, the acrylic fade and rendering of a never-activated window are hardware checks that are still open. It is 300 px wide, with 8 px corners and acrylic. Its margins are 10 px at the top, 16 px at the sides and 12 px at the bottom. It is centered on the work area of the monitor, 16 px above its bottom edge, and scaled by the monitor DPI.
+  - Row 1: a 12 px secondary caption, `<monitor> · Volume`.
+  - Row 2: an 18 px Segoe Fluent icon (`E767` speaker, or `E74F` slashed speaker when muted), a display-only slider, and the value in 14 px with no percent sign.
 
 ## Copy rules
 
@@ -157,6 +174,7 @@ Reference pairs:
 | Locked while the screen is protected. | Bloqueado enquanto a tela está protegida. |
 | Presence checks | Verificação de presença |
 | Open release page | Abrir página da versão |
+| On-screen indicator | Indicador na tela |
 
 ## Accessibility rules
 
@@ -166,6 +184,7 @@ Reference pairs:
 - Color is never the only signal. `StatusLabel` draws every status dot with its text, and VoiceOver reads the two as one element; the dot itself is hidden from accessibility.
 - Standard controls stay in use wherever SwiftUI or AppKit provides them. Custom drawing is the last resort.
 - Light appearance, Increase Contrast and Reduce Transparency are checked by hand on the running app. Until those checks are run and recorded, they stay pending.
+- The on-screen indicator is hidden from accessibility and speaks through one announcement that does not move focus: an `NSAccessibility` announcement on macOS and a UIA notification on Windows. Its Reduce Motion, Reduce Transparency and high-contrast behavior is checked by hand, and that check is still pending.
 
 ## Platform mapping
 
@@ -192,6 +211,8 @@ The macOS column names the Swift types. The Windows column is pending for every 
 | Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Pending |
 | Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Pending |
 | Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Pending |
+| On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Pending (`OsdWindow`, a WinUI window with extra Win32 styles and acrylic, and `OsdController`) |
+| Indicator segment bar | `OsdSegmentBar` in `OsdPanel.swift` | Pending (display-only `Slider`) |
 
 ## How to add or change a screen
 

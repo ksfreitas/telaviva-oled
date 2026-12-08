@@ -16,6 +16,8 @@
 
 namespace telaviva {
 
+class MonitorHandles;
+
 // Sends one JSON command to the core (tv_submit). The return value is the TV_ status,
 // 0 on success. The controller does not retry failed submissions.
 struct ICoreSubmitter {
@@ -67,6 +69,10 @@ public:
     // Sets or clears the discovery listener (null for none). Guarded by the controller's lock, so it
     // may be called at any time; the listener must stay valid until it is cleared or shutdown has drained.
     void setListener(IDdcListener* listener);
+
+    // Sets or clears the map that each catalog enumeration replaces: the HMONITOR of every stable, active external
+    // monitor, by id (null for none). Guarded by the controller's lock, so it may be called at any time.
+    void setMonitorHandles(std::shared_ptr<MonitorHandles> handles);
 
     // Enumerates the catalog and diffs it against the known set. Each new external
     // monitor is read on the executor (VCP 0x10 and 0x62 through DdcTransaction::readVcp)

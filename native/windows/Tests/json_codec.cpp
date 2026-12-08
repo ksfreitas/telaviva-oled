@@ -298,6 +298,8 @@ TEST(json_codec_parses_basic_snapshot)
 
     CHECK(!s.settings.presence_protection_enabled);
     CHECK(!s.settings.hardware_keys_enabled);
+    CHECK(s.settings.osd_brightness_enabled);
+    CHECK(!s.settings.osd_volume_enabled);
     CHECK(!s.settings.ambient_follow_enabled);
     CHECK_EQ(s.settings.locale, std::string("auto"));
     CHECK(nearly(s.settings.presence_sampling_interval_s, 10.0));
@@ -514,6 +516,23 @@ TEST(json_codec_keep_awake_with_presence_setting_defaults_to_false)
                .settings.keep_awake_with_presence);
     CHECK(!telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})").settings.keep_awake_with_presence);
     CHECK(!telaviva::parseSnapshot(R"({"revision":1})").settings.keep_awake_with_presence);
+}
+
+TEST(json_codec_osd_settings_default_when_absent)
+{
+    // A snapshot without the OSD keys reads brightness as on and volume as off, the core's defaults.
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    CHECK(absent.settings.osd_brightness_enabled);
+    CHECK(!absent.settings.osd_volume_enabled);
+
+    const telaviva::Snapshot noSettings = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(noSettings.settings.osd_brightness_enabled);
+    CHECK(!noSettings.settings.osd_volume_enabled);
+
+    const telaviva::Snapshot present = telaviva::parseSnapshot(
+        R"({"settings":{"osd_brightness_enabled":false,"osd_volume_enabled":true}})");
+    CHECK(!present.settings.osd_brightness_enabled);
+    CHECK(present.settings.osd_volume_enabled);
 }
 
 TEST(json_codec_keep_awake_session_message)

@@ -3,6 +3,7 @@
 #include "DdcTimingProfile.h"
 #include "DdcTransaction.h"
 #include "Diagnostics.h"
+#include "MonitorHandles.h"
 
 #include <chrono>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -141,6 +143,8 @@ struct DdcController::Impl {
     NoticeSink notice_;  // stored by setNotice; read without a lock, like trace_
     // Consecutive failed primitives per monitor id, cleared by the next success or by removal.
     std::map<std::string, uint32_t> failureStreaks_;  // guarded by mutex_
+    // Set by setMonitorHandles and replaced after each enumeration. Guarded by mutex_; null for none.
+    std::shared_ptr<MonitorHandles> monitorHandles_;
 
     // The listener in effect now. Read under mutex_, and the hook is called with the lock released.
     IDdcListener* currentListener()
@@ -170,6 +174,7 @@ struct DdcController::Impl {
             }
             knownCatalog_ = current;
         }
+        publishMonitorHandles(current);
 
         for (const std::string& removedId : diff.removedIds) {
             bool wasKnown = false;
@@ -241,6 +246,31 @@ struct DdcController::Impl {
         }
     }
 
+    // Runs on the executor after each full enumeration. Replaces the id to HMONITOR map with the stable, active,
+    // external monitors that have an attached handle; an ambiguous or unstable identity gets no entry, as in the
+    // port reopen path. Does nothing when no map is set.
+    void publishMonitorHandles(const std::vector<CatalogEntry>& current)
+    {
+        std::shared_ptr<MonitorHandles> handles;
+        {
+            std::lock_guard<std::recursive_mutex> lock(mutex_);
+            handles = monitorHandles_;
+        }
+        if (!handles) {
+            return;
+        }
+        std::unordered_map<std::string, MonitorHandles::Handle> byId;
+        for (const CatalogEntry& entry : current) {
+            if (entry.isInternalPanel || !entry.active || !entry.identity.stable || entry.identity.id.empty() ||
+                entry.hmonitor == 0) {
+                continue;
+            }
+            byId[entry.identity.id] = entry.hmonitor;
+        }
+        // Called with mutex_ released; MonitorHandles has its own lock.
+        handles->replace(std::move(byId));
+    }
+
     // Runs on the executor. Replaces the port of every known external monitor that is still listed, so a
     // handle that a topology change invalidated is renewed. The core is not told: the monitor is the same,
     // and a new monitor_discovered would reset its generation, pending actions and baseline. A failed open
@@ -299,7 +329,9 @@ struct DdcController::Impl {
             }
         }
 
-        for (const CatalogEntry& entry : catalog_.enumerate()) {
+        const std::vector<CatalogEntry> current = catalog_.enumerate();
+        publishMonitorHandles(current);
+        for (const CatalogEntry& entry : current) {
             if (entry.identity.id != monitorId || entry.isInternalPanel || !entry.active) {
                 continue;
             }
@@ -483,6 +515,12 @@ void DdcController::setListener(IDdcListener* listener)
 {
     std::lock_guard<std::recursive_mutex> lock(impl_->mutex_);
     impl_->listener_ = listener;
+}
+
+void DdcController::setMonitorHandles(std::shared_ptr<MonitorHandles> handles)
+{
+    std::lock_guard<std::recursive_mutex> lock(impl_->mutex_);
+    impl_->monitorHandles_ = std::move(handles);
 }
 
 void DdcController::shutdown()

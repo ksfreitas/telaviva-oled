@@ -203,6 +203,35 @@ TEST(strings_keep_awake_keys_exist_in_both_locales)
     CHECK_EQ(offenders, std::string());
 }
 
+TEST(strings_osd_keys_exist_in_both_locales)
+{
+    // Keys of the Keyboard page on-screen indicator section. Windows has the volume row only.
+    static const char* const required[] = {
+        "osd.title",
+        "osd.volume.toggle",
+        "osd.volume.help",
+        "osd.footer",
+        "osd.label.volume",
+        "osd.caption",
+        "osd.announce.volume",
+        "osd.announce.muted",
+    };
+    std::string offenders;
+    for (const char* locale : {"en-US", "pt-BR"}) {
+        const Entries entries = loadLocale(locale);
+        for (const char* key : required) {
+            const auto found = entries.find(key);
+            if (found == entries.end() || isBlank(found->second)) {
+                if (!offenders.empty()) {
+                    offenders += ", ";
+                }
+                offenders += std::string(locale) + ":" + key;
+            }
+        }
+    }
+    CHECK_EQ(offenders, std::string());
+}
+
 TEST(strings_values_not_blank)
 {
     std::string offenders;

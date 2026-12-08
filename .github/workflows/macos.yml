@@ -61,6 +61,8 @@ jobs:
         run: tools/tests/test-update-checker.sh
       - name: Test automatic update scheduler
         run: tools/tests/test-auto-update.sh
+      - name: Test on-screen indicator logic
+        run: tools/tests/test-osd.sh
       - name: Test third-party notices
         run: tools/tests/test-third-party-notices.sh
       - name: Test built-in brightness monitor

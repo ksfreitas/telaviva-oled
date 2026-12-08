@@ -41,6 +41,7 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch keysToggle_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock keysStatus_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox volumeBox_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch osdVolumeToggle_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer poll_{ nullptr };
     };
 }

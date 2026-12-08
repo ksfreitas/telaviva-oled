@@ -19,6 +19,7 @@ private struct CoreBridgeTests {
         presenceThresholdByDisplayJSON()
         coreSettingsInferenceDeviceJSON()
         keepAwakeSettingMigrationAndJSON()
+        osdSettingsDecodeAndJSON()
         keepAwakeSnapshotDecodes()
         keepAwakeSessionReconcilesOffToOnThroughTheCore()
         cameraHistoryDecodesAndStaysOutOfSaves()
@@ -230,6 +231,25 @@ private struct CoreBridgeTests {
                "full settings payload round-trips the enabled value")
         expect(enabled.json["suspend_presence_on_battery"] as? Bool == true,
                "keep-awake settings serialization retains the battery preference")
+    }
+
+    /// The on-screen indicator settings decode when present and emit their defaults when absent; both keys are
+    /// always in the payload so an unrelated save never drops them.
+    private static func osdSettingsDecodeAndJSON() {
+        let withIndicators = decodeSettings(["osd_brightness_enabled": false, "osd_volume_enabled": true])
+        expect(withIndicators.osd_brightness_enabled == false && withIndicators.osd_volume_enabled == true,
+               "on-screen indicator settings decode from a snapshot that carries them")
+        expect(withIndicators.json["osd_brightness_enabled"] as? Bool == false
+               && withIndicators.json["osd_volume_enabled"] as? Bool == true,
+               "on-screen indicator settings are emitted as the stored values when set")
+
+        let absent = decodeSettings([:])
+        expect(absent.osd_brightness_enabled == nil && absent.osd_volume_enabled == nil,
+               "absent on-screen indicator settings decode as nil")
+        expect(absent.json["osd_brightness_enabled"] as? Bool == true && absent.json["osd_volume_enabled"] as? Bool == false,
+               "absent on-screen indicator settings are emitted as the defaults: brightness on, volume off")
+        expect(absent.json["osd_brightness_enabled"] != nil && absent.json["osd_volume_enabled"] != nil,
+               "the payload always carries both on-screen indicator keys")
     }
 
     private static func keepAwakeSnapshotDecodes() {

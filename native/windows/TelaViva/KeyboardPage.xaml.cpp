@@ -133,6 +133,9 @@ namespace winrt::TelaViva::implementation
             if (volumeBox_) {
                 volumeBox_.IsEnabled(enabled);
             }
+            if (osdVolumeToggle_) {
+                osdVolumeToggle_.IsEnabled(enabled);
+            }
             if (suppress_) {
                 return;
             }
@@ -161,6 +164,23 @@ namespace winrt::TelaViva::implementation
         });
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
             loc("hardwareKeys.volumeStep"), winrt::hstring{}, withUnit(volumeBox_, L" pt")));
+
+        // On-screen indicator for volume changes only. Windows has no brightness indicator, because it does not route
+        // brightness keys (ADR 0021), so there is no brightness row. Disabled while keyboard routing is off.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("osd.title")));
+        const winrt::hstring osdHeader = loc("osd.volume.toggle");
+        osdVolumeToggle_ = makeSwitch(settings.osd_volume_enabled, osdHeader);
+        osdVolumeToggle_.IsEnabled(settings.hardware_keys_enabled);
+        osdVolumeToggle_.Toggled([this](auto const& sender, auto const&) {
+            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+            if (suppress_) {
+                return;
+            }
+            edit([enabled](telaviva::SettingsDraft& draft) { draft.osdVolumeEnabled = enabled; });
+        });
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
+            osdHeader, loc("osd.volume.help"), osdVolumeToggle_));
+        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("osd.footer")));
     }
 
     void KeyboardPage::edit(const std::function<void(telaviva::SettingsDraft&)>& change)
@@ -235,6 +255,12 @@ namespace winrt::TelaViva::implementation
                 volumeBox_.Value(step);
             }
             volumeBox_.IsEnabled(settings.hardware_keys_enabled);
+        }
+        if (osdVolumeToggle_) {
+            if (osdVolumeToggle_.IsOn() != settings.osd_volume_enabled) {
+                osdVolumeToggle_.IsOn(settings.osd_volume_enabled);
+            }
+            osdVolumeToggle_.IsEnabled(settings.hardware_keys_enabled);
         }
         suppress_ = false;
     }

@@ -34,6 +34,8 @@ struct SettingsView: View {
     @State private var battery = true
     @State private var login = false
     @State private var hardwareKeys = false
+    @State private var osdBrightness = true
+    @State private var osdVolume = false
     @State private var brightnessKeyStep = 5.0
     @State private var volumeKeyStep = 5.0
     /// The threshold the slider shows: the monitored display's own value, synced from the snapshot, never the global draft.
@@ -124,6 +126,8 @@ struct SettingsView: View {
         .onChange(of: locale) { _, _ in save() }
         .onChange(of: presence) { _, _ in save() }
         .onChange(of: hardwareKeys) { _, _ in save() }
+        .onChange(of: osdBrightness) { _, _ in save() }
+        .onChange(of: osdVolume) { _, _ in save() }
         .onChange(of: alwaysOnCamera) { _, _ in save() }
         .onChange(of: screensaver) { _, _ in save() }
         .onChange(of: keepAwakeWithPresence) { _, _ in save() }
@@ -358,6 +362,29 @@ struct SettingsView: View {
             } footer: {
                 Text(AppText.string("hardwareKeys.stepHelp", locale: locale))
             }
+            // On-screen indicator for external monitors: after the keyboard controls, before the permissions.
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $osdBrightness) {
+                        Label(AppText.string("osd.brightness.toggle", locale: locale), systemImage: "sun.max")
+                    }
+                    .disabled(!hardwareKeys)
+                    Text(AppText.string("osd.brightness.help", locale: locale))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $osdVolume) {
+                        Label(AppText.string("osd.volume.toggle", locale: locale), systemImage: "speaker.wave.2")
+                    }
+                    .disabled(!hardwareKeys)
+                    Text(AppText.string("osd.volume.help", locale: locale))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(AppText.string("osd.title", locale: locale))
+            } footer: {
+                Text(AppText.string("osd.footer", locale: locale))
+            }
             if hardwareKeys {
                 Section {
                     permissionRow(
@@ -413,6 +440,8 @@ struct SettingsView: View {
         lockDelay = min(max(value.lock_delay_s ?? 5.0, 1), 60)
         login = value.launch_at_login; presentInterval = Double(value.presence_sampling_interval_s)
         hardwareKeys = value.hardware_keys_enabled ?? false
+        osdBrightness = value.osd_brightness_enabled ?? true
+        osdVolume = value.osd_volume_enabled ?? false
         brightnessKeyStep = Double(value.brightness_key_step ?? 5)
         volumeKeyStep = Double(value.volume_key_step ?? 5)
         presenceMinBrightness = storedPresenceMinBrightness(value)
@@ -433,6 +462,8 @@ struct SettingsView: View {
         settings.hardware_keys_enabled = hardwareKeys
         settings.brightness_key_step = Int(brightnessKeyStep.rounded())
         settings.volume_key_step = Int(volumeKeyStep.rounded())
+        settings.osd_brightness_enabled = osdBrightness
+        settings.osd_volume_enabled = osdVolume
         // The presence threshold is not saved here: the shown value may belong to the monitored display, so
         // writePresenceMinBrightness sends it. save() keeps the stored threshold from the latest snapshot.
         settings.inference_device = inferenceDevice

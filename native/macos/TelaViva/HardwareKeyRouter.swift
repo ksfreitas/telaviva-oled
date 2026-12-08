@@ -177,6 +177,9 @@ enum HardwareKeyPolicy {
 /// The monitor a key event was resolved to, and the connection generation it was resolved against.
 struct HardwareKeyOwner: Equatable { let monitorID: String; let generation: UInt64 }
 
+/// A key the core consumed for an external monitor, as passed to HardwareKeyRouter.onKeyHandled.
+struct HardwareKeyHandled: Equatable { let monitorID: String; let displayID: CGDirectDisplayID; let feature: HardwareKeyFeature; let isMute: Bool }
+
 /// The core's key machine as the router sees it. Called synchronously from the event tap.
 protocol HardwareKeyControlling: AnyObject {
     /// Returns true when the key event must be swallowed.
@@ -247,6 +250,10 @@ final class HardwareKeyRouter: ObservableObject {
 
     @Published private(set) var status: HardwareKeyRouterStatus = .disabled
     var onStatusChange: ((HardwareKeyRouterStatus) -> Void)?
+    /// Invoked on the thread that runs the event tap callback (the main run loop) after the core consumed a key-down
+    /// (including autorepeat) for an external monitor. Never invoked for a key-up, a declined key, a key without an
+    /// owner or the built-in screen.
+    var onKeyHandled: ((HardwareKeyHandled) -> Void)?
     /// Always invoked on the main queue, once on the first evaluation and then only when the value changes.
     var onPermissionsChange: ((HardwareKeyPermissions) -> Void)?
 
@@ -527,6 +534,16 @@ final class HardwareKeyRouter: ObservableObject {
         stateLock.lock()
         resolver.record(event, owner: owner, consumed: consume)
         stateLock.unlock()
+        if consume, event.phase == .down, let owner {
+            // The display is read under stateLock; the callback runs after the lock is released.
+            stateLock.lock()
+            let target = displays.first(where: { $0.monitorID == owner.monitorID && !$0.isBuiltin })
+            stateLock.unlock()
+            if let target {
+                onKeyHandled?(HardwareKeyHandled(monitorID: owner.monitorID, displayID: target.displayID,
+                                                 feature: event.feature, isMute: event.controlsKey == "mute"))
+            }
+        }
         return consume
     }
 

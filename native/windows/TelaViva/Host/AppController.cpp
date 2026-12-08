@@ -2,6 +2,7 @@
 
 #include "Host/AppController.h"
 #include "Host/Dxva2PortProvider.h"
+#include "Host/OsdController.h"
 #include "Host/PlatformWindow.h"
 #include "Host/Strings.h"
 #include "Host/ThreadExecutor.h"
@@ -35,6 +36,9 @@
 #include "Platform/LaptopPanel.h"
 #include "Platform/LaunchAtLogin.h"
 #include "Platform/MediaCaptureBackend.h"
+#include "Platform/MonitorHandles.h"
+#include "Platform/OsdModel.h"
+#include "Platform/OsdPolicy.h"
 #include "Platform/PowerEvents.h"
 #include "Platform/ProtectionRules.h"
 #include "Platform/Scheduler.h"
@@ -736,6 +740,14 @@ struct AppController::Services {
     // Set in the constructor only when TELAVIVA_LOG_LEVEL asks for debug; empty otherwise.
     std::function<void(const std::string&)> trace;
 
+    // ---- On-screen indicator, volume only. setOsd sets osd and monitorHandles once, on the UI thread, before
+    // start(). Every other read copies osd under osdMutex, so a null osd means nothing runs. osdMonitorId is the
+    // monitor the indicator was last shown for, read and written under osdMutex. ----
+    std::mutex osdMutex;
+    std::shared_ptr<OsdController> osd;
+    std::shared_ptr<MonitorHandles> monitorHandles;
+    std::string osdMonitorId;
+
     bool stopped = false;
 
     // Gives the analyzer the stored device when it differs from the last one applied. The value is
@@ -763,6 +775,13 @@ struct AppController::Services {
         applyInferenceDevice(inferenceDevice);
         ddc->onSnapshot(snapshot);
         controls->observe(snapshot);
+        // While the indicator is visible, it follows the value of the monitor it shows. Nothing runs while hidden.
+        std::string shownMonitor;
+        {
+            std::lock_guard<std::mutex> lock(osdMutex);
+            shownMonitor = osdMonitorId;
+        }
+        refreshOsdVolume(shownMonitor);
         driver->onSnapshot(snapshot);
         {
             std::lock_guard<std::mutex> lock(screensaverMutex);
@@ -854,6 +873,99 @@ struct AppController::Services {
         if (onFlyoutState) {
             onFlyoutState(buildFlyoutState(snapshot, *controls, builtinHolding, builtinNotice));
         }
+    }
+
+    // ---- On-screen indicator, volume only. Called from the key consumer, the draft observer and publish(),
+    // never from the hook thread and never with keyMutex held. ----
+
+    // The content for one monitor's volume: the draft while one exists (a failed draft falls back), else the
+    // confirmed value of the latest snapshot. Nullopt when the monitor is not in that snapshot or no value is known.
+    // Takes settingsMutex and, inside queryDraft, the controls driver's own lock; never keyMutex.
+    std::optional<telaviva::OsdContent> resolveOsdVolume(const std::string& monitorId)
+    {
+        std::string name;
+        std::optional<double> confirmed;
+        bool found = false;
+        {
+            std::lock_guard<std::mutex> lock(settingsMutex);
+            for (const MonitorSnapshot& monitor : latestSnapshot.monitors) {
+                if (monitor.id != monitorId) {
+                    continue;
+                }
+                found = true;
+                // The name the popup card shows, or the id when the core sent none.
+                name = monitor.name.empty() ? monitor.id : monitor.name;
+                // The same rule as observedPercent(monitorId) for brightness: no value without observed or raw.
+                if (monitor.volume.observed || monitor.volume.raw) {
+                    confirmed = observedPercent(monitor.volume);
+                }
+                break;
+            }
+        }
+        if (!found) {
+            return std::nullopt;
+        }
+        // The same draft query buildSlider makes for the volume slider.
+        const telaviva::DraftView view = controls->queryDraft(monitorId, "volume");
+        const std::optional<double> draft = view.hasDraft ? std::optional<double>(view.draft) : std::nullopt;
+        const std::optional<double> value = telaviva::osdResolveValue(draft, view.status == "failed", confirmed);
+        if (!value) {
+            return std::nullopt;
+        }
+        return telaviva::OsdContent{ monitorId, name, *value };
+    }
+
+    // Pushes the volume value of monitorId to the indicator, but only while the indicator is visible and shows
+    // that monitor. Nothing is resolved while it is hidden or unset.
+    void refreshOsdVolume(const std::string& monitorId)
+    {
+        std::shared_ptr<OsdController> indicator;
+        {
+            std::lock_guard<std::mutex> lock(osdMutex);
+            if (!osd || monitorId != osdMonitorId) {
+                return;
+            }
+            indicator = osd;
+        }
+        if (!indicator->visible()) {
+            return;
+        }
+        const std::optional<telaviva::OsdContent> content = resolveOsdVolume(monitorId);
+        if (content) {
+            indicator->update(monitorId, content->value);
+        }
+    }
+
+    // Shows the volume indicator for a volume or mute key that the controls consumed on ownerMonitorId. Called on the
+    // key consumer after controls->key returns, with no lock held. Nothing runs while osd is null.
+    void showOsdForKey(bool mute, const std::string& ownerMonitorId)
+    {
+        std::shared_ptr<OsdController> indicator;
+        {
+            std::lock_guard<std::mutex> lock(osdMutex);
+            indicator = osd;
+        }
+        if (!indicator) {
+            return;
+        }
+        bool volumeEnabled = false;
+        {
+            std::lock_guard<std::mutex> lock(settingsMutex);
+            volumeEnabled = latestSettings.osd_volume_enabled;
+        }
+        const telaviva::OsdFeature feature = mute ? telaviva::OsdFeature::Mute : telaviva::OsdFeature::Volume;
+        if (!telaviva::osdShouldShow(telaviva::OsdOrigin::Key, feature, true, volumeEnabled)) {
+            return;
+        }
+        const std::optional<telaviva::OsdContent> content = resolveOsdVolume(ownerMonitorId);
+        if (!content) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(osdMutex);
+            osdMonitorId = ownerMonitorId;
+        }
+        indicator->show(*content);
     }
 
     // ---- Volume keys: helpers. Called from publish(), the audio owner callback and keyConsumer. ----
@@ -1014,6 +1126,12 @@ struct AppController::Services {
                 if (trace) {
                     trace("keys: controls consume=" + std::string(consume ? "yes" : "no") + " owner=" +
                         (traceOwner.empty() ? std::string("none") : traceMonitor(traceOwner)));
+                }
+                // A consumed volume or mute key shows the indicator on its owner, on key-down events including
+                // autorepeat (the same window is updated). Key-up never shows it. This is the consumer thread,
+                // not the hook thread, and no lock is held here.
+                if (consume && owner && down) {
+                    showOsdForKey(name == "mute", owner->monitorId);
                 }
             }
         }
@@ -1190,7 +1308,11 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     });
     // A draft change refreshes the flyout from the latest published snapshot, as refresh() does.
     // The snapshot is copied under settingsMutex, the lock the snapshot thread writes it under.
-    s.controls->setDraftObserver([&s](const std::string&, const std::string&) {
+    s.controls->setDraftObserver([&s](const std::string& monitorId, const std::string& feature) {
+        // The indicator follows the volume draft of the monitor it shows. Nothing runs while it is hidden.
+        if (feature == "volume") {
+            s.refreshOsdVolume(monitorId);
+        }
         if (!s.onFlyoutState || !s.bridge->isOpen()) {
             return;
         }
@@ -1569,6 +1691,19 @@ void AppController::start()
         s.onFlyoutState(unavailableState());
     }
     s.ddc->refresh();
+}
+
+// Called once on the UI thread, after the constructor and before start(). The handles reach DdcController here, so the
+// first enumeration already fills the map.
+void AppController::setOsd(std::shared_ptr<OsdController> osd, std::shared_ptr<MonitorHandles> handles)
+{
+    Services& s = *services_;
+    {
+        std::lock_guard<std::mutex> lock(s.osdMutex);
+        s.osd = std::move(osd);
+        s.monitorHandles = handles;
+    }
+    s.ddc->setMonitorHandles(std::move(handles));
 }
 
 telaviva::CoreBridge* AppController::bridge()

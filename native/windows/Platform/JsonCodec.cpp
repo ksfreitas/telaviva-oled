@@ -911,6 +911,8 @@ Snapshot parseSnapshot(const std::string& text)
     if (const auto settings = objectField(root, "settings")) {
         snapshot.settings.presence_protection_enabled = boolOr(*settings, "presence_protection_enabled", false);
         snapshot.settings.hardware_keys_enabled = boolOr(*settings, "hardware_keys_enabled", false);
+        snapshot.settings.osd_brightness_enabled = boolOr(*settings, "osd_brightness_enabled", true);
+        snapshot.settings.osd_volume_enabled = boolOr(*settings, "osd_volume_enabled", false);
         snapshot.settings.ambient_follow_enabled = boolOr(*settings, "ambient_follow_enabled", false);
         snapshot.settings.locale = stringOr(*settings, "locale", "");
         snapshot.settings.presence_sampling_interval_s = numberOr(*settings, "presence_sampling_interval_s", 0.0);

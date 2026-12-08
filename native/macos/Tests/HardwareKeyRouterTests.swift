@@ -148,6 +148,12 @@ private struct HardwareKeyRouterTests {
         unfollowedBrightnessStillHandled()
         emptyFollowedSetRestoresBrightness()
         followedChangeKeepsInFlightPress()
+        keyHandledForConsumedVolumeKey()
+        keyHandledForMuteKey()
+        keyHandledForConsumedBrightnessKey()
+        keyHandledNotForDeclinedKey()
+        keyHandledNotWithoutOwner()
+        keyHandledOnKeyDownOnly()
         print("Hardware-key router tests passed")
     }
 
@@ -1069,6 +1075,100 @@ private struct HardwareKeyRouterTests {
                "the next key-down follows the new set and resolves nothing")
         expect(routed(router, controls, key(Int(NX_KEYTYPE_BRIGHTNESS_UP), phase: .up), pointer: onMonitor, displays: [monitor]) == nil,
                "release of the unowned press resolves nothing")
+        router.shutdown()
+    }
+
+    /// A consumed volume-up with an external owner reports that monitor's display once, as a volume key.
+    private static func keyHandledForConsumedVolumeKey() {
+        let controls = FakeControls()
+        let router = HardwareKeyRouter(controls: controls)
+        var handled: [HardwareKeyHandled] = []
+        router.onKeyHandled = { handled.append($0) }
+        router.setDefaultOutput(uid: outputUID)
+        let monitor = display(audioUID: outputUID)
+        expect(routed(router, controls, key(Int(NX_KEYTYPE_SOUND_UP)), pointer: elsewhere, displays: [monitor]) == monitorA,
+               "volume press resolves the default output's monitor")
+        expect(handled == [HardwareKeyHandled(monitorID: "monitor-a", displayID: monitor.displayID, feature: .volume, isMute: false)],
+               "a consumed volume-up reports its monitor and display once")
+        router.shutdown()
+    }
+
+    /// A consumed mute reports the same monitor and display as a volume key, with isMute set.
+    private static func keyHandledForMuteKey() {
+        let controls = FakeControls()
+        let router = HardwareKeyRouter(controls: controls)
+        var handled: [HardwareKeyHandled] = []
+        router.onKeyHandled = { handled.append($0) }
+        router.setDefaultOutput(uid: outputUID)
+        let monitor = display(audioUID: outputUID)
+        expect(routed(router, controls, muteKey(), displays: [monitor]) == monitorA, "mute press resolves the default output's monitor")
+        expect(handled == [HardwareKeyHandled(monitorID: "monitor-a", displayID: monitor.displayID, feature: .volume, isMute: true)],
+               "a consumed mute reports the volume feature with isMute set")
+        router.shutdown()
+    }
+
+    /// A consumed brightness key reports the monitor under the pointer with the brightness feature.
+    private static func keyHandledForConsumedBrightnessKey() {
+        let controls = FakeControls()
+        let router = HardwareKeyRouter(controls: controls)
+        var handled: [HardwareKeyHandled] = []
+        router.onKeyHandled = { handled.append($0) }
+        let monitor = display()
+        expect(routed(router, controls, key(Int(NX_KEYTYPE_BRIGHTNESS_UP)), pointer: onMonitor, displays: [monitor]) == monitorA,
+               "brightness press resolves the monitor under the pointer")
+        expect(handled == [HardwareKeyHandled(monitorID: "monitor-a", displayID: monitor.displayID, feature: .brightness, isMute: false)],
+               "a consumed brightness key reports the brightness feature")
+        router.shutdown()
+    }
+
+    /// A key the core declines still carries its owner to the core, but is never reported.
+    private static func keyHandledNotForDeclinedKey() {
+        let controls = FakeControls()
+        controls.answer = false
+        let router = HardwareKeyRouter(controls: controls)
+        var handled: [HardwareKeyHandled] = []
+        router.onKeyHandled = { handled.append($0) }
+        router.setDefaultOutput(uid: outputUID)
+        let monitor = display(audioUID: outputUID)
+        expect(!router.processForTesting(key(Int(NX_KEYTYPE_SOUND_UP)), pointer: elsewhere, displays: [monitor]),
+               "the core declines the volume press, so it passes through")
+        expect(controls.calls.last?.owner == monitorA, "the declined press still had its owner")
+        expect(handled.isEmpty, "a declined key is not reported")
+        router.shutdown()
+    }
+
+    /// A key the core consumes without any owner (no default output here) is not reported.
+    private static func keyHandledNotWithoutOwner() {
+        let controls = FakeControls()
+        let router = HardwareKeyRouter(controls: controls)
+        var handled: [HardwareKeyHandled] = []
+        router.onKeyHandled = { handled.append($0) }
+        let monitor = display(audioUID: outputUID)
+        expect(router.processForTesting(key(Int(NX_KEYTYPE_SOUND_UP)), pointer: elsewhere, displays: [monitor]),
+               "the core consumes the volume press even without an owner")
+        expect(controls.calls.last?.owner == nil, "the press has no owner without a default output")
+        expect(handled.isEmpty, "a consumed key without an owner is not reported")
+        router.shutdown()
+    }
+
+    /// Only key-downs are reported: an autorepeat key-down reports again, while a consumed key-up for the same owner is silent.
+    private static func keyHandledOnKeyDownOnly() {
+        let controls = FakeControls()
+        let router = HardwareKeyRouter(controls: controls)
+        var handled: [HardwareKeyHandled] = []
+        router.onKeyHandled = { handled.append($0) }
+        router.setDefaultOutput(uid: outputUID)
+        let monitor = display(audioUID: outputUID)
+        let report = HardwareKeyHandled(monitorID: "monitor-a", displayID: monitor.displayID, feature: .volume, isMute: false)
+        expect(routed(router, controls, key(Int(NX_KEYTYPE_SOUND_UP)), pointer: elsewhere, displays: [monitor]) == monitorA,
+               "volume press latches the default output's monitor")
+        expect(handled == [report], "the consumed press is reported once")
+        expect(routed(router, controls, key(Int(NX_KEYTYPE_SOUND_UP), repeat: true), pointer: elsewhere, displays: [monitor]) == monitorA,
+               "autorepeat keeps the latched owner")
+        expect(handled == [report, report], "an autorepeat key-down is reported again")
+        expect(routed(router, controls, key(Int(NX_KEYTYPE_SOUND_UP), phase: .up), pointer: elsewhere, displays: [monitor]) == monitorA,
+               "the consumed release carries the latched owner")
+        expect(handled == [report, report], "a consumed key-up is not reported")
         router.shutdown()
     }
 }
