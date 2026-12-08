@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace telaviva {
 
@@ -25,6 +26,14 @@ std::string osdValueText(double value);
 
 // Fraction 0..1 for the display-only slider. Muted gives 0.
 double osdSliderFraction(double value);
+
+// Replaces {0} and {1} in one pass, so a substituted value is never scanned for placeholders.
+// Text without placeholders is copied unchanged.
+std::wstring osdFillPlaceholders(std::wstring_view format, std::wstring_view first, std::wstring_view second);
+
+// Resource key of the screen reader announcement: "osd.announce.muted" when the content is muted,
+// otherwise "osd.announce.volume". Windows has no brightness indicator, so there is no brightness key.
+std::string osdAnnounceKey(const OsdContent& content);
 
 // Cancels a scheduled callback. Calling it after the callback has run is harmless.
 using OsdCancel = std::function<void()>;
@@ -52,7 +61,8 @@ public:
 
     // First call: onShow; later while visible: onUpdate. Always cancels and re-arms both timers.
     void show(const OsdContent& next);
-    // Ignored when hidden or unchanged. Otherwise stores the value, re-arms only the announce timer, then calls onUpdate.
+    // Ignored when hidden or unchanged. Otherwise stores the value, re-arms both the hide and the announce
+    // timers (the indicator fades 1.5 s after the last change), then calls onUpdate.
     void update(double value);
     // Cancels both timers and marks the model hidden. onHide only if it was visible.
     void hide();

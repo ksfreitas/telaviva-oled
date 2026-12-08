@@ -397,6 +397,27 @@ TEST(controls_driver_key_returns_the_core_consume)
     CHECK(!rig.driver.key("volume_up", false, false, false, std::nullopt));
 }
 
+TEST(controls_driver_key_answer_reports_a_cancelled_repeat_as_not_acted)
+{
+    Rig rig;
+    // An autorepeat the core consumed and cancelled: consume true, acted false.
+    rig.api.queued.push_back(R"json({"value":{"consume":true,"acted":false},"effects":[],"next_deadline":null})json");
+    const telaviva::KeyAnswer cancelled = rig.driver.keyAnswer("volume_up", true, true, false, std::nullopt);
+    CHECK(cancelled.consume);
+    CHECK(!cancelled.acted);
+
+    // The reply omits acted, so acted follows consume.
+    rig.api.queued.push_back(R"json({"value":{"consume":true},"effects":[],"next_deadline":null})json");
+    const telaviva::KeyAnswer acted = rig.driver.keyAnswer("volume_up", true, false, false, std::nullopt);
+    CHECK(acted.consume);
+    CHECK(acted.acted);
+
+    // Not consumed and no acted field: both false.
+    const telaviva::KeyAnswer passed = rig.driver.keyAnswer("volume_up", false, false, false, std::nullopt);
+    CHECK(!passed.consume);
+    CHECK(!passed.acted);
+}
+
 TEST(controls_driver_shutdown_stops_everything)
 {
     Rig rig;

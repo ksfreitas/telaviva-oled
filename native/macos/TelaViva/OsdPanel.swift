@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import os
 import SwiftUI
 
 /// What the indicator reads from the rest of the app. The panel never references the core or the settings store.
@@ -17,7 +18,7 @@ struct OsdDependencies {
 }
 
 /// Shows the on-screen indicator for a key that the core consumed for an external monitor.
-/// Everything runs on the main thread except `draftChanged`, which hops to the main queue itself.
+/// Everything runs on the main thread except `draftChanged`, which checks a lock-protected flag and then hops to the main queue.
 final class OsdController {
     private let dependencies: OsdDependencies
     private let model: OsdModel
@@ -26,24 +27,28 @@ final class OsdController {
     private var hostingView: NSHostingView<OsdView>?
     /// Reduce Motion as read when the indicator was last shown or updated; hiding reuses it instead of reading it again.
     private var reduceMotionAtShow = false
+    /// Whether the indicator is shown. Set by the show and hide handlers on the main thread and read by
+    /// `draftChanged` on any thread, so it is lock-protected.
+    private let visibleFlag = OSAllocatedUnfairLock(initialState: false)
 
     init(_ dependencies: OsdDependencies) {
         self.dependencies = dependencies
         self.model = OsdModel(schedule: OsdController.schedule)
-        model.onShow = { [weak self] content in self?.present(content, animated: true) }
+        model.onShow = { [weak self] content in
+            self?.visibleFlag.withLock { $0 = true }
+            self?.present(content, animated: true)
+        }
         model.onUpdate = { [weak self] content in self?.present(content, animated: false) }
-        model.onHide = { [weak self] in self?.hidePanel() }
+        model.onHide = { [weak self] in
+            self?.visibleFlag.withLock { $0 = false }
+            self?.hidePanel()
+        }
         model.onAnnounce = { [weak self] content in self?.announce(content) }
     }
 
     /// Main thread, after the core consumed a key for an external monitor. Shows the indicator when the trigger policy allows it.
     func keyHandled(_ action: HardwareKeyHandled) {
-        let feature: OsdFeature
-        if action.isMute {
-            feature = .mute
-        } else {
-            feature = action.feature == .brightness ? .brightness : .volume
-        }
+        let feature = OsdFeature.from(isMute: action.isMute, isBrightness: action.feature == .brightness)
         let switches = dependencies.settings()
         guard OsdTriggerPolicy.shouldShow(origin: .key, feature: feature, displayIsExternal: true,
                                           brightnessEnabled: switches.brightness,
@@ -59,8 +64,10 @@ final class OsdController {
         model.show(content)
     }
 
-    /// Any thread. Hops to the main queue; while the indicator is hidden the hop does nothing else.
+    /// Any thread. Returns at once while the indicator is hidden, since the next show resolves the draft anyway;
+    /// otherwise it hops to the main queue to refresh the shown value.
     func draftChanged(monitorID: String) {
+        guard visibleFlag.withLock({ $0 }) else { return }
         DispatchQueue.main.async { [weak self] in
             self?.refreshShown(monitorID: monitorID)
         }
@@ -134,15 +141,9 @@ final class OsdController {
 
     /// Posts the VoiceOver announcement for `content`. Focus does not move.
     private func announce(_ content: OsdContent) {
-        let key: String
-        if content.isMuted {
-            key = "osd.announce.muted"
-        } else {
-            key = content.kind == .brightness ? "osd.announce.brightness" : "osd.announce.volume"
-        }
-        let text = dependencies.text(key)
-            .replacingOccurrences(of: "{0}", with: content.monitorName)
-            .replacingOccurrences(of: "{1}", with: "\(Int(content.value.rounded()))")
+        let text = OsdAnnouncement.text(format: dependencies.text(OsdAnnouncement.key(for: content)),
+                                        monitorName: content.monitorName,
+                                        value: "\(Int(content.value.rounded()))")
         NSAccessibility.post(element: NSApp as Any,
                              notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
@@ -304,11 +305,17 @@ private struct OsdBackground: View {
 
     @ViewBuilder
     private func material(in shape: RoundedRectangle) -> some View {
+        // The CI runner may ship an SDK older than macOS 26, where glassEffect does not exist, so the
+        // Liquid Glass branch is compiled only with Swift 6.2 (Xcode 26). #available still picks it at run time.
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             Color.clear.glassEffect(.regular, in: shape)
         } else {
             OsdVisualEffect().clipShape(shape)
         }
+        #else
+        OsdVisualEffect().clipShape(shape)
+        #endif
     }
 }
 

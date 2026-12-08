@@ -314,8 +314,11 @@ fn osd_settings_missing_from_old_files_load_with_the_defaults() {
         Settings::from_json(br#"{"schema_version":1,"presence_protection_enabled":true}"#).unwrap();
     assert!(old.osd_brightness_enabled);
     assert!(!old.osd_volume_enabled);
+    // A non-default value from the file survives, so the file was read and not replaced.
+    assert!(old.presence_protection_enabled);
     // The same through the settings file load path.
     let root = std::env::temp_dir().join(format!("telaviva-osd-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::create_dir_all(&root);
     let path = root.join("settings.json");
     std::fs::write(
@@ -328,8 +331,13 @@ fn osd_settings_missing_from_old_files_load_with_the_defaults() {
         ..CoreOptions::default()
     })
     .unwrap();
-    assert!(core.settings().unwrap().osd_brightness_enabled);
-    assert!(!core.settings().unwrap().osd_volume_enabled);
+    let loaded = core.settings().unwrap();
+    assert!(loaded.osd_brightness_enabled);
+    assert!(!loaded.osd_volume_enabled);
+    // The default is false, so this proves the file was read as written.
+    assert!(loaded.presence_protection_enabled);
+    // A rejected file is renamed to settings.json.corrupt and replaced by defaults.
+    assert!(!root.join("settings.json.corrupt").exists());
     let _ = std::fs::remove_dir_all(root);
 }
 

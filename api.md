@@ -91,7 +91,8 @@ Each event is one UTF-8 JSON object with a string `type` and a number `now`. Unk
 
 - `observe` carries the snapshot's `monitors` and `pending_actions`. In each channel, `observed` is the normalized 0 to 100 percentage (the snapshot's `normalized` field), and `min` and `max` are the raw device range. A snapshot older than the last applied revision is ignored; an equal revision is accepted. Each array is capped at 64 monitors and 128 pending actions; more is rejected. `kind` is one of `set_brightness`, `set_volume` or `read_brightness`; an action of another kind fails with `unsupported` and the failure is reported. A pending action's `value` is the raw device target, which the machine rounds.
 - A channel is eligible when it is supported, its observed value is non-null, the display is not `asleep`, the identity is `stable`, and `max` is greater than `min`.
-- `key` is `volume_up`, `volume_down`, `mute`, `brightness_up` or `brightness_down`; the matching feature is derived from the key. `owner` is the target the shell resolved. A `null` owner, or one that does not resolve to a supported, awake target with a known level from 0 to 100, means there is no eligible target, so the machine answers `{"consume": false}` for the whole sequence. A change of the `volume_owner` set by `configure` clears all remembered mute levels; a different `owner` on a key event does not.
+- `key` is `volume_up`, `volume_down`, `mute`, `brightness_up` or `brightness_down`; the matching feature is derived from the key. `owner` is the target the shell resolved. A `null` owner, or one that does not resolve to a supported, awake target with a known level from 0 to 100, means there is no eligible target, so the machine answers `{"consume": false, "acted": false}` for the whole sequence. A change of the `volume_owner` set by `configure` clears all remembered mute levels; a different `owner` on a key event does not.
+- `acted` is true when the core acted on the event: it was consumed and the press was not cancelled. A held key's repeat, or the release of its press, that the core consumed but cancelled (its owner is no longer live, or its level is unknown) is swallowed without acting. Shells show the on-screen indicator only for a key-down with `consume` and `acted` both true.
 - The shell owns the swallow decision on Windows; macOS uses the returned `consume`.
 
 ### Controls result
@@ -112,7 +113,7 @@ Every successful event returns one object:
 | Event | `value` |
 |---|---|
 | `slider` | `{ "draft": <number>, "status": "pending" }`, or `null` when the target was ignored (unknown monitor, ineligible, asleep, draft cap, non-finite) |
-| `key` | `{ "consume": <Boolean> }` |
+| `key` | `{ "consume": <Boolean>, "acted": <Boolean> }` |
 | `query_draft` | `{ "has_draft": <Boolean>, "draft": <number>, "status": "ready", "pending" or "failed" }` |
 | any other event | `null` |
 
@@ -140,7 +141,7 @@ Effects are an ordered array. The shell executes them in order, outside any lock
 | Null handle or null `out` | `TV_INVALID_ARGUMENT` |
 | Panic inside a step, or a poisoned lock | `TV_INTERNAL`; the shell should stop using the handle. The Windows wrapper instead returns an empty reply on any non-OK status and ignores that event |
 | Unknown `monitor_id` on `slider` or `monitor_removed` | Accepted, ignored (`value` null) |
-| `key` whose `owner` is null or unknown | Accepted; `value` is `{"consume": false}` |
+| `key` whose `owner` is null or unknown | Accepted; `value` is `{"consume": false, "acted": false}` |
 | `submitted` or `attempt_done` with an unknown token | Accepted, ignored |
 | Event after `shutdown` | Accepted, ignored |
 

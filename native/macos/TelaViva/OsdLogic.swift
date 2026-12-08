@@ -18,6 +18,15 @@ enum OsdFeature: CaseIterable {
     case brightness
     case volume
     case mute
+
+    /// Maps a handled hardware key to the feature the indicator shows. A mute key is always `.mute`,
+    /// whatever the key's feature says; any other key is brightness or volume.
+    static func from(isMute: Bool, isBrightness: Bool) -> OsdFeature {
+        if isMute {
+            return .mute
+        }
+        return isBrightness ? .brightness : .volume
+    }
 }
 
 /// The kind of value the indicator shows.
@@ -58,6 +67,38 @@ enum OsdSegments {
         return (0..<count).map { index in
             min(max(filled - Double(index), 0), 1)
         }
+    }
+}
+
+/// Builds the VoiceOver announcement text for the indicator.
+enum OsdAnnouncement {
+    /// The localization key for `content`: muted for a volume at zero, else the key of its kind.
+    static func key(for content: OsdContent) -> String {
+        if content.isMuted {
+            return "osd.announce.muted"
+        }
+        return content.kind == .brightness ? "osd.announce.brightness" : "osd.announce.volume"
+    }
+
+    /// Fills `{0}` with the monitor name and `{1}` with the value in one pass over `format`. A substituted
+    /// value is appended as it is and never scanned again, so a monitor name that contains `{1}` stays literal.
+    static func text(format: String, monitorName: String, value: String) -> String {
+        var result = ""
+        var index = format.startIndex
+        while index < format.endIndex {
+            let rest = format[index...]
+            if rest.hasPrefix("{0}") {
+                result += monitorName
+                index = format.index(index, offsetBy: 3)
+            } else if rest.hasPrefix("{1}") {
+                result += value
+                index = format.index(index, offsetBy: 3)
+            } else {
+                result.append(format[index])
+                index = format.index(after: index)
+            }
+        }
+        return result
     }
 }
 
@@ -191,11 +232,14 @@ final class OsdModel {
     }
 
     /// Changes the shown value. Ignored while hidden or when the value is unchanged. Otherwise the
-    /// content is stored, the announce timer is armed again (the hide timer is not), and onUpdate runs.
+    /// content is stored, both the hide and the announce timers are cancelled and armed again (so the
+    /// indicator fades out 1.5 s after the last change), and onUpdate runs.
     func update(value: Double) {
         guard var next = content, next.value != value else { return }
         next.value = value
         content = next
+        hideTimer?.cancel()
+        armHideTimer()
         announceTimer?.cancel()
         armAnnounceTimer()
         onUpdate?(next)

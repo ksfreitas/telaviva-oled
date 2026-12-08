@@ -33,8 +33,8 @@ constexpr DWORD kDwmwcpRound = 2;
 constexpr wchar_t kGlyphVolume[] = L"\xE767";
 constexpr wchar_t kGlyphMuted[] = L"\xE74F";
 
-// The window is 300 DIP wide, and the content is measured at this width.
-constexpr float kWidthDip = 300.0f;
+// The window is kOsdWidthDip DIP wide, and the content is measured at this width.
+constexpr float kWidthDip = static_cast<float>(telaviva::kOsdWidthDip);
 
 // Fade-out length of 150 ms, in the 100 ns ticks that TimeSpan uses.
 constexpr std::int64_t kTicksPerMillisecond = 10'000;
@@ -227,7 +227,9 @@ void OsdWindow::showAt(telaviva::OsdRect const& pixelRect)
         fade_ = nullptr;
     }
     root_.Opacity(1.0);
-    // Both the backdrop and the animation setting are read at every show, not when the window is created.
+    // The caption brush, the backdrop and the animation setting are read at every show, not only when
+    // the window is created, so a theme change applies from the next show.
+    caption_.Foreground(themeBrush(L"TextFillColorSecondaryBrush"));
     animate_ = animationsEnabled();
     applyBackdrop();
 

@@ -597,6 +597,14 @@ void applyControlsValue(const json::IJsonValue& value, ControlsResult& result)
             throwControls("has a non-boolean 'consume'");
         }
         result.consume = *consume;
+        // Optional: false when the core consumed an autorepeat it cancelled (nothing written).
+        if (hasField(*object, "acted")) {
+            const std::optional<bool> acted = boolField(*object, "acted");
+            if (!acted) {
+                throwControls("has a non-boolean 'acted'");
+            }
+            result.acted = *acted;
+        }
     } else {
         result.draft = parseDraftValue(*object);
     }

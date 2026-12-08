@@ -10,9 +10,12 @@ struct OsdRect {
     int bottom = 0;
 };
 
+// Width of the indicator window in device-independent pixels (DIP, 96 per inch).
+constexpr int kOsdWidthDip = 300;
+
 // Size in device-independent pixels (DIP, 96 per inch).
 struct OsdSizeDip {
-    int width = 300;
+    int width = kOsdWidthDip;
     int height = 0;
 };
 

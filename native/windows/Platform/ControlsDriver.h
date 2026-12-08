@@ -20,6 +20,13 @@
 
 namespace telaviva {
 
+// The core's answer to one key event. acted is false when the core consumed a key but cancelled
+// it (an autorepeat it dropped, nothing written); it defaults to consume when the reply omits it.
+struct KeyAnswer {
+    bool consume = false;
+    bool acted = false;
+};
+
 class ControlsDriver final : public IDdcListener {
 public:
     using DraftObserver = std::function<void(const std::string& monitorId, const std::string& feature)>;
@@ -49,6 +56,10 @@ public:
 
     // Key event. Returns the core's consume decision (false when the reply has none).
     bool key(const std::string& key, bool down, bool repeat, bool fine, const std::optional<KeyOwnerRef>& owner);
+
+    // Key event with the core's consume and acted decisions. Dispatches exactly like key().
+    KeyAnswer keyAnswer(const std::string& key, bool down, bool repeat, bool fine,
+                        const std::optional<KeyOwnerRef>& owner);
 
     // Current draft for drawing a control. Thread-safe. Returns a default DraftView when the
     // core gives no draft.

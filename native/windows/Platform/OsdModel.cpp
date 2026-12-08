@@ -1,6 +1,7 @@
 #include "OsdModel.h"
 
 #include <cmath>
+#include <cstddef>
 #include <utility>
 
 namespace telaviva {
@@ -35,6 +36,31 @@ double osdSliderFraction(double value)
         return 1;
     }
     return value / 100.0;
+}
+
+std::wstring osdFillPlaceholders(std::wstring_view format, std::wstring_view first, std::wstring_view second)
+{
+    std::wstring out;
+    out.reserve(format.size() + first.size() + second.size());
+    std::size_t i = 0;
+    while (i < format.size()) {
+        if (format.substr(i, 3) == L"{0}") {
+            out.append(first);
+            i += 3;
+        } else if (format.substr(i, 3) == L"{1}") {
+            out.append(second);
+            i += 3;
+        } else {
+            out.push_back(format[i]);
+            ++i;
+        }
+    }
+    return out;
+}
+
+std::string osdAnnounceKey(const OsdContent& content)
+{
+    return content.muted() ? "osd.announce.muted" : "osd.announce.volume";
 }
 
 OsdModel::OsdModel(OsdSchedule schedule) : schedule_(std::move(schedule)) {}
@@ -82,7 +108,9 @@ void OsdModel::update(double value)
         return;
     }
     content_.value = value;
-    // The timers are re-armed before the callback, so a callback that hides the model leaves no timer.
+    // A change restarts the hide delay and re-announces the new value. Both timers are re-armed before the
+    // callback, so a callback that hides the model leaves no timer.
+    arm(hideTimer_, kHideDelay, &OsdModel::onHideTimer);
     arm(announceTimer_, kAnnounceDelay, &OsdModel::onAnnounceTimer);
     if (onUpdate) {
         onUpdate(content_);
@@ -112,9 +140,13 @@ void OsdModel::arm(Timer& timer, std::chrono::milliseconds delay, Fire fire)
         if (!timer.armed || timer.token != token) {
             return;
         }
+        // Copy the captures before clearing timer.cancel: destroying that cancel may free the object
+        // that owns this closure, so the closure must not read its captures after the reset.
+        OsdModel* self = this;
+        const Fire fireLocal = fire;
         timer.armed = false;
         timer.cancel = nullptr;
-        (this->*fire)();
+        (self->*fireLocal)();
     });
     // The scheduler may have fired the timer already; keep the cancel only while the timer is live.
     if (timer.armed && timer.token == token) {

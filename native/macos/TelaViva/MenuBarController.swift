@@ -285,7 +285,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         // Created here on the main thread, so onDraftChanged never initializes the lazy indicator off main.
         _ = osd
         // Keys the core consumed for an external monitor feed the on-screen indicator.
-        hardwareKeyRouter.onKeyHandled = { [weak self] action in self?.osd.keyHandled(action) }
+        // Hops off the event tap callback, so the indicator work does not delay the tap's consume decision.
+        hardwareKeyRouter.onKeyHandled = { [weak self] action in
+            DispatchQueue.main.async { self?.osd.keyHandled(action) }
+        }
         // Permissions are re-read on activation and after the Accessibility trust state changes; no polling.
         activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.hardwareKeyRouter.refreshPermissions()

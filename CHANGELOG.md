@@ -4,7 +4,7 @@
 
 ### Added
 
-- An on-screen indicator for the external monitor you adjust with the keyboard, on macOS and Windows. It shows the new volume (and, on macOS, the new brightness) on that monitor, like the system indicator, and is controlled by two switches on the Keyboard page of Settings: brightness (on by default, macOS only) and volume (off by default). It never appears for the popup, the built-in screen or automatic changes. Windows has the volume indicator only, because Windows brightness keys are not routed and automatic brightness changes cannot be told apart. See ADR 0049.
+- An on-screen indicator for the external monitor you adjust with the keyboard, on macOS and Windows. It shows the new volume (and, on macOS, the new brightness) on that monitor, like the system indicator, and is controlled by two switches on the Keyboard page of Settings: brightness (on by default, macOS only) and volume (off by default). It never appears for the popup, the built-in screen or automatic changes. Windows has the volume indicator only, because Windows brightness keys are not routed and automatic brightness changes cannot be told apart. The Windows code is written but not built or run; hardware checks are pending. See ADR 0049.
 
 ### Changed
 

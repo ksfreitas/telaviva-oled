@@ -15,9 +15,6 @@
 #include <string_view>
 #include <utility>
 
-// GetDpiForMonitor lives in Shcore.lib, which the app project does not link.
-#pragma comment(lib, "Shcore.lib")
-
 namespace telaviva::host {
 
 namespace {
@@ -26,29 +23,6 @@ namespace peers = winrt::Microsoft::UI::Xaml::Automation::Peers;
 
 // 100 ns ticks per millisecond, as TimeSpan counts them.
 constexpr std::int64_t kTicksPerMillisecond = 10'000;
-
-// Replaces {0} and {1} in one pass, so a substituted value is never scanned for placeholders.
-std::wstring fillPlaceholders(std::wstring_view format, std::wstring_view first, std::wstring_view second)
-{
-    std::wstring out;
-    out.reserve(format.size() + first.size() + second.size());
-    std::size_t i = 0;
-    while (i < format.size()) {
-        if (format.substr(i, 3) == L"{0}") {
-            out.append(first);
-            i += 3;
-        }
-        else if (format.substr(i, 3) == L"{1}") {
-            out.append(second);
-            i += 3;
-        }
-        else {
-            out.push_back(format[i]);
-            ++i;
-        }
-    }
-    return out;
-}
 
 // Monitor names and values are UTF-8 in the model; the XAML text and the announcement are UTF-16.
 std::wstring utf8ToWide(const std::string& value)
@@ -81,8 +55,7 @@ OsdController::OsdController(winrt::Microsoft::UI::Dispatching::DispatcherQueue 
         // A show for another monitor while visible moves the window; a value change only updates the text.
         if (content.monitorId != placedMonitorId_) {
             present(content);
-        }
-        else {
+        } else {
             applyContent(content);
         }
     };
@@ -100,6 +73,8 @@ OsdController::OsdController(winrt::Microsoft::UI::Dispatching::DispatcherQueue 
 
 OsdController::~OsdController()
 {
+    // Queued lambdas check this flag first, so none of them touches this object after it starts to go.
+    alive_->store(false);
     // The model goes first, so its timers are stopped before the window is destroyed.
     model_.reset();
     window_.reset();
@@ -108,7 +83,10 @@ OsdController::~OsdController()
 void OsdController::show(telaviva::OsdContent content)
 {
     // Marshalled because the model and the window belong to the UI thread.
-    static_cast<void>(dispatcher_.TryEnqueue([this, content = std::move(content)] {
+    static_cast<void>(dispatcher_.TryEnqueue([this, alive = alive_, content = std::move(content)] {
+        if (!alive->load()) {
+            return;
+        }
         model_->show(content);
     }));
 }
@@ -119,7 +97,10 @@ void OsdController::update(std::string const& monitorId, double value)
     if (!visible_.load()) {
         return;
     }
-    static_cast<void>(dispatcher_.TryEnqueue([this, monitorId, value] {
+    static_cast<void>(dispatcher_.TryEnqueue([this, alive = alive_, monitorId, value] {
+        if (!alive->load()) {
+            return;
+        }
         if (!model_->visible() || model_->content().monitorId != monitorId) {
             return;
         }
@@ -164,16 +145,17 @@ void OsdController::present(telaviva::OsdContent const& content)
         return;
     }
 
-    // The effective DPI of the monitor the window goes on. It falls back to 96 when the DPI cannot be read.
-    UINT dpiX = 96;
-    UINT dpiY = 96;
+    // The effective DPI of the monitor the window goes on. It falls back to USER_DEFAULT_SCREEN_DPI when the DPI cannot be read.
+    UINT dpiX = USER_DEFAULT_SCREEN_DPI;
+    UINT dpiY = USER_DEFAULT_SCREEN_DPI;
     if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) || dpiX == 0) {
-        dpiX = 96;
+        dpiX = USER_DEFAULT_SCREEN_DPI;
     }
 
     // The work area excludes the taskbar, so the placement leaves room for it.
     const telaviva::OsdRect workArea{ info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom };
     telaviva::OsdSizeDip size;
+    size.width = telaviva::kOsdWidthDip;
     size.height = window_->measuredHeightDip();
     window_->showAt(telaviva::osdPlace(workArea, dpiX, size));
 }
@@ -181,7 +163,7 @@ void OsdController::present(telaviva::OsdContent const& content)
 void OsdController::applyContent(telaviva::OsdContent const& content)
 {
     const std::wstring name = utf8ToWide(content.monitorName);
-    const std::wstring caption = fillPlaceholders(Str("osd.caption"), name, Str("osd.label.volume"));
+    const std::wstring caption = telaviva::osdFillPlaceholders(Str("osd.caption"), name, Str("osd.label.volume"));
     const std::wstring valueText = utf8ToWide(telaviva::osdValueText(content.value));
     window_->apply(caption, valueText, telaviva::osdSliderFraction(content.value), content.muted());
 }
@@ -193,9 +175,8 @@ void OsdController::announce(telaviva::OsdContent const& content)
     }
     const std::wstring name = utf8ToWide(content.monitorName);
     const std::wstring valueText = utf8ToWide(telaviva::osdValueText(content.value));
-    const std::wstring text = content.muted()
-        ? fillPlaceholders(Str("osd.announce.muted"), name, valueText)
-        : fillPlaceholders(Str("osd.announce.volume"), name, valueText);
+    // osdAnnounceKey picks the muted or the volume text, the same rule the indicator uses.
+    const std::wstring text = telaviva::osdFillPlaceholders(Str(telaviva::osdAnnounceKey(content)), name, valueText);
 
     // The caption's peer carries the notification. Focus does not move.
     const auto element = window_->captionElement();

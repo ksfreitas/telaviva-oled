@@ -740,12 +740,11 @@ struct AppController::Services {
     // Set in the constructor only when TELAVIVA_LOG_LEVEL asks for debug; empty otherwise.
     std::function<void(const std::string&)> trace;
 
-    // ---- On-screen indicator, volume only. setOsd sets osd and monitorHandles once, on the UI thread, before
-    // start(). Every other read copies osd under osdMutex, so a null osd means nothing runs. osdMonitorId is the
-    // monitor the indicator was last shown for, read and written under osdMutex. ----
+    // ---- On-screen indicator, volume only. setOsd sets osd once, on the UI thread, before start(). Every
+    // other read copies osd under osdMutex, so a null osd means nothing runs. osdMonitorId is the monitor the
+    // indicator was last shown for, read and written under osdMutex. ----
     std::mutex osdMutex;
     std::shared_ptr<OsdController> osd;
-    std::shared_ptr<MonitorHandles> monitorHandles;
     std::string osdMonitorId;
 
     bool stopped = false;
@@ -936,8 +935,8 @@ struct AppController::Services {
         }
     }
 
-    // Shows the volume indicator for a volume or mute key that the controls consumed on ownerMonitorId. Called on the
-    // key consumer after controls->key returns, with no lock held. Nothing runs while osd is null.
+    // Shows the volume indicator for a volume or mute key that the controls consumed and acted on, on ownerMonitorId.
+    // Called on the key consumer after controls->keyAnswer returns, with no lock held. Nothing runs while osd is null.
     void showOsdForKey(bool mute, const std::string& ownerMonitorId)
     {
         std::shared_ptr<OsdController> indicator;
@@ -1122,15 +1121,16 @@ struct AppController::Services {
                 }
                 // The hook thread has already decided to swallow the key from the route, so the
                 // consume result is traced only.
-                const bool consume = controls->key(name, down, repeat, fine, owner);
+                const telaviva::KeyAnswer answer = controls->keyAnswer(name, down, repeat, fine, owner);
                 if (trace) {
-                    trace("keys: controls consume=" + std::string(consume ? "yes" : "no") + " owner=" +
+                    trace("keys: controls consume=" + std::string(answer.consume ? "yes" : "no") + " owner=" +
                         (traceOwner.empty() ? std::string("none") : traceMonitor(traceOwner)));
                 }
-                // A consumed volume or mute key shows the indicator on its owner, on key-down events including
-                // autorepeat (the same window is updated). Key-up never shows it. This is the consumer thread,
-                // not the hook thread, and no lock is held here.
-                if (consume && owner && down) {
+                // A consumed volume or mute key shows the indicator on its owner, on key-down events. Autorepeat
+                // shows it too, but only while the core still acts on it: a repeat the core consumed and cancelled
+                // (acted false) writes nothing and shows nothing. Key-up never shows it. This is the consumer
+                // thread, not the hook thread, and no lock is held here.
+                if (answer.consume && answer.acted && owner && down) {
                     showOsdForKey(name == "mute", owner->monitorId);
                 }
             }
@@ -1701,7 +1701,6 @@ void AppController::setOsd(std::shared_ptr<OsdController> osd, std::shared_ptr<M
     {
         std::lock_guard<std::mutex> lock(s.osdMutex);
         s.osd = std::move(osd);
-        s.monitorHandles = handles;
     }
     s.ddc->setMonitorHandles(std::move(handles));
 }

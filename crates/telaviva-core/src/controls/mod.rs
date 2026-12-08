@@ -199,7 +199,7 @@ impl Controls {
                         .keys
                         .handle_key(now, &event, owner.as_ref(), &self.manual);
                     effects = self.hand_off_key_intents(now);
-                    value = json!({"consume": consume});
+                    value = json!({"consume": consume, "acted": self.keys.acted()});
                 }
                 Event::QueryDraft {
                     monitor_id,

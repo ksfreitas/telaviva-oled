@@ -222,7 +222,7 @@ When a hardware key changes the brightness or volume of an external monitor, Tel
 - **Show when brightness changes** (macOS only) is on by default. Most monitors do not show brightness on their own screen.
 - **Show when volume changes** (macOS and Windows) is off by default. Leave it off if the monitor already shows the volume on its own screen.
 
-Both switches are disabled while keyboard routing is off, and they keep their values.
+While keyboard routing is off, the switches are disabled and keep their values: on macOS both switches, on Windows the volume switch.
 
 - The indicator appears on the monitor that was adjusted with a brightness or volume key, and only then.
 - It never appears for changes made in the popup, for the built-in screen or the laptop screen (which keeps the system indicator), for a monitor following the laptop brightness, for adaptive brightness or protection dimming, or while its switch is off.
@@ -233,7 +233,7 @@ Both switches are disabled while keyboard routing is off, and they keep their va
 - On macOS, the indicator sits at the top right of the monitor, below the menu bar. On a full-screen monitor, with no menu bar, it sits at the top center. On Windows, it is centered above the taskbar of that monitor.
 - If the monitor cannot be matched to a screen, for example because it was unplugged while the indicator was visible, the main screen (macOS) or the primary monitor (Windows) is used.
 
-On Windows the indicator shows volume only. The Windows app does not route the brightness keys, and it cannot tell a brightness change made by a key from one made by Windows adaptive brightness, by presence protection or by a restore. For the same reason, the Windows Keyboard page has no brightness switch.
+On Windows the indicator shows volume only. The Windows app does not route the brightness keys, and it cannot tell a brightness change made by a key from one made by Windows adaptive brightness, by presence protection or by a restore. For the same reason, the Windows Keyboard page has no brightness switch. The Windows side of the indicator is written but not built or run; hardware checks are pending.
 
 Settings files saved by this version contain the two new switches. An older version resets its settings when it reads such a file, and renames the file to `settings.json.corrupt`. Keep a copy of `settings.json` before you go back to an older version. See the [CHANGELOG](../CHANGELOG.md).
 

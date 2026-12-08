@@ -2,16 +2,17 @@
 
 #include "../Platform/OsdPlacement.h"
 
+using telaviva::kOsdWidthDip;
 using telaviva::OsdRect;
 using telaviva::OsdSizeDip;
 using telaviva::osdPlace;
 
 namespace {
 
-// The OSD is 300 DIP wide and 76 DIP high.
+// The OSD is kOsdWidthDip DIP wide and 76 DIP high.
 OsdRect placeOsd(const OsdRect& workArea, unsigned dpi)
 {
-    return osdPlace(workArea, dpi, OsdSizeDip{300, 76});
+    return osdPlace(workArea, dpi, OsdSizeDip{kOsdWidthDip, 76});
 }
 
 bool sameRect(const OsdRect& a, const OsdRect& b)

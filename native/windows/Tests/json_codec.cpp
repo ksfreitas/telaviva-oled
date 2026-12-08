@@ -892,12 +892,21 @@ TEST(json_codec_controls_result_key_consume)
     const telaviva::ControlsResult consumed =
         telaviva::parseControlsResult(R"({"value":{"consume":true},"effects":[],"next_deadline":20.5})");
     CHECK(consumed.consume.has_value() && *consumed.consume);
+    CHECK(!consumed.acted.has_value());
     CHECK(!consumed.draft.has_value());
     CHECK(nearlyOpt(consumed.nextDeadline, 20.5));
 
     const telaviva::ControlsResult passed =
         telaviva::parseControlsResult(R"({"value":{"consume":false},"effects":[],"next_deadline":null})");
     CHECK(passed.consume.has_value() && !*passed.consume);
+    CHECK(!passed.acted.has_value());
+
+    // A consumed autorepeat the core cancelled: consume true, acted false.
+    const telaviva::ControlsResult cancelled = telaviva::parseControlsResult(
+        R"({"value":{"consume":true,"acted":false},"effects":[],"next_deadline":null})");
+    CHECK(cancelled.consume.has_value() && *cancelled.consume);
+    CHECK(cancelled.acted.has_value() && !*cancelled.acted);
+    CHECK(!cancelled.draft.has_value());
 }
 
 TEST(json_codec_controls_result_query_draft_carries_has_draft)
@@ -923,6 +932,7 @@ TEST(json_codec_controls_result_rejects_malformed_input)
     CHECK(parseControlsThrows(R"({"value":null,"effects":[],"next_deadline":"soon"})"));
     CHECK(parseControlsThrows(R"({"value":"yes","effects":[],"next_deadline":null})"));
     CHECK(parseControlsThrows(R"({"value":{"consume":"yes"},"effects":[],"next_deadline":null})"));
+    CHECK(parseControlsThrows(R"({"value":{"consume":true,"acted":"no"},"effects":[],"next_deadline":null})"));
     // Unknown effect type, unknown op, out-of-range VCP code and an unknown feature.
     CHECK(parseControlsThrows(R"({"value":null,"effects":[{"type":"bogus","token":1}],"next_deadline":null})"));
     CHECK(parseControlsThrows(

@@ -44,6 +44,8 @@ private:
     std::string placedMonitorId_;
     // Mirrors model_->visible(); read from any thread without the dispatcher.
     std::atomic<bool> visible_{ false };
+    // Cleared first thing in the destructor. Each dispatched lambda copies it and returns when it is false.
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
 }  // namespace telaviva::host

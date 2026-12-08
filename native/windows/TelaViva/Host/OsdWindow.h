@@ -26,7 +26,7 @@ public:
     // Sets the texts and the display-only slider. caption is already formatted; valueText has no percent sign.
     void apply(std::wstring const& caption, std::wstring const& valueText, double sliderFraction, bool muted);
 
-    // Height in DIP of the content, measured at 300 DIP width. Call after apply.
+    // Height in DIP of the content, measured at kOsdWidthDip DIP width. Call after apply.
     int measuredHeightDip();
 
     // Re-reads the backdrop settings, then moves the window to pixelRect and shows it without activation.

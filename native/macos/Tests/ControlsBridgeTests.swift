@@ -147,6 +147,8 @@ private struct ControlsBridgeTests {
         nonFiniteSliderIsNotSent()
         nonFiniteConfigureStepsSendTheDefault()
         keyEventCarriesOwnerAndConsume()
+        keyReplyReadsActed()
+        keyAnswerReportsActed()
         shutdownStopsEverything()
         effectChainsStopAtDepthLimit()
         #if TELAVIVA_CORE
@@ -213,6 +215,8 @@ private struct ControlsBridgeTests {
                "an unknown draft status is rejected")
         expect(decode(#"{"value":{"consume":"yes"},"effects":[],"next_deadline":null}"#) == nil,
                "a mistyped consume is rejected")
+        expect(decode(#"{"value":{"consume":true,"acted":"no"},"effects":[],"next_deadline":null}"#) == nil,
+               "a mistyped acted is rejected")
         let attempt = #"{"type":"run_attempt","token":3,"monitor_id":"mon-1""#
         let sideways = #"{"value":null,"effects":[\#(attempt),"op":"sideways","code":16}],"next_deadline":null}"#
         expect(decode(sideways) == nil,
@@ -472,6 +476,30 @@ private struct ControlsBridgeTests {
         harness.stepper.replies = [ControlsResult()]
         expect(!harness.driver.key("brightness_down", down: true, isRepeat: false, fine: false, owner: nil),
                "a reply without a consume answer does not consume")
+    }
+
+    /// A key reply reads `acted` beside `consume`; a reply without `acted` leaves it nil.
+    private static func keyReplyReadsActed() {
+        let cancelled = decode(#"{"value":{"consume":true,"acted":false},"effects":[],"next_deadline":null}"#)
+        expect(cancelled?.consume == true && cancelled?.acted == false,
+               "a cancelled repeat reply carries consume true and acted false")
+        let plain = decode(#"{"value":{"consume":true},"effects":[],"next_deadline":null}"#)
+        expect(plain?.consume == true && plain?.acted == nil, "a reply without acted leaves acted nil")
+    }
+
+    /// The driver answers a key with the reply's `acted`, and with `acted` equal to `consume` when the reply has none.
+    private static func keyAnswerReportsActed() {
+        let harness = Harness()
+        let owner = HardwareKeyOwner(monitorID: "mon-1", generation: 3)
+        harness.stepper.replies = [ControlsResult(consume: true, acted: false)]
+        expect(harness.driver.keyAnswer("brightness_up", down: true, isRepeat: true, fine: false, owner: owner)
+               == HardwareKeyAnswer(consume: true, acted: false), "a cancelled repeat is swallowed without acting")
+        harness.stepper.replies = [ControlsResult(consume: true)]
+        expect(harness.driver.keyAnswer("brightness_up", down: true, isRepeat: false, fine: false, owner: owner)
+               == HardwareKeyAnswer(consume: true, acted: true), "a consumed key without acted counts as acted")
+        harness.stepper.replies = [ControlsResult()]
+        expect(harness.driver.keyAnswer("brightness_up", down: true, isRepeat: false, fine: false, owner: owner)
+               == HardwareKeyAnswer(consume: false, acted: false), "a reply without a key answer neither consumes nor acts")
     }
 
     private static func shutdownStopsEverything() {

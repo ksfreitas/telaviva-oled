@@ -41,6 +41,7 @@ struct ControlsResult {
     std::optional<double> nextDeadline;  // absolute monotonic seconds; absent when the core sent null
     std::optional<DraftView> draft;      // slider and query_draft results; absent when the value was null
     std::optional<bool> consume;         // key results
+    std::optional<bool> acted;           // key results; false when the core cancelled a consumed repeat (nothing written)
 };
 
 }  // namespace telaviva

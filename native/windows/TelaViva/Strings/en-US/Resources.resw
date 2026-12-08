@@ -311,10 +311,10 @@
     <value>{0} · {1}</value>
   </data>
   <data name="osd.announce.volume" xml:space="preserve">
-    <value>{0} volume: {1}%</value>
+    <value>Volume of {0}: {1}%</value>
   </data>
   <data name="osd.announce.muted" xml:space="preserve">
-    <value>{0} volume: muted</value>
+    <value>Volume of {0}: muted</value>
   </data>
   <data name="settings.tab.general" xml:space="preserve">
     <value>General</value>

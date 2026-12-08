@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,6 +17,8 @@ using telaviva::OsdCancel;
 using telaviva::OsdContent;
 using telaviva::OsdModel;
 using telaviva::OsdSchedule;
+using telaviva::osdAnnounceKey;
+using telaviva::osdFillPlaceholders;
 using telaviva::osdResolveValue;
 using telaviva::osdSliderFraction;
 using telaviva::osdValueText;
@@ -25,6 +28,7 @@ namespace {
 // One timer the model armed. It is live until it is cancelled or fired.
 struct FakeTimer {
     std::chrono::milliseconds delay{0};
+    std::chrono::milliseconds due{0};  // virtual time at which it fires
     std::function<void()> action;
     bool cancelled = false;
     bool fired = false;
@@ -33,19 +37,42 @@ struct FakeTimer {
 };
 
 // Records every timer the model arms. Tests fire timers by hand, including cancelled ones,
-// to check that the model ignores a late fire.
+// to check that the model ignores a late fire. Time is virtual: advance() moves it forward.
 struct FakeScheduler {
     std::vector<std::shared_ptr<FakeTimer>> timers;
+    std::chrono::milliseconds now{0};
 
     OsdSchedule schedule()
     {
         return [this](std::chrono::milliseconds delay, std::function<void()> action) -> OsdCancel {
             auto timer = std::make_shared<FakeTimer>();
             timer->delay = delay;
+            timer->due = now + delay;
             timer->action = std::move(action);
             timers.push_back(timer);
             return [timer] { timer->cancelled = true; };
         };
+    }
+
+    // Moves time forward by this amount, firing every live timer that comes due, earliest first.
+    void advance(std::chrono::milliseconds by)
+    {
+        const std::chrono::milliseconds end = now + by;
+        for (;;) {
+            std::shared_ptr<FakeTimer> next;
+            for (const auto& timer : timers) {
+                if (timer->isLive() && timer->due <= end && (!next || timer->due < next->due)) {
+                    next = timer;
+                }
+            }
+            if (!next) {
+                break;
+            }
+            now = next->due;
+            next->fired = true;
+            next->action();
+        }
+        now = end;
     }
 
     // Timers armed with this delay, cancelled or not.
@@ -184,7 +211,7 @@ TEST(osd_model_second_show_calls_on_update_and_rearms_both_timers)
     CHECK_EQ(scheduler.liveCount(OsdModel::kAnnounceDelay), 1);
 }
 
-TEST(osd_model_update_changed_value_rearms_only_the_announce_timer)
+TEST(osd_model_update_changed_value_rearms_both_timers)
 {
     FakeScheduler scheduler;
     Recorder rec;
@@ -197,16 +224,38 @@ TEST(osd_model_update_changed_value_rearms_only_the_announce_timer)
     CHECK_EQ(rec.updates, 1);
     CHECK_EQ(rec.lastValue, 55.0);
     CHECK_EQ(model.content().value, 55.0);
-    // The hide timer is untouched: no new arming and still the one live timer.
-    CHECK_EQ(scheduler.armedCount(OsdModel::kHideDelay), 1);
+    // Both timers were re-armed: each kind has two armings and one live timer.
+    CHECK_EQ(scheduler.armedCount(OsdModel::kHideDelay), 2);
     CHECK_EQ(scheduler.liveCount(OsdModel::kHideDelay), 1);
-    // The announce timer was re-armed, so one live announce timer carries the new value.
     CHECK_EQ(scheduler.armedCount(OsdModel::kAnnounceDelay), 2);
     CHECK_EQ(scheduler.liveCount(OsdModel::kAnnounceDelay), 1);
 
     CHECK(scheduler.fireLive(OsdModel::kAnnounceDelay));
     CHECK_EQ(rec.announces, 1);
     CHECK_EQ(rec.lastValue, 55.0);
+}
+
+TEST(osd_model_value_change_restarts_the_hide_delay)
+{
+    FakeScheduler scheduler;
+    Recorder rec;
+    OsdModel model(scheduler.schedule());
+    attach(model, rec);
+
+    model.show(contentWith(41));
+    scheduler.advance(std::chrono::milliseconds(1400));
+    model.update(55);
+    scheduler.advance(std::chrono::milliseconds(200));
+    // 1.6 s after show, but only 0.2 s after the last change: still visible.
+    CHECK(model.visible());
+    CHECK_EQ(rec.hides, 0);
+
+    scheduler.advance(std::chrono::milliseconds(1400));
+    // 1.5 s after the last change: hidden. Both announces ran: for the first value (0.4 s) and the new one (1.8 s).
+    CHECK(!model.visible());
+    CHECK_EQ(rec.hides, 1);
+    CHECK_EQ(rec.announces, 2);
+    CHECK(!model.hasPendingTimers());
 }
 
 TEST(osd_model_update_with_unchanged_value_does_nothing)
@@ -382,4 +431,57 @@ TEST(osd_slider_fraction_maps_percent_and_mutes_to_zero)
     CHECK(muted.muted());
     CHECK(nearly(osdSliderFraction(muted.value), 0.0));
     CHECK(!contentWith(41).muted());
+}
+
+TEST(osd_value_between_zero_and_half_percent_reads_zero_but_is_not_muted)
+{
+    // Rounding applies to the text only. A value in (0, 0.5) reads "0", while muted() still follows value <= 0.
+    CHECK_EQ(osdValueText(0.25), std::string("0"));
+    CHECK_EQ(osdValueText(0.4), std::string("0"));
+    CHECK(!contentWith(0.25).muted());
+    CHECK(!contentWith(0.4).muted());
+    // The slider does not round: any positive value gives a non-zero fraction.
+    CHECK(nearly(osdSliderFraction(0.25), 0.0025));
+    // 0.5 rounds away from zero, so it reads "1".
+    CHECK_EQ(osdValueText(0.5), std::string("1"));
+    CHECK(!contentWith(0.5).muted());
+}
+
+TEST(osd_value_nan_reads_zero_in_text_and_slider_but_is_not_muted)
+{
+    // NaN fails both comparisons in osdValueText and osdSliderFraction, so both read it as 0.
+    // muted() is value <= 0, which is false for NaN, so the announcement key stays the volume key.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK_EQ(osdValueText(nan), std::string("0"));
+    CHECK(nearly(osdSliderFraction(nan), 0.0));
+    CHECK(!contentWith(nan).muted());
+}
+
+TEST(osd_fill_placeholders_replaces_both_placeholders)
+{
+    CHECK(osdFillPlaceholders(L"Volume of {0}: {1}%", L"Dell U2720Q", L"41") == L"Volume of Dell U2720Q: 41%");
+    CHECK(osdFillPlaceholders(L"Volume of {0}: muted", L"Dell U2720Q", L"0") == L"Volume of Dell U2720Q: muted");
+}
+
+TEST(osd_fill_placeholders_never_rescans_a_substituted_value)
+{
+    // A monitor name that contains "{1}" must stay literal; it is not replaced by the second value.
+    CHECK(osdFillPlaceholders(L"Volume of {0}: {1}%", L"Desk {1} panel", L"41") ==
+          L"Volume of Desk {1} panel: 41%");
+    // The same holds for a value that contains "{0}".
+    CHECK(osdFillPlaceholders(L"Volume of {0}: {1}%", L"Desk", L"{0}") == L"Volume of Desk: {0}%");
+}
+
+TEST(osd_fill_placeholders_without_placeholders_copies_the_format)
+{
+    CHECK(osdFillPlaceholders(L"Volume muted", L"unused", L"unused") == L"Volume muted");
+    CHECK(osdFillPlaceholders(L"{2}{", L"a", L"b") == L"{2}{");
+    CHECK(osdFillPlaceholders(L"", L"a", L"b") == L"");
+}
+
+TEST(osd_announce_key_is_volume_or_muted)
+{
+    CHECK_EQ(osdAnnounceKey(contentWith(41)), std::string("osd.announce.volume"));
+    CHECK_EQ(osdAnnounceKey(contentWith(100)), std::string("osd.announce.volume"));
+    CHECK_EQ(osdAnnounceKey(contentWith(0)), std::string("osd.announce.muted"));
 }

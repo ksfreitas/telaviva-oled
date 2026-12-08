@@ -6,6 +6,7 @@
 #include "Platform/IDdcPort.h"
 #include "Platform/ISleeper.h"
 #include "Platform/JsonCodec.h"
+#include "Platform/MonitorHandles.h"
 
 #include <chrono>
 #include <cstddef>
@@ -32,6 +33,7 @@ using telaviva::IDdcPort;
 using telaviva::IDdcPortProvider;
 using telaviva::IDisplayCatalog;
 using telaviva::ISleeper;
+using telaviva::MonitorHandles;
 using telaviva::MonitorInfo;
 using telaviva::MonitorSnapshot;
 using telaviva::Snapshot;
@@ -689,4 +691,63 @@ TEST(ddc_controller_notice_names_discovered_monitor_by_short_id_only)
         CHECK(notices.front().find("brightness=41/100") != std::string::npos);
         CHECK(notices.front().find(kIdA) == std::string::npos);
     }
+}
+
+// The handle map is read back through MonitorHandles::resolve. A valid handle is returned only when the
+// id was published, so an unpublished id gives the sentinel primary.
+TEST(ddc_controller_publishes_handle_of_stable_active_external_monitor)
+{
+    const MonitorHandles::Handle kSentinel = 0x9999;
+    const auto valid = [](MonitorHandles::Handle) { return true; };
+
+    Rig rig;
+    CatalogEntry entry = makeEntry(kIdA, true, kName);
+    entry.hmonitor = 0x4321;
+    rig.catalog.entries = {entry};
+    const std::shared_ptr<MonitorHandles> handles = std::make_shared<MonitorHandles>();
+    rig.controller.setMonitorHandles(handles);
+    rig.controller.refresh();
+
+    CHECK_EQ(handles->resolve(kIdA, valid, kSentinel), MonitorHandles::Handle(0x4321));
+}
+
+TEST(ddc_controller_does_not_publish_internal_inactive_unstable_empty_or_handleless_monitors)
+{
+    const MonitorHandles::Handle kSentinel = 0x9999;
+    const auto valid = [](MonitorHandles::Handle) { return true; };
+    const char* const kUnstableId = "win-DEL-7777-1-unstable";
+    const char* const kHandleless = "win-DEL-7777-2-nohandle";
+
+    // A stable, active, external control monitor shows that the map was published in this test.
+    CatalogEntry control = makeEntry(kIdA, true, kName);
+    control.hmonitor = 0x5555;
+
+    CatalogEntry internal = makeEntry(kInternalId, true, "Built-in panel", true);
+    internal.hmonitor = 0x1111;
+
+    CatalogEntry inactive = makeEntry(kIdB, true, kName);
+    inactive.active = false;
+    inactive.hmonitor = 0x2222;
+
+    CatalogEntry unstable = makeEntry(kUnstableId, false, kName);
+    unstable.hmonitor = 0x3333;
+
+    CatalogEntry emptyId = makeEntry("", true, kName);
+    emptyId.hmonitor = 0x4444;
+
+    CatalogEntry handleless = makeEntry(kHandleless, true, kName);
+    handleless.hmonitor = 0;
+
+    Rig rig;
+    rig.catalog.entries = {control, internal, inactive, unstable, emptyId, handleless};
+    const std::shared_ptr<MonitorHandles> handles = std::make_shared<MonitorHandles>();
+    rig.controller.setMonitorHandles(handles);
+    rig.controller.refresh();
+
+    CHECK_EQ(handles->resolve(kIdA, valid, kSentinel), MonitorHandles::Handle(0x5555));
+    CHECK_EQ(handles->resolve(kInternalId, valid, kSentinel), kSentinel);
+    CHECK_EQ(handles->resolve(kIdB, valid, kSentinel), kSentinel);
+    CHECK_EQ(handles->resolve(kUnstableId, valid, kSentinel), kSentinel);
+    CHECK_EQ(handles->resolve("", valid, kSentinel), kSentinel);
+    CHECK_EQ(handles->resolve(kHandleless, valid, kSentinel), kSentinel);
 }

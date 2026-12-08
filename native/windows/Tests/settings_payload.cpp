@@ -506,6 +506,21 @@ TEST(settings_payload_round_trip_non_default_values)
                          R"("presence_min_brightness_by_display":{}}})"));
 }
 
+TEST(settings_payload_round_trip_osd_switches_survive)
+{
+    // The Windows shell has no OSD brightness row, so the switches must come back from the snapshot unchanged.
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"({"settings":{"osd_brightness_enabled":false,"osd_volume_enabled":true}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK(!draft.osdBrightnessEnabled);
+    CHECK(draft.osdVolumeEnabled);
+
+    const std::string json = telaviva::buildSettingsPayload(draft);
+    CHECK_EQ(scalarOf(json, "osd_brightness_enabled"), std::string("false"));
+    CHECK_EQ(scalarOf(json, "osd_volume_enabled"), std::string("true"));
+    CHECK(contains(json, R"("osd_brightness_enabled":false,"osd_volume_enabled":true)"));
+}
+
 TEST(settings_payload_always_on_camera_missing_key_defaults_to_true)
 {
     // A settings file without the key, such as one written before the default changed, must read as true.
