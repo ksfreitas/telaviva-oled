@@ -45,21 +45,6 @@ double clampedStep(int step)
     return std::clamp(static_cast<double>(step), kVolumeStepMin, kVolumeStepMax);
 }
 
-// Numeric entry for the volume step. Inline spin buttons: the row is short and the step is a single small number.
-xc::NumberBox makeVolumeBox(double value)
-{
-    xc::NumberBox box;
-    box.Minimum(kVolumeStepMin);
-    box.Maximum(kVolumeStepMax);
-    box.SmallChange(1.0);
-    box.LargeChange(5.0);
-    box.Value(value);
-    box.SpinButtonPlacementMode(xc::NumberBoxSpinButtonPlacementMode::Inline);
-    box.ValidationMode(xc::NumberBoxValidationMode::InvalidInputOverwritten);
-    box.Width(120);
-    return box;
-}
-
 // Places a unit caption after a control. The unit carries its own space (" pt"), so it reads "N pt".
 xaml::FrameworkElement withUnit(xaml::UIElement const& control, std::wstring_view unit)
 {
@@ -145,14 +130,14 @@ namespace winrt::TelaViva::implementation
             toggleHeader, loc("hardwareKeys.help"), keysToggle_));
 
         // Status under the toggle: off, active, or unavailable with what Windows still does with the keys.
-        keysStatus_ = xc::TextBlock();
-        keysStatus_.TextWrapping(xaml::TextWrapping::Wrap);
-        keysStatus_.FontSize(12.0);
+        keysStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
         RowsPanel().Children().Append(keysStatus_);
         updateKeysStatus();
 
         // Step per press. Disabled while the keys are not routed, as on macOS.
-        volumeBox_ = makeVolumeBox(clampedStep(settings.volume_key_step));
+        volumeBox_ = telaviva::host::MakeNumberBox(kVolumeStepMin, kVolumeStepMax, clampedStep(settings.volume_key_step), 1.0);
+        // Page Up and Page Down move the step by five.
+        volumeBox_.LargeChange(5.0);
         volumeBox_.IsEnabled(settings.hardware_keys_enabled);
         xaml::Automation::AutomationProperties::SetName(volumeBox_, loc("hardwareKeys.volumeStep"));
         volumeBox_.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
@@ -164,6 +149,7 @@ namespace winrt::TelaViva::implementation
         });
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
             loc("hardwareKeys.volumeStep"), winrt::hstring{}, withUnit(volumeBox_, L" pt")));
+        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("hardwareKeys.step.help")));
 
         // On-screen indicator for volume changes only. Windows has no brightness indicator, because it does not route
         // brightness keys (ADR 0021), so there is no brightness row. Disabled while keyboard routing is off.
@@ -230,17 +216,21 @@ namespace winrt::TelaViva::implementation
             return;
         }
         std::string_view key = "hardwareKeys.status.disabled";
+        // Routing active is positive, the unavailable listener warns, and off is neutral.
+        telaviva::host::StatusKind kind = telaviva::host::StatusKind::Neutral;
         switch (host_->keysState()) {
         case telaviva::host::KeysState::Active:
             key = "hardwareKeys.status.enabled";
+            kind = telaviva::host::StatusKind::Ok;
             break;
         case telaviva::host::KeysState::Unavailable:
             key = "hardwareKeys.status.listenerUnavailable";
+            kind = telaviva::host::StatusKind::Warning;
             break;
         case telaviva::host::KeysState::Off:
             break;
         }
-        keysStatus_.Text(loc(key));
+        telaviva::host::UpdateStatusLine(keysStatus_, kind, loc(key));
     }
 
     void KeyboardPage::syncControls(const telaviva::SettingsSnapshot& settings)

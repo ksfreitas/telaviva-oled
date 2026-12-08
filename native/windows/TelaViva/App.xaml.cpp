@@ -213,6 +213,8 @@ namespace winrt::TelaViva::implementation
         // The DDC controller fills the monitor handle map on each enumeration; the indicator reads the same object.
         auto monitorHandles = std::make_shared<::telaviva::MonitorHandles>();
         auto osd = std::make_shared<::telaviva::host::OsdController>(dispatcher_, monitorHandles);
+        // The update check, the brightness recovery and the lock on absence run their timers and callbacks on this queue.
+        controller_->setUiDispatcher(dispatcher_);
         controller_->setOsd(std::move(osd), std::move(monitorHandles));
         controller_->start();
 

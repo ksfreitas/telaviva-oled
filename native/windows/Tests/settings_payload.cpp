@@ -123,8 +123,9 @@ std::string scalarFor(const telaviva::SettingsDraft& draft, const std::string& k
     return scalarOf(telaviva::buildSettingsPayload(draft), key);
 }
 
-// Fixtures are captured from the real core DLL. The test main may set
-// TELAVIVA_TEST_FIXTURES; otherwise the directory is resolved from the exe location.
+// Fixtures were first captured from the real core DLL and then adjusted by hand, so they are
+// test data, not a byte-for-byte capture. TELAVIVA_TEST_FIXTURES, when set, names the directory;
+// otherwise it is resolved from the exe location.
 std::filesystem::path fixturesDirectory()
 {
     char* override = nullptr;
@@ -181,6 +182,8 @@ const std::set<std::string> kSettingsKeys = {
     "inference_device",
     "builtin_auto_brightness_off_on_protection",
     "presence_min_brightness_by_display",
+    "lock_on_absence",
+    "lock_delay_s",
 };
 
 }  // namespace
@@ -194,7 +197,7 @@ TEST(settings_payload_has_exactly_the_core_keys)
     CHECK_EQ(root.size(), std::size_t{2});
 
     const std::vector<std::string> keys = keysAtDepth(json, 2);
-    CHECK_EQ(keys.size(), std::size_t{21});
+    CHECK_EQ(keys.size(), std::size_t{23});
     const std::set<std::string> actual(keys.begin(), keys.end());
     CHECK(actual == kSettingsKeys);
 
@@ -212,7 +215,7 @@ TEST(settings_payload_default_values)
     const telaviva::SettingsDraft draft{};
     CHECK_EQ(scalarFor(draft, "locale"), std::string(R"("auto")"));
     CHECK_EQ(scalarFor(draft, "presence_sampling_interval_s"), std::string("10"));
-    CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("1"));
+    CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("0.5"));
     CHECK_EQ(scalarFor(draft, "suspend_presence_on_battery"), std::string("true"));
     CHECK_EQ(scalarFor(draft, "presence_protection_enabled"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "presence_min_brightness_percent"), std::string("20"));
@@ -227,6 +230,8 @@ TEST(settings_payload_default_values)
     CHECK_EQ(scalarFor(draft, "volume_key_step"), std::string("5"));
     CHECK_EQ(scalarFor(draft, "ambient_follow_enabled"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "inference_device"), std::string(R"("auto")"));
+    CHECK_EQ(scalarFor(draft, "lock_on_absence"), std::string("false"));
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("5"));
 
     const std::string json = telaviva::buildSettingsPayload(draft);
     CHECK(contains(json, R"("screensaver_targets":{})"));
@@ -241,9 +246,6 @@ TEST(settings_payload_osd_values_are_written_back)
     draft.osdVolumeEnabled = true;
     CHECK_EQ(scalarFor(draft, "osd_brightness_enabled"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "osd_volume_enabled"), std::string("true"));
-
-    const std::string json = telaviva::buildSettingsPayload(draft);
-    CHECK(contains(json, R"("osd_brightness_enabled":false,"osd_volume_enabled":true)"));
 }
 
 TEST(settings_payload_clamps_presence_interval_both_ends)
@@ -272,7 +274,7 @@ TEST(settings_payload_clamps_return_interval_both_ends)
     draft.returnSamplingIntervalS = 50.0;
     CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("5"));
     draft.returnSamplingIntervalS = std::numeric_limits<double>::quiet_NaN();
-    CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("1"));
+    CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("0.5"));
     draft.returnSamplingIntervalS = 2.5;
     CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("2.5"));
 }
@@ -487,23 +489,34 @@ TEST(settings_payload_round_trip_non_default_values)
                                  R"("launch_at_login":true,"hardware_keys_enabled":true,)"
                                  R"("brightness_key_step":3,"volume_key_step":7,)"
                                  R"("screensaver_targets":{"win-a":25},"ambient_follow_enabled":true,)"
-                                 R"("protection_disabled":["win-b"]}})";
+                                 R"("protection_disabled":["win-b"],)"
+                                 R"("lock_on_absence":true,"lock_delay_s":10}})";
     const telaviva::Snapshot s = telaviva::parseSnapshot(snapshot);
     const std::string json = telaviva::buildSettingsPayload(telaviva::draftFromSnapshotSettings(s.settings));
-    CHECK_EQ(compact(json),
-             std::string(R"({"type":"update_settings","settings":{"locale":"pt-BR",)"
-                         R"("presence_sampling_interval_s":30,"return_sampling_interval_s":2.5,)"
-                         R"("suspend_presence_on_battery":false,"presence_protection_enabled":true,)"
-                         R"("presence_min_brightness_percent":35,"always_on_camera":false,)"
-                         R"("screensaver_protection_enabled":true,"keep_awake_with_presence":true,)"
-                         R"("launch_at_login":true,)"
-                         R"("hardware_keys_enabled":true,"osd_brightness_enabled":true,"osd_volume_enabled":false,)"
-                         R"("brightness_key_step":3,"volume_key_step":7,)"
-                         R"("inference_device":"auto",)"
-                         R"("screensaver_targets":{"win-a":25},"ambient_follow_enabled":true,)"
-                         R"("protection_disabled":["win-b"],)"
-                         R"("builtin_auto_brightness_off_on_protection":false,)"
-                         R"("presence_min_brightness_by_display":{}}})"));
+    // Checked key by key, so the order of members in the payload does not matter.
+    CHECK_EQ(scalarOf(json, "locale"), std::string(R"("pt-BR")"));
+    CHECK_EQ(scalarOf(json, "presence_sampling_interval_s"), std::string("30"));
+    CHECK_EQ(scalarOf(json, "return_sampling_interval_s"), std::string("2.5"));
+    CHECK_EQ(scalarOf(json, "suspend_presence_on_battery"), std::string("false"));
+    CHECK_EQ(scalarOf(json, "presence_protection_enabled"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "presence_min_brightness_percent"), std::string("35"));
+    CHECK_EQ(scalarOf(json, "always_on_camera"), std::string("false"));
+    CHECK_EQ(scalarOf(json, "screensaver_protection_enabled"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "keep_awake_with_presence"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "launch_at_login"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "hardware_keys_enabled"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "osd_brightness_enabled"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "osd_volume_enabled"), std::string("false"));
+    CHECK_EQ(scalarOf(json, "brightness_key_step"), std::string("3"));
+    CHECK_EQ(scalarOf(json, "volume_key_step"), std::string("7"));
+    CHECK_EQ(scalarOf(json, "inference_device"), std::string(R"("auto")"));
+    CHECK_EQ(scalarOf(json, "ambient_follow_enabled"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "builtin_auto_brightness_off_on_protection"), std::string("false"));
+    CHECK_EQ(scalarOf(json, "lock_on_absence"), std::string("true"));
+    CHECK_EQ(scalarOf(json, "lock_delay_s"), std::string("10"));
+    CHECK(contains(json, R"("screensaver_targets":{"win-a":25})"));
+    CHECK(contains(json, R"("protection_disabled":["win-b"])"));
+    CHECK(contains(json, R"("presence_min_brightness_by_display":{})"));
 }
 
 TEST(settings_payload_round_trip_osd_switches_survive)
@@ -518,7 +531,6 @@ TEST(settings_payload_round_trip_osd_switches_survive)
     const std::string json = telaviva::buildSettingsPayload(draft);
     CHECK_EQ(scalarOf(json, "osd_brightness_enabled"), std::string("false"));
     CHECK_EQ(scalarOf(json, "osd_volume_enabled"), std::string("true"));
-    CHECK(contains(json, R"("osd_brightness_enabled":false,"osd_volume_enabled":true)"));
 }
 
 TEST(settings_payload_always_on_camera_missing_key_defaults_to_true)
@@ -622,4 +634,133 @@ TEST(settings_payload_keep_awake_toggle_changes_only_its_own_value)
         expected.replace(pos, from.size(), R"("keep_awake_with_presence":true)");
     }
     CHECK_EQ(onJson, expected);
+}
+
+TEST(settings_payload_lock_settings_default_off_and_five_seconds)
+{
+    // A settings file without the lock keys, such as one written before the feature, reads as off with 5 s.
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK(!draft.lockOnAbsence);
+    CHECK(nearly(draft.lockDelayS, 5.0));
+    CHECK_EQ(scalarFor(draft, "lock_on_absence"), std::string("false"));
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("5"));
+}
+
+TEST(settings_payload_lock_settings_survive_draft_from_snapshot)
+{
+    // A full save writes the lock settings back unchanged, as the snapshot holds them.
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"({"settings":{"lock_on_absence":true,"lock_delay_s":10}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK(draft.lockOnAbsence);
+    CHECK_EQ(scalarFor(draft, "lock_on_absence"), std::string("true"));
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("10"));
+}
+
+TEST(settings_payload_clamps_lock_delay_one_to_sixty)
+{
+    telaviva::SettingsDraft draft;
+
+    draft.lockDelayS = 0.5;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
+    draft.lockDelayS = 0.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
+    draft.lockDelayS = 90.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    // NaN has no order, so it takes the field default (5).
+    draft.lockDelayS = std::numeric_limits<double>::quiet_NaN();
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("5"));
+    draft.lockDelayS = 10.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("10"));
+}
+
+// The parser keeps a stored value outside 1 to 60; the clamp happens when the save payload is built.
+TEST(settings_payload_lock_delay_from_snapshot_clamps_on_save)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":120}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+}
+
+TEST(settings_payload_lock_delay_boundaries)
+{
+    telaviva::SettingsDraft draft;
+    draft.lockDelayS = 1.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
+    draft.lockDelayS = 60.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    draft.lockDelayS = 61.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    draft.lockDelayS = -5.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
+    draft.lockDelayS = std::numeric_limits<double>::infinity();
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+}
+
+// The payload carries whole seconds: the value is rounded, then clamped to 1 to 60.
+TEST(settings_payload_lock_delay_written_as_whole_seconds)
+{
+    telaviva::SettingsDraft draft;
+    draft.lockDelayS = 2.4;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("2"));
+    draft.lockDelayS = 2.5;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("3"));
+    draft.lockDelayS = 10.6;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("11"));
+    draft.lockDelayS = 0.4;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
+    draft.lockDelayS = 60.4;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    draft.lockDelayS = std::numeric_limits<double>::quiet_NaN();
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("5"));
+}
+
+// The return interval is written exactly at its limits.
+TEST(settings_payload_return_interval_exact_bounds)
+{
+    telaviva::SettingsDraft draft;
+    draft.returnSamplingIntervalS = 0.25;
+    CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("0.25"));
+    draft.returnSamplingIntervalS = 5.0;
+    CHECK_EQ(scalarFor(draft, "return_sampling_interval_s"), std::string("5"));
+
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"({"settings":{"return_sampling_interval_s":0.25}})");
+    CHECK_EQ(scalarFor(telaviva::draftFromSnapshotSettings(s.settings), "return_sampling_interval_s"),
+             std::string("0.25"));
+}
+
+// The presence threshold is written exactly at its limits.
+TEST(settings_payload_presence_threshold_exact_bounds)
+{
+    telaviva::SettingsDraft draft;
+    draft.presenceMinBrightnessPercent = 1.0;
+    CHECK_EQ(scalarFor(draft, "presence_min_brightness_percent"), std::string("1"));
+    draft.presenceMinBrightnessPercent = 90.0;
+    CHECK_EQ(scalarFor(draft, "presence_min_brightness_percent"), std::string("90"));
+}
+
+// An explicit false is written back as false, with a non-default delay kept alongside it.
+TEST(settings_payload_lock_on_absence_false_round_trip)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"({"settings":{"lock_on_absence":false,"lock_delay_s":7}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK(!draft.lockOnAbsence);
+    const std::string json = telaviva::buildSettingsPayload(draft);
+    CHECK_EQ(scalarOf(json, "lock_on_absence"), std::string("false"));
+    CHECK_EQ(scalarOf(json, "lock_delay_s"), std::string("7"));
+}
+
+// The update-check preferences are not core settings, so their keys must never appear in update_settings.
+TEST(settings_payload_omits_update_check_keys)
+{
+    const std::string json = telaviva::buildSettingsPayload(telaviva::SettingsDraft{});
+    const std::vector<std::string> keys = keysAtDepth(json, 2);
+    const std::set<std::string> actual(keys.begin(), keys.end());
+    CHECK(actual.count("autoUpdateCheck") == 0);
+    CHECK(actual.count("lastUpdateAttempt") == 0);
+    CHECK(!contains(json, R"("autoUpdateCheck")"));
+    CHECK(!contains(json, R"("lastUpdateAttempt")"));
 }

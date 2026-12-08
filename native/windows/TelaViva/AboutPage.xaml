@@ -15,15 +15,20 @@
             <TextBlock x:Name="PageTitle" Style="{StaticResource TitleTextBlockStyle}"
                        TextWrapping="Wrap" Margin="0,0,0,8"
                        AutomationProperties.HeadingLevel="Level1" />
-            <StackPanel HorizontalAlignment="Center" Spacing="4" Margin="0,8,0,16">
+            <!-- Centered identity block: icon, product name, version and copyright. -->
+            <StackPanel HorizontalAlignment="Center" Spacing="6" Margin="0,8,0,16">
                 <Image x:Name="AppIconImage" Width="96" Height="96"
                        AutomationProperties.AccessibilityView="Raw" />
-                <TextBlock x:Name="ProductName" Style="{StaticResource SubtitleTextBlockStyle}"
+                <TextBlock x:Name="ProductName" FontSize="22" FontWeight="Bold"
                            HorizontalAlignment="Center" TextAlignment="Center" />
-                <TextBlock x:Name="VersionText" Style="{StaticResource CaptionTextBlockStyle}"
+                <TextBlock x:Name="VersionText" Style="{StaticResource BodyTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            HorizontalAlignment="Center" TextAlignment="Center"
                            IsTextSelectionEnabled="True" />
+                <TextBlock x:Name="CopyrightText" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           HorizontalAlignment="Center" TextAlignment="Center"
+                           TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel x:Name="RowsPanel" Spacing="8" />
         </StackPanel>

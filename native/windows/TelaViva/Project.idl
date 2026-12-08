@@ -71,4 +71,11 @@ namespace TelaViva
     {
         CalibrationDialog();
     }
+
+    // Third-party notices dialog (Licenses... on the About page). The caller sets XamlRoot and shows it.
+    [default_interface]
+    runtimeclass ThirdPartyNoticesDialog : Microsoft.UI.Xaml.Controls.ContentDialog
+    {
+        ThirdPartyNoticesDialog();
+    }
 }

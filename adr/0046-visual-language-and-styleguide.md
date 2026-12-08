@@ -23,7 +23,7 @@ The owner scoped the implementation to macOS on 2026-12-08. Windows follows late
 - "Last checked" shows the time of the last settled update check. `UpdateChecker` exposes that time read-only.
 - Behavior does not change. No setting, core, C ABI, `api.md`, dependency or network behavior changes, and the value ranges stay: lock wait 1 to 60 s, key steps 1 to 15 pt, new calibration point 1 to 100 %, protection brightness 1 to 50 %.
 - All new text goes into the macOS `Localization.swift` in en-US and pt-BR, with the pt-BR wording from the board.
-- macOS comes first. Windows is pending: the owner scoped it to a later step on 2026-12-08, and its steps are Step 6 of the [chore plan](../specs/update-styleguide-and-apply-macos-27-design.md).
+- macOS comes first. Windows is partly implemented: the owner scoped it to a later step on 2026-12-08, and its steps are Step 6 of the [chore plan](../specs/update-styleguide-and-apply-macos-27-design.md). The Windows status lines, number boxes, About page and notices dialog are in place; the flyout, the General page's full-scroll layout and the other rows marked Pending in the styleguide are not.
 
 ## Alternatives Considered
 
@@ -33,7 +33,7 @@ The owner scoped the implementation to macOS on 2026-12-08. Windows follows late
 ## Consequences
 
 - macOS is the first platform to use the language. Its popup, Settings pages and status lines change together, under one CHANGELOG entry.
-- Windows is pending. Its column in [docs/styleguide.md](../docs/styleguide.md) reads pending, and the Windows pages and flyout keep their current look until the Step 6 work is done. This ADR is updated when that work lands.
+- Windows is partly done. Its column in [docs/styleguide.md](../docs/styleguide.md) names the implementation of each implemented row, and the flyout and the rows still marked Pending keep their current look until the Step 6 work is done. No visual, Narrator, hardware or installed-package check of the Windows part has been run. This ADR is updated when that work lands.
 - The board is matched by tokens and anatomy, not by pixels. System controls can differ from the board's sizes; the sizes in the styleguide are exact for the custom pieces.
 - The board does not show some states: error and empty states of Settings pages, the not-granted permission state, an update-available state, the multi-monitor and no-monitor popup, light appearance and Reduce Transparency. These keep today's behavior and use the styleguide tokens. A new visual decision for them goes into the styleguide.
 - Interactive checks are not done. Comparing each page with the board in light and dark appearance, VoiceOver on the custom sliders and stepper rows, keyboard-only use of the popup, and Increase Contrast and Reduce Transparency stay pending until they are run and recorded.

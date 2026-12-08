@@ -1,6 +1,6 @@
 # ADR 0042: Occlusion-robust face detection model
 
-- Status: Accepted for macOS; Windows port and hardware validation pending
+- Status: Accepted for macOS and Windows; Windows smoke tests pass on a Windows 11 PC, hardware validation of latency and memory (T030) pending
 - Date: 2026-10-29
 - Feature: [Masked face detection and lock on absence](../specs/archived/masked-face-detection-and-lock-on-absence/spec.md)
 
@@ -34,5 +34,7 @@ Rule 5 cannot be applied literally to RetinaFace, because no threshold on the gr
 The fixture set is small. It has 19 occluded faces, mostly 1918 archive and military photographs and no modern webcam frame, so every figure is indicative with wide intervals and must be re-checked with real webcam captures on hardware. Two masked faces sit near the thresholds: mask-03 (0.508) and mask-13 (0.621). A hairy or round object may be taken for a face, which is a false presence that leaves the screen lit.
 
 RetinaFace is trained on WIDER FACE (CC BY-NC-ND), the same legal caveat as YuNet. The owner decides on it. The model costs about 20 ms more CPU per sample and 4 MB more memory. Windows packaging and the DirectML check are pending, so the Windows build keeps YuNet. The macOS shell loads `face_detection_retinaface_mb025.onnx`.
+
+Windows (2026-12-08): the Windows shell loads `face_detection_retinaface_mb025.onnx`. The packaging script checks its SHA-256 against `assets/model/manifest.toml`, and the installer and the CI check were updated. On a Windows 11 PC the Rust smoke tests pass: the CPU test in `ort_yunet_smoke_windows.rs` runs the RetinaFace model on the CPU, and `directml_provider_windows.rs` (built with `--features directml`, with `TV_TEST_DIRECTML_RUNTIME` set to the DirectML runtime) selects DirectML, provider 2, with fixture confidence 0.999938. The occlusion results above are a property of the model, measured on the macOS fixture set; the Windows run did not measure them again. YuNet stays only as the benchmark baseline. The Windows statements in the Decision (YuNet as the Windows detector until the port) and in this section (the Windows build keeps YuNet) are superseded. Pending: the hand check on Windows 11, and hardware validation of latency and memory (T030).
 
 Implementation details and validation evidence remain in [architecture.md](../specs/archived/masked-face-detection-and-lock-on-absence/architecture.md), [contracts.md](../specs/archived/masked-face-detection-and-lock-on-absence/contracts.md) and [validation/model-decision.md](../specs/archived/masked-face-detection-and-lock-on-absence/validation/model-decision.md).

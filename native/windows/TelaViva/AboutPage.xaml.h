@@ -27,17 +27,24 @@ namespace winrt::TelaViva::implementation
         void startChecking();
         // Ends the subscription when the page goes away. The alive flag stops late callbacks.
         void stopChecking();
-        // Shows the checker state in the status row and the buttons. UI thread only.
+        // Shows the checker state in the status line, the checking row, the last-checked line and the buttons. UI thread only.
         void refreshUpdate();
         void setVersionText();
 
         telaviva::host::ISettingsHost* host_ = nullptr;
         // Set false before the subscription ends, so a queued refresh does nothing.
         std::shared_ptr<bool> alive_;
+        // Set while the automatic check switch is reverted in code, so the revert does not call the host again.
+        bool suppressAutoToggle_ = false;
 
-        winrt::Microsoft::UI::Xaml::Controls::FontIcon statusIcon_{ nullptr };
+        // Status line from MakeStatusLine, shown once a check has settled.
+        winrt::Microsoft::UI::Xaml::FrameworkElement statusLine_{ nullptr };
+        // Shown instead of the status line while a check runs: a ring and the checking text, with no dot.
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel checkingRow_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ProgressRing statusRing_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock statusText_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock checkingText_{ nullptr };
+        // "Last checked: {0}" under the status; collapsed until a check has settled.
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock lastCheckedText_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel actionsPanel_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button checkButton_{ nullptr };
         // Present only while an update is available.

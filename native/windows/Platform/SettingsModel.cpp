@@ -17,6 +17,8 @@ constexpr double kReturnIntervalMin = 0.25;
 constexpr double kReturnIntervalMax = 5.0;
 constexpr double kMinBrightnessMin = 1.0;
 constexpr double kMinBrightnessMax = 90.0;
+constexpr double kLockDelayMin = 1.0;
+constexpr double kLockDelayMax = 60.0;
 constexpr int kKeyStepMin = 1;
 constexpr int kKeyStepMax = 15;
 constexpr double kTargetMin = 0.0;
@@ -198,6 +200,8 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings)
     draft.presenceMinBrightnessByDisplay = settings.presence_min_brightness_by_display;
     draft.protectionDisabled = settings.protection_disabled;
     draft.inferenceDevice = settings.inference_device;
+    draft.lockOnAbsence = settings.lock_on_absence;
+    draft.lockDelayS = settings.lock_delay_s;
     return draft;
 }
 
@@ -209,11 +213,13 @@ SettingsDraft clampToCoreRanges(SettingsDraft draft)
     draft.presenceSamplingIntervalS =
         clampNumber(draft.presenceSamplingIntervalS, kPresenceIntervalMin, kPresenceIntervalMax, 10.0);
     draft.returnSamplingIntervalS =
-        clampNumber(draft.returnSamplingIntervalS, kReturnIntervalMin, kReturnIntervalMax, 1.0);
+        clampNumber(draft.returnSamplingIntervalS, kReturnIntervalMin, kReturnIntervalMax, 0.5);
     draft.presenceMinBrightnessPercent =
         clampNumber(draft.presenceMinBrightnessPercent, kMinBrightnessMin, kMinBrightnessMax, 20.0);
     draft.brightnessKeyStep = clampStep(draft.brightnessKeyStep);
     draft.volumeKeyStep = clampStep(draft.volumeKeyStep);
+    // Whole seconds: round first, then clamp, so 0.4 becomes 1 and 2.5 becomes 3. NaN still becomes 5.
+    draft.lockDelayS = clampNumber(std::round(draft.lockDelayS), kLockDelayMin, kLockDelayMax, 5.0);
 
     std::map<std::string, double> targets;
     for (const auto& [id, value] : draft.screensaverTargets) {
@@ -286,6 +292,8 @@ std::string buildSettingsPayload(const SettingsDraft& input)
     settings.add("protection_disabled", disabled);
     settings.add("builtin_auto_brightness_off_on_protection", boolText(draft.builtinAutoBrightnessOffOnProtection));
     settings.add("presence_min_brightness_by_display", presenceByDisplay);
+    settings.add("lock_on_absence", boolText(draft.lockOnAbsence));
+    settings.add("lock_delay_s", numberText(draft.lockDelayS));
 
     return buildUpdateSettings(settings.finish());
 }

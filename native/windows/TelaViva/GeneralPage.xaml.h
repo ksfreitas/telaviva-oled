@@ -90,13 +90,16 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Controls::ComboBox cameraBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox monitoredBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox thresholdBox_{ nullptr };
+        // Wait before the lock check, editable only while lock on absence is on.
+        winrt::Microsoft::UI::Xaml::Controls::NumberBox lockDelayBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel monitorsPanel_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel targetsPanel_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock cameraStatusText_{ nullptr };
+        // Camera status line, a status line built by MakeStatusLine and updated in place by the poll.
+        winrt::Microsoft::UI::Xaml::FrameworkElement cameraStatus_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar cameraInfoBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::HyperlinkButton cameraLink_{ nullptr };
-        // Keep-awake status under its switch, and the timer that refreshes it while the switch is on.
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock keepAwakeStatus_{ nullptr };
+        // Keep-awake status line under its switch, and the timer that refreshes it while the switch is on.
+        winrt::Microsoft::UI::Xaml::FrameworkElement keepAwakeStatus_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer keepAwakeTimer_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer poll_{ nullptr };
     };

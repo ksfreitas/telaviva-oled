@@ -12,6 +12,8 @@
 #include "Platform/AmbientCalibrationController.h"
 #include "Platform/AppPaths.h"
 #include "Platform/AudioOwner.h"
+#include "Platform/AutoUpdateScheduler.h"
+#include "Platform/BrightnessRecoveryController.h"
 #include "Platform/BuiltInProtection.h"
 #include "Platform/CalibrationSession.h"
 #include "Platform/CameraLifecycleDriver.h"
@@ -35,6 +37,7 @@
 #include "Platform/LaptopDetection.h"
 #include "Platform/LaptopPanel.h"
 #include "Platform/LaunchAtLogin.h"
+#include "Platform/LockCoordinator.h"
 #include "Platform/MediaCaptureBackend.h"
 #include "Platform/MonitorHandles.h"
 #include "Platform/OsdModel.h"
@@ -45,10 +48,12 @@
 #include "Platform/ScreensaverMonitor.h"
 #include "Platform/SelftestFrame.h"
 #include "Platform/SessionEvents.h"
+#include "Platform/SessionLocker.h"
 #include "Platform/SettingsModel.h"
 #include "Platform/SystemClock.h"
 #include "Platform/SystemSleeper.h"
 #include "Platform/UpdateChecker.h"
+#include "Platform/UpdatePreferences.h"
 #include "Platform/Win32Efficiency.h"
 #include "Platform/Win32KeepAwakeBackend.h"
 #include "Platform/WinHttpGet.h"
@@ -60,6 +65,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <limits>
@@ -85,6 +91,13 @@ constexpr UINT kLaptopUnavailableMessage = WM_APP + 0x31;
 
 // Trailing delay for the protection brightness slider: one settings submission per pause in dragging.
 constexpr std::chrono::milliseconds kProtectionDelay{150};
+
+// Timer units as DispatcherQueueTimer and TimeSpan count them: 100 ns ticks.
+constexpr std::int64_t kTicksPerMillisecond = 10'000;
+
+// The face model file name in models\ next to the executable. It must match the file that
+// packaging/windows/build-app.ps1 packages; the macOS app names the same file in PresenceCamera.swift.
+constexpr wchar_t kFaceModelFile[] = L"face_detection_retinaface_mb025.onnx";
 
 std::wstring toWide(std::string_view text)
 {
@@ -528,6 +541,64 @@ FlyoutState unavailableState()
     return state;
 }
 
+// The UI thread's queue and liveness flag, shared with the callbacks that run on other threads, so those callbacks
+// never read Services. setUiDispatcher fills dispatcher, then sets ready with release order; a poster reads
+// dispatcher only after it sees ready. ~AppController clears alive first, so queued work that runs later does nothing.
+struct UiHandle {
+    std::atomic<bool> ready{ false };
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue dispatcher{ nullptr };
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+};
+
+// Queues work to the UI thread. Does nothing before setUiDispatcher. The work runs only while alive is set. Callable
+// from any thread.
+void postToUi(const UiHandle& ui, std::function<void()> work)
+{
+    if (!ui.ready.load(std::memory_order_acquire)) {
+        return;
+    }
+    static_cast<void>(ui.dispatcher.TryEnqueue([alive = ui.alive, work = std::move(work)] {
+        if (alive->load()) {
+            work();
+        }
+    }));
+}
+
+// The update check's timer (ADR 0048). Each arm creates a one-shot DispatcherQueueTimer on the UI thread, as
+// OsdController does. The cancel stops that timer on the UI thread too, so no tick arrives after the scheduler
+// stops. A tick checks alive first, so none reaches the scheduler once its controller starts to go. The action is the
+// scheduler's own timer callback, passed through unchanged.
+telaviva::AutoUpdateScheduler::ScheduleFn makeUpdateSchedule(
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue const& dispatcher, std::shared_ptr<std::atomic<bool>> alive)
+{
+    // The last timer that fired. Each tick stores its own timer here, so the timer is not destroyed inside its own
+    // Tick even when the scheduler arms the next check from inside the action. The tick holds the slot weakly, so the
+    // timer does not keep itself alive after the schedule is gone.
+    auto firedSlot = std::make_shared<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>(nullptr);
+    return [dispatcher, alive = std::move(alive), firedSlot](std::chrono::seconds delay, std::function<void()> action)
+               -> telaviva::AutoUpdateScheduler::Cancel {
+        // A zero interval may never fire, so a check that is due at once waits 1 ms.
+        const std::chrono::milliseconds interval = std::max(
+            std::chrono::duration_cast<std::chrono::milliseconds>(delay), std::chrono::milliseconds{ 1 });
+        winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer = dispatcher.CreateTimer();
+        timer.Interval(winrt::Windows::Foundation::TimeSpan{ interval.count() * kTicksPerMillisecond });
+        timer.IsRepeating(false);
+        timer.Tick([alive, action = std::move(action), firedWeak = std::weak_ptr<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>(firedSlot)](
+                       winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer const& sender,
+                       winrt::Windows::Foundation::IInspectable const&) {
+            sender.Stop();
+            if (const auto slot = firedWeak.lock()) {
+                *slot = sender;
+            }
+            if (alive->load()) {
+                action();
+            }
+        });
+        timer.Start();
+        return [timer] { timer.Stop(); };
+    };
+}
+
 }  // namespace
 
 // Members are built in declaration order. The explicit teardown in ~AppController
@@ -747,6 +818,102 @@ struct AppController::Services {
     std::shared_ptr<OsdController> osd;
     std::string osdMonitorId;
 
+    // ---- Update check, DDC brightness recovery and lock on absence. Their timers and callbacks run on the UI thread.
+    // ui is set once by setUiDispatcher, before start(). Every field below is read and written on the UI thread only.
+    // A call from another thread goes through runOnUi or postToUi, which queue it. No mutex. ----
+    std::shared_ptr<UiHandle> ui = std::make_shared<UiHandle>();
+
+    // Background update check (ADR 0048). The scheduler is declared after the preferences it reads, so it goes first.
+    std::unique_ptr<telaviva::RegistryUpdatePreferences> updatePreferences;
+    std::unique_ptr<telaviva::AutoUpdateScheduler> autoUpdate;
+
+    // DDC brightness recovery (ADR 0044). The controller holds the schedule and the state. recoveryTimer is the armed
+    // timer. recoveryFired holds the timer whose tick runs or ran last, so a timer is never destroyed inside its own
+    // tick. Each timer carries the controller generation that was current when it started, so a stale tick does nothing.
+    std::unique_ptr<telaviva::BrightnessRecoveryController> brightnessRecovery;
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer recoveryTimer{ nullptr };
+    std::shared_ptr<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer> recoveryFired =
+        std::make_shared<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>(nullptr);
+
+    // Lock on absence (ADR 0041). The coordinator is thread-safe, and its result sink submits through the bridge, as
+    // the keep-awake report does. It is built after the bridge and reset in shutdown(), before the bridge drains.
+    telaviva::WorkStationLocker sessionLocker;
+    std::unique_ptr<telaviva::LockCoordinator> lockCoordinator;
+
+    // Runs work on the UI thread: at once when the caller is already there, otherwise queued. A queued call checks
+    // alive first. Does nothing before setUiDispatcher.
+    void runOnUi(std::function<void()> work)
+    {
+        if (!ui->ready.load(std::memory_order_acquire)) {
+            return;
+        }
+        if (ui->dispatcher.HasThreadAccess()) {
+            if (ui->alive->load()) {
+                work();
+            }
+            return;
+        }
+        postToUi(*ui, std::move(work));
+    }
+
+    // Arms the recovery's one-shot timer on the UI thread. The timer it replaces is stopped first. The tick hands back
+    // the generation that was current when this timer started, so a tick from a stopped or replaced timer does nothing.
+    void startRecoveryTimer(std::chrono::milliseconds delay)
+    {
+        const std::uint64_t generation = brightnessRecovery->generation();
+        winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer = ui->dispatcher.CreateTimer();
+        timer.Interval(winrt::Windows::Foundation::TimeSpan{ delay.count() * kTicksPerMillisecond });
+        timer.IsRepeating(false);
+        timer.Tick([this, alive = ui->alive, firedWeak = std::weak_ptr<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>(recoveryFired), generation](
+                       winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer const& sender,
+                       winrt::Windows::Foundation::IInspectable const&) {
+            sender.Stop();
+            if (const auto slot = firedWeak.lock()) {
+                *slot = sender;
+            }
+            if (alive->load()) {
+                brightnessRecovery->onTimerTick(generation);
+            }
+        });
+        if (recoveryTimer) {
+            recoveryTimer.Stop();
+        }
+        recoveryTimer = timer;
+        timer.Start();
+    }
+
+    // Stops the armed recovery timer and releases it. A running tick is safe: recoveryFired still holds that timer.
+    void stopRecoveryTimer()
+    {
+        if (recoveryTimer) {
+            recoveryTimer.Stop();
+            recoveryTimer = nullptr;
+        }
+    }
+
+    // UI thread only. Stores the update check switch and re-arms the check only when the store accepted the value.
+    // Returns false when nothing was stored, which includes a controller that is shutting down.
+    bool storeAutoUpdateSwitch(bool enabled)
+    {
+        if (stopped || !autoUpdate) {
+            return false;
+        }
+        if (!updatePreferences->setAutoCheckEnabled(enabled)) {
+            return false;
+        }
+        autoUpdate->preferenceChanged();
+        return true;
+    }
+
+    // Stops the update check and the brightness recovery. Called from shutdown on the UI thread, where their timers run.
+    void stopUiTimers()
+    {
+        if (autoUpdate) {
+            autoUpdate->stop();
+        }
+        brightnessRecovery->stop();
+    }
+
     bool stopped = false;
 
     // Gives the analyzer the stored device when it differs from the last one applied. The value is
@@ -867,6 +1034,16 @@ struct AppController::Services {
             }
         }
         routeKeys(snapshot, owner);
+
+        // Lock on absence. The coordinator runs on the UI thread, so the block is handed over there. It ignores every
+        // stage other than requested, so only a requested block is sent.
+        if (snapshot.lock.requested) {
+            runOnUi([this, lock = snapshot.lock] {
+                if (lockCoordinator) {
+                    lockCoordinator->onSnapshotLock(lock);
+                }
+            });
+        }
 
         setLanguage(snapshot.settings.locale);
         if (onFlyoutState) {
@@ -1306,6 +1483,18 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     s.ddc->setNotice([diagnostics = &s.diagnostics](const std::string& line) {
         diagnostics->log(LogLevel::Notice, line);
     });
+    // DDC brightness recovery (ADR 0044). The callbacks run on the UI thread. The refresh-done callback comes from the
+    // DDC executor, so it is queued to the UI thread through runOnUi.
+    telaviva::BrightnessRecoveryController::Callbacks recovery;
+    recovery.startTimer = [&s](std::chrono::milliseconds delay) { s.startRecoveryTimer(delay); };
+    recovery.stopTimer = [&s] { s.stopRecoveryTimer(); };
+    recovery.hasPending = [&s] { return s.ddc->hasPendingBrightnessRecovery(); };
+    recovery.refresh = [&s] { s.ddc->refresh(); };
+    recovery.log = [&s](const std::string& event) { s.diagnostics.log(LogLevel::Notice, event); };
+    s.brightnessRecovery = std::make_unique<telaviva::BrightnessRecoveryController>(std::move(recovery));
+    s.ddc->setRefreshDoneCallback([&s] {
+        s.runOnUi([&s] { s.brightnessRecovery->onRefreshDone(); });
+    });
     // A draft change refreshes the flyout from the latest published snapshot, as refresh() does.
     // The snapshot is copied under settingsMutex, the lock the snapshot thread writes it under.
     s.controls->setDraftObserver([&s](const std::string& monitorId, const std::string& feature) {
@@ -1421,6 +1610,8 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     events.onResume = [this, ddc, &s, keepAwakeBackendWeak] {
         s.diagnostics.log(LogLevel::Notice, "resume_refresh");
         ddc->refresh();
+        // A resume restarts the brightness recovery. It runs on the UI thread, where onResume is called.
+        s.runOnUi([&s] { s.brightnessRecovery->reset(); });
         if (const auto backend = keepAwakeBackendWeak.lock()) {
             backend->setSystemSleeping(false);
             reportKeepAwakeSession();
@@ -1433,15 +1624,24 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
             reportKeepAwakeSession();
         }
     };
-    events.onSessionLock = [this, keepAwakeBackendWeak](bool locked) {
+    events.onSessionLock = [this, &s, keepAwakeBackendWeak](bool locked) {
         if (const auto backend = keepAwakeBackendWeak.lock()) {
             backend->setSessionLocked(locked ? std::optional<bool>(true) : std::optional<bool>(false));
             reportKeepAwakeSession();
         }
+        // Lock on absence: this event confirms a lock the coordinator requested. It runs on the UI thread.
+        if (locked && s.lockCoordinator) {
+            s.lockCoordinator->onSessionLocked();
+        }
     };
-    events.onTopologyChanged = [ddc, &s] {
-        s.diagnostics.log(LogLevel::Notice, "topology_refresh");
-        ddc->refresh();
+    // Runs on a scheduler thread. It reaches Services only through the shared UI handle: the work runs on the UI thread,
+    // and only while the controller is alive.
+    events.onTopologyChanged = [ui = s.ui, &s] {
+        postToUi(*ui, [&s] {
+            s.diagnostics.log(LogLevel::Notice, "topology_refresh");
+            s.ddc->refresh();
+            s.brightnessRecovery->reset();
+        });
     };
     s.session = std::make_shared<SessionEvents>(s.scheduler, std::move(events));
 
@@ -1455,23 +1655,30 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
         }
         return session->handleMessage(message, wParam, lParam);
     });
-    SessionEvents::registerFor(window.hwnd());
+    if (!SessionEvents::registerFor(window.hwnd())) {
+        s.diagnostics.log(LogLevel::Error, "session notifications could not be registered; session events will not arrive");
+    }
 
     // Presence pipeline. The callbacks below submit through the raw bridge pointer, which
     // stays valid because ~AppController destroys them before the bridge.
     CoreBridge* bridge = s.bridge.get();
+    // Lock on absence (ADR 0041). The coordinator is thread-safe, and its result sink submits through the bridge, as
+    // the keep-awake report does. It is reset in shutdown(), before the bridge drains.
+    s.lockCoordinator = std::make_unique<telaviva::LockCoordinator>(s.sessionLocker, s.scheduler,
+        [bridge](const std::string& json) { static_cast<void>(bridge->submit(json)); });
 
     // The runtime and model ship next to the executable (packaging/windows/build-app.ps1).
     // A missing file is logged, and InferenceHost is still built; it reports itself unavailable.
     const std::filesystem::path exeDir = std::filesystem::path(executablePath()).parent_path();
     const std::filesystem::path runtimePath = exeDir / L"onnxruntime.dll";
-    const std::filesystem::path modelPath = exeDir / L"models" / L"face_detection_yunet_2023mar.onnx";
+    const std::filesystem::path modelPath = exeDir / L"models" / kFaceModelFile;
     std::error_code ec;
     if (!std::filesystem::is_regular_file(runtimePath, ec)) {
         s.diagnostics.log(LogLevel::Error, "ONNX Runtime library is missing; presence inference is unavailable");
     }
     if (!std::filesystem::is_regular_file(modelPath, ec)) {
-        s.diagnostics.log(LogLevel::Error, "YuNet model is missing; presence inference is unavailable");
+        s.diagnostics.log(LogLevel::Error,
+            "RetinaFace model is missing (" + toUtf8(kFaceModelFile) + "); presence inference is unavailable");
     }
     // The core version is the installed version for the About page and the inference failure record.
     appVersion_ = telaviva::CoreBridge::coreVersion();
@@ -1637,9 +1844,14 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
 
 AppController::~AppController()
 {
+    // Queued calls check ui->alive first, so none of them touches this controller once it starts to go.
+    services_->ui->alive->store(false);
     shutdown();
 
     Services& s = *services_;
+    // The update check's scheduler goes before the checker it calls. shutdown() has already stopped its timer.
+    s.autoUpdate.reset();
+    s.updatePreferences.reset();
     // Queued DDC work may still use the bridge and the controller, and every task now
     // returns early because shutdown stopped DDC. Drain it before anything else goes.
     s.executor.reset();
@@ -1691,6 +1903,13 @@ void AppController::start()
         s.onFlyoutState(unavailableState());
     }
     s.ddc->refresh();
+    // The brightness recovery arms when this refresh completes. The update check starts here and runs when due.
+    s.runOnUi([&s] {
+        s.brightnessRecovery->reset();
+        if (!s.stopped && s.autoUpdate) {
+            s.autoUpdate->start();
+        }
+    });
 }
 
 // Called once on the UI thread, after the constructor and before start(). The handles reach DdcController here, so the
@@ -1703,6 +1922,28 @@ void AppController::setOsd(std::shared_ptr<OsdController> osd, std::shared_ptr<M
         s.osd = std::move(osd);
     }
     s.ddc->setMonitorHandles(std::move(handles));
+}
+
+// Called once on the UI thread, before start(). It stores the queue and builds the background update check, and only
+// then sets ready, so a caller on another thread that sees ready also sees the queue.
+void AppController::setUiDispatcher(winrt::Microsoft::UI::Dispatching::DispatcherQueue const& dispatcher)
+{
+    if (!dispatcher) {
+        return;
+    }
+    Services& s = *services_;
+    s.ui->dispatcher = dispatcher;
+    // Per-user values under HKCU\Software\TelaVivaOLED (ADR 0048). Not the Run key.
+    s.updatePreferences = std::make_unique<telaviva::RegistryUpdatePreferences>(L"Software\\TelaVivaOLED");
+    s.autoUpdate = std::make_unique<telaviva::AutoUpdateScheduler>(
+        *s.updatePreferences,
+        []() -> std::int64_t {
+            return std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+        },
+        makeUpdateSchedule(dispatcher, s.ui->alive),
+        [checker = updateChecker_] { checker->checkNow(); });
+    s.ui->ready.store(true, std::memory_order_release);
 }
 
 telaviva::CoreBridge* AppController::bridge()
@@ -1724,6 +1965,8 @@ void AppController::shutdown()
         keepAwakeAccepting_ = false;
     }
     s.keepAwake->shutdown();
+    // The update check and the brightness recovery stop on the UI thread, where their timers run.
+    s.stopUiTimers();
     // The Laptop slider stops before the restores below, so a late slider value cannot overwrite the restored level.
     s.stopBuiltinWrites();
 
@@ -1748,6 +1991,9 @@ void AppController::shutdown()
     s.session.reset();
     PowerEvents::unregisterFor();
     s.power.reset();
+    // The lock on absence stops with the input that feeds it. Its timer is cancelled here, and a result still waiting
+    // is dropped. This runs before the bridge drains, since the coordinator submits through the bridge.
+    s.lockCoordinator.reset();
     {
         // Laptop follow stops under its gate, so publish() no longer touches the follower.
         // Disabling may publish builtin_display through the bridge, which is still open here.
@@ -1843,6 +2089,8 @@ void AppController::refresh()
 {
     Services& s = *services_;
     s.ddc->refresh();
+    // A popup refresh restarts the brightness recovery, as a topology change or a resume does.
+    s.runOnUi([&s] { s.brightnessRecovery->reset(); });
     if (!s.onFlyoutState) {
         return;
     }
@@ -2019,6 +2267,30 @@ telaviva::UpdateChecker& AppController::updateChecker()
 const std::string& AppController::appVersion() const
 {
     return appVersion_;
+}
+
+bool AppController::autoUpdateCheckEnabled() const
+{
+    const Services& s = *services_;
+    // Before setUiDispatcher there is no store, and the switch reads as on.
+    return s.updatePreferences ? s.updatePreferences->autoCheckEnabled() : true;
+}
+
+bool AppController::setAutoUpdateCheckEnabled(bool enabled)
+{
+    Services& s = *services_;
+    // Before setUiDispatcher there is no store, so nothing is stored.
+    if (!s.ui->ready.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // The write and the re-arm run on the UI thread, where the scheduler's timer lives. The About page calls this from
+    // the UI thread, so the write's result is returned at once. Off the UI thread the work is only queued, and true
+    // then means queued, not stored.
+    if (!s.ui->dispatcher.HasThreadAccess()) {
+        s.runOnUi([&s, enabled] { static_cast<void>(s.storeAutoUpdateSwitch(enabled)); });
+        return true;
+    }
+    return s.storeAutoUpdateSwitch(enabled);
 }
 
 ISettingsHost* AppController::settingsHost()

@@ -50,7 +50,7 @@ struct SettingsSnapshot {
     int volume_key_step = 0;
     std::optional<std::string> selected_camera_id;
     // Fields the Settings UI edits. The defaults match the core for a snapshot that omits them.
-    double return_sampling_interval_s = 1.0;
+    double return_sampling_interval_s = 0.5;
     bool suspend_presence_on_battery = true;
     double presence_min_brightness_percent = 20.0;
     bool always_on_camera = true;
@@ -69,6 +69,9 @@ struct SettingsSnapshot {
     std::vector<std::string> camera_history;
     // Keyed by display id (a monitor id or "builtin"), as screensaver_targets is.
     std::map<std::string, double> presence_min_brightness_by_display;
+    // Lock on absence. The defaults match the core for a snapshot that omits them.
+    bool lock_on_absence = false;
+    double lock_delay_s = 5.0;
 };
 
 struct ChannelSnapshot {
@@ -159,6 +162,18 @@ struct KeepAwakeSnapshot {
     std::string reason;
 };
 
+// The snapshot object lock. Defaults are the inert state for a snapshot that omits it.
+struct LockSnapshot {
+    // Mirrors settings.lock_on_absence.
+    bool enabled = false;
+    // idle, armed, requested, locked or failed; idle when the option is off.
+    std::string stage = "idle";
+    // True only in stage requested: the shell must lock the session now.
+    bool requested = false;
+    // Unique per request. Null outside the stages requested, locked and failed, and for a negative or non-finite value.
+    std::optional<uint64_t> token;
+};
+
 struct Snapshot {
     uint64_t revision = 0;
     std::string status;
@@ -172,6 +187,7 @@ struct Snapshot {
     PowerSnapshot power;
     ScreensaverSnapshot screensaver;
     KeepAwakeSnapshot keepAwake;
+    LockSnapshot lock;
     // Steady-clock seconds when parseSnapshot read this snapshot; keep-awake windows count down from it.
     double decodedAtSteadySeconds = 0.0;
 };
@@ -196,6 +212,8 @@ std::string buildSetBrightness(const std::string& monitorId, double value,
 std::string buildSetVolume(const std::string& monitorId, double value, std::optional<uint64_t> connectionGeneration);
 std::string buildHardwareResult(uint64_t actionId, uint64_t generation, bool ok, std::optional<double> value,
                                 const std::optional<std::string>& error);
+// The error code is sent only when set; the shell sets it only on failure.
+std::string buildLockResult(uint64_t token, bool ok, const std::optional<std::string>& error);
 // settingsJson must already be a JSON object; it is embedded unchanged.
 std::string buildUpdateSettings(const std::string& settingsJson);
 

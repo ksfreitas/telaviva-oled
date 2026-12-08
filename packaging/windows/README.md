@@ -76,7 +76,7 @@ Your settings, calibration and logs are kept. To delete them too, run:
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\TelaVivaOLED\Uninstall-TelaVivaOLED.ps1" -RemoveUserData
 ```
 
-Interactive runs ask you to type `DELETE` before that folder is removed.
+`-RemoveUserData` also deletes the `HKCU\Software\TelaVivaOLED` registry key, which holds the automatic update check settings. Interactive runs ask you to type `DELETE` before the folder and the key are removed.
 
 For scripts and CI, add `-Quiet`. It never prompts and does not pause at the end.
 With `-Quiet -RemoveUserData` the data folder is deleted without the `DELETE`
@@ -95,6 +95,7 @@ against the SHA-256 printed by the build.
 
 - App files: `%LOCALAPPDATA%\Programs\TelaVivaOLED` (installer default)
 - Settings, calibration and logs: `%LOCALAPPDATA%\TelaVivaOLED`
+- Automatic update check switch and time of the last attempt: the `AutoUpdateCheck` and `LastUpdateAttempt` values under `HKCU\Software\TelaVivaOLED`, not in `settings.json`
 - Launch at sign-in: the `TelaVivaOLED` value under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 - Settings > Apps entry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\TelaVivaOLED`
@@ -108,8 +109,10 @@ icons, then turn on TelaViva OLED. Windows hides new tray icons by default.
 
 TelaViva OLED does not send telemetry. Its only network request is an anonymous HTTPS
 GET to the GitHub releases API, which looks for a newer version of the app. On Windows
-it is made only when the About page is open or **Check now** is pressed; the automatic
-check that macOS runs is not part of this build yet. Apart from the standard HTTPS
-headers, it sends nothing but the app version in the `User-Agent` header, and it
-downloads nothing.
+it is made when the About page is open, when **Check now** is pressed and, automatically,
+at launch if a check is due and then at most once every 6 hours while the app runs. The
+automatic check is on by default and can be turned off with **Check for updates
+automatically** in Settings > About. As with any request, GitHub sees your IP address.
+Apart from the standard HTTPS headers, it sends nothing but the app version in the
+`User-Agent` header, and it downloads nothing.
 Camera frames never leave the device; they are processed locally.

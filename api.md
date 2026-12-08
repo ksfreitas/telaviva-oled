@@ -467,7 +467,7 @@ Native drivers mirror the remaining lease with independent monotonic expiry and 
 
 ## lock-on-absence — 2026-10-29
 
-The opt-in lock after confirmed absence adds two settings, a snapshot `lock` block and one command. The core decides when a lock is due; the shell performs the lock, confirms it and reports the result. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/archived/masked-face-detection-and-lock-on-absence/contracts.md). Implemented on macOS. The Windows implementation is pending, and no hardware acceptance is claimed on either platform.
+The opt-in lock after confirmed absence adds two settings, a snapshot `lock` block and one command. The core decides when a lock is due; the shell performs the lock, confirms it and reports the result. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/archived/masked-face-detection-and-lock-on-absence/contracts.md). Implemented on macOS and Windows. Hardware acceptance is pending on both platforms, and none is claimed on either.
 
 ### Settings `lock_on_absence` and `lock_delay_s`
 

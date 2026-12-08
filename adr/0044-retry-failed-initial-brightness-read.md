@@ -1,6 +1,6 @@
 # ADR 0044: Retry a failed initial brightness read on a bounded schedule
 
-- Status: Accepted
+- Status: Accepted; implemented on macOS and Windows; Windows hand check pending
 - Date: 2026-10-30
 - Feature: brightness-slider-unavailable-after-failed-discovery-read
 - Spec: [Archived spec](../specs/archived/brightness-slider-unavailable-after-failed-discovery-read/spec.md)
@@ -39,6 +39,7 @@ The shell retries the initial brightness read for a bounded time, and when the r
 - A monitor that answers after the budget is spent stays unsupported until the next display event or a restart. The schedule bounds the wait; it does not guarantee recovery.
 - Windows still has no re-read until the deferred task lands, so a late monitor there keeps the old behavior.
 - The new log lines show, for the next failure, whether the IOAV service was missing, how many attempts ran and how they ended.
+- Windows (2026-12-08): implemented. `BrightnessRecoveryPolicy` uses the same 2, 5, 10, 30 and 60 s schedule. `BrightnessRecoveryController` (`native/windows/Platform/`, UI-free) owns the policy, the generation, the armed state and the gave-up flag; the host supplies the one-shot timer, the refresh, the pending check and the log through callbacks. It arms each attempt from a refresh-done callback that `DdcController` raises at the end of every refresh pass, so each delay is measured from the end of the previous attempt, not from its start. `DdcController` flags a monitor whose initial brightness read failed and re-reads it on each refresh. The budget starts again on a topology change, on resume, on start and on the popup Refresh; a timer tick never resets it. The log names are split between `AppController` and `DdcController`: `DdcController` writes `brightness_recovered`, and the attempt and gave-up lines come from the controller's log callback, which `AppController` supplies. Windows does not write `brightness_recovery_pending`. A monitor whose DDC port is null at discovery is not flagged and is not retried, which is a known gap. The Windows statements above (Windows pending in the Decision, and no re-read on Windows) are superseded. The Windows hand check is pending.
 
 ## Non-Obvious Constraints
 

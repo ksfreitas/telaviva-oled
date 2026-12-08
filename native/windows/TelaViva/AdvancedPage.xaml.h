@@ -42,7 +42,8 @@ namespace winrt::TelaViva::implementation
 
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch alwaysOnSwitch_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox deviceBox_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock inUseText_{ nullptr };
+        // The device-in-use status line, built by MakeStatusLine and updated by the poll.
+        winrt::Microsoft::UI::Xaml::FrameworkElement inUseLine_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar noticeBar_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer poll_{ nullptr };
     };

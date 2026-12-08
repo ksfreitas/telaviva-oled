@@ -166,11 +166,10 @@ namespace winrt::TelaViva::implementation
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(deviceHeader, loc("inference.help"), deviceBox_));
         RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("inference.discreteHelp")));
 
-        // The device in use, and the notice when the chosen device was not used.
-        inUseText_ = xc::TextBlock{};
-        inUseText_.TextWrapping(xaml::TextWrapping::Wrap);
-        inUseText_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
-        RowsPanel().Children().Append(inUseText_);
+        // The device in use, and the notice when the chosen device was not used. updateReport sets its kind and text.
+        inUseLine_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
+        inUseLine_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
+        RowsPanel().Children().Append(inUseLine_);
 
         noticeBar_ = xc::InfoBar{};
         noticeBar_.Severity(xc::InfoBarSeverity::Warning);
@@ -243,15 +242,21 @@ namespace winrt::TelaViva::implementation
 
     void AdvancedPage::updateReport()
     {
-        if (!host_ || !inUseText_ || !noticeBar_) {
+        if (!host_ || !inUseLine_ || !noticeBar_) {
             return;
         }
         const telaviva::InferenceReport report = host_->inferenceReport();
-        inUseText_.Text(report.decided
-            ? fillPlaceholder(loc("inference.inUse"), utf8(report.activeLabel))
-            : loc("inference.notDecided"));
-
         const auto key = telaviva::inferenceNoticeKey(report);
+
+        // In use is positive; a chosen device that failed or was unavailable (a notice) warns; not decided is neutral.
+        telaviva::host::StatusKind kind = telaviva::host::StatusKind::Neutral;
+        winrt::hstring text = loc("inference.notDecided");
+        if (report.decided) {
+            kind = key ? telaviva::host::StatusKind::Warning : telaviva::host::StatusKind::Ok;
+            text = fillPlaceholder(loc("inference.inUse"), utf8(report.activeLabel));
+        }
+        telaviva::host::UpdateStatusLine(inUseLine_, kind, text);
+
         if (key) {
             noticeBar_.Message(loc(*key));
             noticeBar_.IsOpen(true);

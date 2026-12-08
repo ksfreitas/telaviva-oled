@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -51,6 +52,9 @@ constexpr double kReturnIntervalMin = 0.25;
 constexpr double kReturnIntervalMax = 5.0;
 constexpr double kMinBrightnessMin = 1.0;
 constexpr double kMinBrightnessMax = 90.0;
+// Lock delay range in seconds, as the settings draft clamps it.
+constexpr double kLockDelayMin = 1.0;
+constexpr double kLockDelayMax = 60.0;
 
 // One second in 100 ns ticks, the unit of TimeSpan.
 constexpr std::int64_t kOneSecondTicks = 10'000'000;
@@ -260,6 +264,18 @@ winrt::hstring monitoredDisplayLabel(const telaviva::MonitoredDisplayItem& item,
         }
     }
     return utf8(item.id);
+}
+
+// Keep-awake state: active is positive; blocked by policy or unavailable warns; off, waiting and paused are neutral.
+telaviva::host::StatusKind keepAwakeKind(const std::string& state)
+{
+    if (state == "active") {
+        return telaviva::host::StatusKind::Ok;
+    }
+    if (state == "policy" || state == "unavailable") {
+        return telaviva::host::StatusKind::Warning;
+    }
+    return telaviva::host::StatusKind::Neutral;
 }
 
 // The display status when present, else the raw status, as AppText.cameraStatus does on macOS.
@@ -503,21 +519,50 @@ namespace winrt::TelaViva::implementation
             if (keepAwakeStatus_) {
                 const std::string_view key = enabled ? std::string_view{ "keepAwake.status.awaiting" }
                                                      : std::string_view{ "keepAwake.status.disabled" };
-                keepAwakeStatus_.Text(loc(key));
+                // Waiting and off are both neutral.
+                telaviva::host::UpdateStatusLine(keepAwakeStatus_, telaviva::host::StatusKind::Neutral, loc(key));
             }
             setKeepAwakeTimerRunning(enabled);
         });
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(keepAwakeHeader, loc("keepAwake.help"), keepAwakeSwitch));
         RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("keepAwake.monitoring")));
 
-        // Status under the switch, the same wrapped line the keyboard page uses.
-        keepAwakeStatus_ = xc::TextBlock{};
-        keepAwakeStatus_.TextWrapping(xaml::TextWrapping::Wrap);
-        keepAwakeStatus_.FontSize(12.0);
+        // Status line under the switch. updateKeepAwakeStatus sets its kind and text from the host state.
+        keepAwakeStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
         RowsPanel().Children().Append(keepAwakeStatus_);
         updateKeepAwakeStatus(keepAwakeOn);
         // Only while the page is shown; a rebuild before the page loads starts the refresh from Loaded.
         setKeepAwakeTimerRunning(keepAwakeOn && IsLoaded());
+
+        // Lock after confirmed absence: the switch, and the wait before the locking check. The wait is editable
+        // only while the switch is on, as the presence threshold is only editable while presence protection is on.
+        const bool lockOn = settings.lock_on_absence;
+        const winrt::hstring lockHeader = loc("lock.toggle");
+        xc::ToggleSwitch lockSwitch = makeSwitch(lockOn, lockHeader);
+        lockSwitch.Toggled([this](auto const& sender, auto const&) {
+            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+            if (lockDelayBox_) {
+                lockDelayBox_.IsEnabled(enabled);
+            }
+            edit([enabled](telaviva::SettingsDraft& draft) { draft.lockOnAbsence = enabled; });
+        });
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(lockHeader, loc("lock.help"), lockSwitch));
+
+        lockDelayBox_ = telaviva::host::MakeNumberBox(kLockDelayMin, kLockDelayMax, settings.lock_delay_s, 1.0);
+        lockDelayBox_.IsEnabled(lockOn);
+        xaml::Automation::AutomationProperties::SetName(lockDelayBox_, loc("lock.delay"));
+        lockDelayBox_.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+            const double value = args.NewValue();
+            // Not a number: the box keeps its last valid value and nothing is saved.
+            if (std::isnan(value)) {
+                return;
+            }
+            // The core stores whole seconds. Clamping before the rounding keeps std::lround in range; the bounds
+            // are whole numbers, so this equals rounding and then clamping.
+            const double seconds = static_cast<double>(std::lround(std::clamp(value, kLockDelayMin, kLockDelayMax)));
+            edit([seconds](telaviva::SettingsDraft& draft) { draft.lockDelayS = seconds; });
+        });
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("lock.delay"), loc("lock.delayHelp"), lockDelayBox_));
 
         const winrt::hstring saverHeader = loc("saver");
         xc::ToggleSwitch saverSwitch = makeSwitch(settings.screensaver_protection_enabled, saverHeader);
@@ -593,25 +638,10 @@ namespace winrt::TelaViva::implementation
         });
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("camera"), winrt::hstring{}, cameraBox_));
 
-        // Camera glyph (U+E722), escaped so the source stays ASCII.
-        // Decorative: the status text beside it already says what the line is.
-        xc::FontIcon cameraGlyph;
-        cameraGlyph.Glyph(L"\xE722");
-        cameraGlyph.FontFamily(xaml::Media::FontFamily{ L"Segoe Fluent Icons" });
-        cameraGlyph.FontSize(14);
-        cameraGlyph.VerticalAlignment(xaml::VerticalAlignment::Center);
-        xaml::Automation::AutomationProperties::SetAccessibilityView(cameraGlyph, xaml::Automation::Peers::AccessibilityView::Raw);
-
-        cameraStatusText_ = xc::TextBlock{};
-        cameraStatusText_.VerticalAlignment(xaml::VerticalAlignment::Center);
-
-        xc::StackPanel statusLine;
-        statusLine.Orientation(xc::Orientation::Horizontal);
-        statusLine.Spacing(8);
-        statusLine.Margin(xaml::Thickness{ 4, 4, 0, 0 });
-        statusLine.Children().Append(cameraGlyph);
-        statusLine.Children().Append(cameraStatusText_);
-        RowsPanel().Children().Append(statusLine);
+        // Camera status line: a dot and the camera state. updateCameraStatus sets its kind and text on every poll.
+        cameraStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
+        cameraStatus_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
+        RowsPanel().Children().Append(cameraStatus_);
 
         RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("cameraHelp")));
         RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("displayHelp")));
@@ -718,10 +748,14 @@ namespace winrt::TelaViva::implementation
         const std::string key = cameraStatusKey(snapshot);
         // "Camera: <status>", the same line the status row and the warning show.
         const winrt::hstring line{ telaviva::host::Str("camera") + L": " + telaviva::host::Str("cameraStatus." + key) };
-        cameraStatusText_.Text(line);
 
         // Denied, busy, unavailable and error get the warning; only denial links to the Windows setting.
         const bool attention = key == "permission" || key == "busy" || key == "unavailable" || key == "error";
+        // A detected face is positive, the warning states warn, and every other state is neutral.
+        const telaviva::host::StatusKind kind = key == "present" ? telaviva::host::StatusKind::Ok
+            : attention                                           ? telaviva::host::StatusKind::Warning
+                                                                  : telaviva::host::StatusKind::Neutral;
+        telaviva::host::UpdateStatusLine(cameraStatus_, kind, line);
         cameraInfoBar_.Message(line);
         cameraInfoBar_.IsOpen(attention);
         cameraLink_.Visibility(key == "permission" ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
@@ -914,9 +948,8 @@ namespace winrt::TelaViva::implementation
             return;
         }
         // Off always reads as the disabled text; on shows the host's state, or the disabled text with no host.
-        const std::string key = (on && host_ != nullptr) ? "keepAwake.status." + host_->keepAwakeStatus()
-                                                        : std::string("keepAwake.status.disabled");
-        keepAwakeStatus_.Text(loc(key));
+        const std::string state = (on && host_ != nullptr) ? host_->keepAwakeStatus() : std::string("disabled");
+        telaviva::host::UpdateStatusLine(keepAwakeStatus_, keepAwakeKind(state), loc("keepAwake.status." + state));
     }
 
     void GeneralPage::setKeepAwakeTimerRunning(bool running)

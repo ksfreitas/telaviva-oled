@@ -165,6 +165,18 @@ std::string statusKey(const std::string& follow)
     return "ambient.status.uncalibrated";
 }
 
+// Follow status dot: calibrated is positive, an unstable identity warns, and the other states are neutral.
+telaviva::host::StatusKind followKind(const std::string& follow)
+{
+    if (follow == "eligible") {
+        return telaviva::host::StatusKind::Ok;
+    }
+    if (follow == "unstable") {
+        return telaviva::host::StatusKind::Warning;
+    }
+    return telaviva::host::StatusKind::Neutral;
+}
+
 // An empty or unknown reason reads as unknown.
 std::string unavailableKey(const std::string& reason)
 {
@@ -389,7 +401,8 @@ namespace winrt::TelaViva::implementation
         for (const auto& monitor : snapshot.monitors) {
             monitorsPanel_.Children().Append(telaviva::host::MakeSectionHeader(
                 utf8(monitor.name.empty() ? monitor.id : monitor.name)));
-            monitorsPanel_.Children().Append(telaviva::host::MakeCaption(loc(statusKey(monitor.follow))));
+            monitorsPanel_.Children().Append(telaviva::host::MakeStatusLine(
+                followKind(monitor.follow), loc(statusKey(monitor.follow))));
             // An unsupported or unstable monitor cannot be matched to a Laptop level, and an unavailable Laptop
             // offers none to match, so the calibration controls stay hidden.
             if (!laptop.available || monitor.follow == "unsupported" || monitor.follow == "unstable") {

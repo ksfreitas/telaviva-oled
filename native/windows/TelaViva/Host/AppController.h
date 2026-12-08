@@ -1,6 +1,7 @@
 #pragma once
 // Wires the core bridge, display catalog, DDC, the controls driver and session events,
 // and feeds the flyout. Owned by App on the UI thread.
+#include "pch.h"
 #include "Host/FlyoutState.h"
 #include "Host/SettingsHost.h"
 
@@ -38,6 +39,11 @@ public:
     // thread once, after the constructor and before start(); the handles also go to DdcController. Until this is
     // called, the indicator code does nothing.
     void setOsd(std::shared_ptr<OsdController> osd, std::shared_ptr<MonitorHandles> handles);
+
+    // Gives the controller the UI thread's dispatcher. Call on the UI thread once, after the constructor and before
+    // start(), next to setOsd. The background update check, the DDC brightness recovery and the lock on absence run
+    // their timers on this queue. Until it is called, all three stay off.
+    void setUiDispatcher(winrt::Microsoft::UI::Dispatching::DispatcherQueue const& dispatcher);
 
     // Owned by the controller; valid until the controller is destroyed.
     telaviva::CoreBridge* bridge();
@@ -89,6 +95,10 @@ public:
     // ISettingsHost, About page.
     telaviva::UpdateChecker& updateChecker() override;
     const std::string& appVersion() const override;
+    // ISettingsHost, automatic update check. The read is for the UI thread. The setter returns true when the value
+    // was stored; from another thread the write is only queued, and true then means queued.
+    bool autoUpdateCheckEnabled() const override;
+    bool setAutoUpdateCheckEnabled(bool enabled) override;
 
     // The Settings pages reach the controller through this interface.
     ISettingsHost* settingsHost();

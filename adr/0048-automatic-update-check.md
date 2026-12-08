@@ -1,6 +1,6 @@
 # ADR-0048: Automatic update check, on by default
 
-**Status:** Accepted
+**Status:** Accepted; implemented on macOS and Windows; Windows hand check pending
 **Date:** 2026-12-08
 **Feature:** automatic-update-check
 **Spec:** [Spec](../specs/automatic-update-check.md)
@@ -21,11 +21,11 @@ The owner wants the app to look for a new release by itself, with one switch to 
 - Failures are silent. There is no retry and no backoff.
 - Two preferences are stored by the platform shell, not in `settings.json`: `autoUpdateCheck` (default `true`) and `lastUpdateAttempt`. macOS stores them in `UserDefaults`. Windows stores them as per-user registry values, as launch at login already does. The reason is that the core `Settings` struct has `#[serde(deny_unknown_fields)]`. An older build that finds an unknown key renames the whole file to `settings.json.corrupt` and resets every setting. The owner switches between builds, so a new key in `settings.json` would cost the user their configuration. The settings schema stays at version 1.
 - The Rust core, the C ABI (`include/telaviva_core.h`) and `api.md` do not change. Each shell reuses its existing update checker and `tv_update_evaluate`, so the request, the headers, the limits and the version comparison stay the same.
-- The switch is one row, "Check for updates automatically", and it is the first row of the Updates section of the About page.
+- The switch is one row, "Check for updates automatically", and it is the first row of the Updates section of the About page, directly above the status card.
 - Turning the switch off stops new background requests and cancels the pending timer, so none is sent until the switch is turned on again. A request already in flight finishes and shows its result. Turning it on arms the timer again.
 - Opening About and "Check now" behave as in ADR 0026, whatever the switch says. Opening About still reuses a settled result younger than 6 hours, and "Check now" still waits 30 seconds between presses.
 - The result is shown only in the About page. There is no notification, badge or menu item.
-- macOS is implemented first, because the owner scoped this change to macOS only. The Windows part is open: its handoff is the open work in the plan `specs/automatic-update-check.md` (checks 7.1 to 7.6), and it follows these same rules. Until it is done, Windows still checks only when the About page is open or "Check now" is pressed.
+- macOS was implemented first, because the owner scoped this change to macOS only. Windows follows these same rules and was implemented on 2026-12-08 (checks 7.1 to 7.6 in the plan `specs/automatic-update-check.md`); its hand check on Windows 11 is pending, see Consequences.
 
 ## Alternatives Considered
 
@@ -44,3 +44,4 @@ The owner wants the app to look for a new release by itself, with one switch to 
 - An available update is seen only after the user opens About. The menu bar and the tray show nothing.
 - Nothing new is written to `settings.json`, so an older build still reads the settings of a newer one and opens the file untouched.
 - The network rule in AGENTS.md, and the other documents that say the check runs only from About, are updated in the same change.
+- Windows (2026-12-08): implemented under the same rules. `RegistryUpdatePreferences` keeps `AutoUpdateCheck` (DWORD, default on) and `LastUpdateAttempt` (QWORD, Unix seconds) under `HKCU\Software\TelaVivaOLED`. `AutoUpdateScheduler` applies the same policy as macOS (6 hours, due at launch, a clock moved back counts as due, one-shot timer, attempt stored before the request), driven by a UI-thread timer in `AppController`. The switch is the first row of the Updates section, directly above the update card, and the "Last checked" line uses `UpdateChecker::lastSettledUnixSeconds`. The statement above that Windows checks only from About is superseded. The Windows hand check is pending.

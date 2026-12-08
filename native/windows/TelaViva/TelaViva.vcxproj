@@ -166,6 +166,9 @@ if exist "$(MSBuildThisFileDirectory)Assets\*.png" copy /Y "$(MSBuildThisFileDir
     <ClInclude Include="CalibrationDialog.xaml.h">
       <DependentUpon>CalibrationDialog.xaml</DependentUpon>
     </ClInclude>
+    <ClInclude Include="ThirdPartyNoticesDialog.xaml.h">
+      <DependentUpon>ThirdPartyNoticesDialog.xaml</DependentUpon>
+    </ClInclude>
     <ClInclude Include="Host\*.h" />
   </ItemGroup>
   <ItemGroup>
@@ -198,6 +201,9 @@ if exist "$(MSBuildThisFileDirectory)Assets\*.png" copy /Y "$(MSBuildThisFileDir
       <SubType>Designer</SubType>
     </Page>
     <Page Include="CalibrationDialog.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="ThirdPartyNoticesDialog.xaml">
       <SubType>Designer</SubType>
     </Page>
   </ItemGroup>
@@ -237,6 +243,9 @@ if exist "$(MSBuildThisFileDirectory)Assets\*.png" copy /Y "$(MSBuildThisFileDir
     </ClCompile>
     <ClCompile Include="CalibrationDialog.xaml.cpp">
       <DependentUpon>CalibrationDialog.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="ThirdPartyNoticesDialog.xaml.cpp">
+      <DependentUpon>ThirdPartyNoticesDialog.xaml</DependentUpon>
     </ClCompile>
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
     <ClCompile Include="main.cpp" />

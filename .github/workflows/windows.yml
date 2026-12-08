@@ -2,7 +2,7 @@
 #
 # What this job covers:
 # - cargo fmt --check, clippy (workspace, and telaviva-inference with the directml feature), workspace tests
-# - fetch and SHA-256 verification of the pinned DirectML ONNX Runtime, which the package ships, then the Rust YuNet smoke test
+# - fetch and SHA-256 verification of the pinned DirectML ONNX Runtime, which the package ships, then the Rust face model smoke test
 # - Rust DLL build, export check against the C headers, MSBuild of the native solution
 # - tests.exe, the packaged TelaViva.exe --smoke-test, the release zip and its SHA-256
 # - extraction of the zip, install into a temporary directory without a Start menu entry,
@@ -169,7 +169,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw "ONNX Runtime was not installed at $dll" }
 
       # The smoke test skips silently when the runtime is absent, so the fetch step above must have passed first.
-      - name: Run Rust YuNet smoke test
+      - name: Run Rust face model smoke test
         shell: pwsh
         run: |
           cargo test -p telaviva-inference --test ort_yunet_smoke_windows --locked -- --nocapture
@@ -274,7 +274,7 @@ jobs:
               'telaviva_core.dll',
               'telaviva_inference.dll',
               'onnxruntime.dll',
-              (Join-Path 'models' 'face_detection_yunet_2023mar.onnx')
+              (Join-Path 'models' 'face_detection_retinaface_mb025.onnx')
           )
           foreach ($file in $expected) {
               $path = Join-Path $installDir $file

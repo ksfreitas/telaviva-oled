@@ -16,7 +16,7 @@ struct SettingsDraft {
     bool launchAtLogin = false;
     bool presenceProtectionEnabled = false;
     double presenceSamplingIntervalS = 10;
-    double returnSamplingIntervalS = 1;
+    double returnSamplingIntervalS = 0.5;
     bool suspendPresenceOnBattery = true;
     double presenceMinBrightnessPercent = 20;
     bool alwaysOnCamera = true;
@@ -34,13 +34,18 @@ struct SettingsDraft {
     std::map<std::string, double> presenceMinBrightnessByDisplay;
     std::set<std::string> protectionDisabled;
     std::string inferenceDevice = "auto";
+    bool lockOnAbsence = false;
+    // Seconds between arming and the confirming sample, 1 to 60 in whole seconds.
+    double lockDelayS = 5;
 };
 
 SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings);
 
 // Clamps every value to the core's accepted range. NaN numeric values become the
 // field default; NaN screensaver targets are dropped because no default is meaningful.
-// Per-display presence thresholds clamp to 1..90 and NaN becomes the global default.
+// The presence threshold, global and per-display, clamps to 1..90 (a stored 0 is raised
+// to 1), and NaN becomes the default (20 globally). The return interval defaults to 0.5 s.
+// The lock delay rounds to whole seconds, then clamps to 1..60; NaN becomes 5.
 // Locales other than auto, en-US and pt-BR become auto. Empty or over-512-byte keys
 // are dropped. protection_disabled keeps at most 128 entries, the core's limit.
 // An inference device other than auto, cpu, ane, gpu or a gpu:vvvv:dddd:n selector

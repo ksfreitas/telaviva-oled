@@ -5,8 +5,8 @@ Removes TelaViva OLED for the current user.
 .DESCRIPTION
 Stops TelaViva.exe only when it runs from the install folder. Then it removes the HKCU Run
 value that launch at login writes, the Start menu shortcut, the Settings > Apps entry and the
-install folder. The settings, calibration and logs folder (%LOCALAPPDATA%\TelaVivaOLED) is
-kept unless -RemoveUserData is given. Nothing else is changed.
+install folder. The settings, calibration and logs folder (%LOCALAPPDATA%\TelaVivaOLED) and the
+HKCU\Software\TelaVivaOLED registry key are kept unless -RemoveUserData is given. Nothing else is changed.
 
 When this script runs from inside the install folder, it copies itself to %TEMP%, runs that
 copy, waits for it and returns its exit code. The install folder can then be deleted.
@@ -19,7 +19,8 @@ Install folder. Default: the folder this script is in, when it contains TelaViva
 otherwise %LOCALAPPDATA%\Programs\TelaVivaOLED.
 
 .PARAMETER RemoveUserData
-Also delete %LOCALAPPDATA%\TelaVivaOLED. Interactive runs ask for a typed DELETE first.
+Also delete %LOCALAPPDATA%\TelaVivaOLED and the HKCU\Software\TelaVivaOLED registry key.
+Interactive runs ask for a typed DELETE first.
 With -Quiet the switch pair is the consent, and nothing is asked.
 
 .PARAMETER Quiet
@@ -50,6 +51,8 @@ $runKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runValueName = 'TelaVivaOLED'
 $uninstallKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TelaVivaOLED'
 $shortcutName = 'TelaViva OLED.lnk'
+# The app's per-user settings key (AppController writes it under HKCU\Software\TelaVivaOLED). Only -RemoveUserData deletes it.
+$userKeyPath = 'HKCU:\Software\TelaVivaOLED'
 
 # Removal steps keep going after a failure, so one run reports every step that failed.
 $failures = New-Object System.Collections.Generic.List[string]
@@ -218,35 +221,47 @@ try {
         }
     }
 
+    # The per-user data is the settings, calibration and logs folder and the registry key. -RemoveUserData
+    # deletes both after one consent (a typed DELETE, or the Quiet pair). Each deletion is its own step, so a
+    # failure in one does not skip the other. An item that is absent is skipped without a message.
     $dataDir = Join-Path $env:LOCALAPPDATA 'TelaVivaOLED'
     try {
-        if ($RemoveUserData) {
-            if (Test-Path -LiteralPath $dataDir -PathType Container) {
-                if ($WhatIfPreference) {
-                    Write-Host "What if: would delete $dataDir"
+        $userDataItems = @()
+        if (Test-Path -LiteralPath $dataDir -PathType Container) { $userDataItems += $dataDir }
+        if (Test-Path -LiteralPath $userKeyPath) { $userDataItems += $userKeyPath }
+        $userDataList = $userDataItems -join ' and '
+        if ($RemoveUserData -and $userDataItems.Count -gt 0) {
+            if ($WhatIfPreference) {
+                Write-Host "What if: would delete $userDataList"
+            }
+            else {
+                $confirmed = $Quiet
+                if (-not $Quiet) {
+                    $answer = Read-Host "Delete $userDataList? Type DELETE to confirm"
+                    $confirmed = ($answer -ceq 'DELETE')
                 }
-                elseif ($Quiet) {
-                    Remove-Item -LiteralPath $dataDir -Recurse -Force
-                    Write-Host "Deleted: $dataDir"
+                if ($confirmed) {
+                    foreach ($item in $userDataItems) {
+                        try {
+                            Remove-Item -LiteralPath $item -Recurse -Force -ErrorAction Stop
+                            Write-Host "Deleted: $item"
+                        }
+                        catch {
+                            Add-Failure "Remove $item" $_.Exception.Message
+                        }
+                    }
                 }
                 else {
-                    $answer = Read-Host "Delete the settings, calibration and logs in $dataDir? Type DELETE to confirm"
-                    if ($answer -ceq 'DELETE') {
-                        Remove-Item -LiteralPath $dataDir -Recurse -Force
-                        Write-Host "Deleted: $dataDir"
-                    }
-                    else {
-                        Write-Host "Kept: $dataDir"
-                    }
+                    Write-Host "Kept: $userDataList"
                 }
             }
         }
-        elseif (Test-Path -LiteralPath $dataDir -PathType Container) {
-            Write-Host "Kept settings and logs: $dataDir (pass -RemoveUserData to delete them)"
+        elseif ($userDataItems.Count -gt 0) {
+            Write-Host "Kept: $userDataList (pass -RemoveUserData to delete them)"
         }
     }
     catch {
-        Add-Failure 'Remove the settings and logs' $_.Exception.Message
+        Add-Failure 'Remove the settings, logs and registry key' $_.Exception.Message
     }
 
     Write-Host ''

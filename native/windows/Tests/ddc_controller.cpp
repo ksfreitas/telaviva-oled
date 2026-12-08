@@ -751,3 +751,172 @@ TEST(ddc_controller_does_not_publish_internal_inactive_unstable_empty_or_handlel
     CHECK_EQ(handles->resolve("", valid, kSentinel), kSentinel);
     CHECK_EQ(handles->resolve(kHandleless, valid, kSentinel), kSentinel);
 }
+
+TEST(ddc_controller_rereads_failed_brightness_on_next_refresh)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].readable = false;
+    rig.ports.state(kIdA)->channels[kVolume].value = 30;
+    rig.controller.refresh();
+    CHECK_EQ(rig.submitter.sent.size(), std::size_t(1));
+    CHECK_EQ(rig.submitter.sent.front(),
+             discoveredJson(kIdA, true, kName, unsupportedChannel(), supportedChannel(30, 100)));
+
+    // The monitor answers now, so the next refresh reads brightness and resubmits the monitor.
+    rig.ports.state(kIdA)->channels[kBrightness].readable = true;
+    rig.ports.state(kIdA)->channels[kBrightness].value = 40;
+    std::vector<std::string> notices;
+    rig.controller.setNotice([&notices](const std::string& line) { notices.push_back(line); });
+    rig.controller.refresh();
+    CHECK_EQ(rig.submitter.sent.size(), std::size_t(2));
+    CHECK_EQ(rig.submitter.sent.back(),
+             discoveredJson(kIdA, true, kName, supportedChannel(40, 100), supportedChannel(30, 100)));
+
+    std::size_t recoveredLines = 0;
+    for (const std::string& line : notices) {
+        // The raw id carries the EDID serial, so no notice line may contain it.
+        CHECK(line.find(kIdA) == std::string::npos);
+        if (line.rfind("brightness_recovered ", 0) == 0) {
+            ++recoveredLines;
+            CHECK(line.find("monitor=id-") != std::string::npos);
+            CHECK(line.find("brightness=40/100") != std::string::npos);
+        }
+    }
+    CHECK_EQ(recoveredLines, std::size_t(1));
+}
+
+TEST(ddc_controller_does_not_reread_brightness_that_was_read)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].value = 41;
+    rig.controller.refresh();
+    CHECK_EQ(rig.submitter.sent.size(), std::size_t(1));
+    CHECK(!rig.controller.hasPendingBrightnessRecovery());
+
+    rig.controller.refresh();
+    rig.controller.refresh();
+    CHECK_EQ(rig.submitter.sent.size(), std::size_t(1));
+    CHECK_EQ(countOf(rig.ports.callsFor(kIdA), "read 16"), std::size_t(1));
+    CHECK(!rig.controller.hasPendingBrightnessRecovery());
+}
+
+TEST(ddc_controller_pending_flag_clears_after_recovery_and_stays_while_failing)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].readable = false;
+    rig.controller.refresh();
+    CHECK(rig.controller.hasPendingBrightnessRecovery());
+
+    // Still failing: the flag stays set.
+    rig.controller.refresh();
+    CHECK(rig.controller.hasPendingBrightnessRecovery());
+
+    rig.ports.state(kIdA)->channels[kBrightness].readable = true;
+    rig.controller.refresh();
+    CHECK(!rig.controller.hasPendingBrightnessRecovery());
+}
+
+TEST(ddc_controller_ambiguous_monitor_is_not_reread)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, false, kName)};
+    rig.controller.refresh();
+    rig.controller.refresh();
+    CHECK_EQ(rig.submitter.sent.size(), std::size_t(1));
+    CHECK(rig.ports.opened.empty());
+    CHECK(rig.ports.callsFor(kIdA).empty());
+    CHECK(!rig.controller.hasPendingBrightnessRecovery());
+}
+
+TEST(ddc_controller_still_failing_brightness_reread_submits_nothing)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].readable = false;
+    rig.controller.refresh();
+    CHECK_EQ(rig.submitter.sent.size(), std::size_t(1));
+
+    rig.controller.refresh();
+    rig.controller.refresh();
+    CHECK_EQ(rig.submitter.sent.size(), std::size_t(1));
+    CHECK(rig.controller.hasPendingBrightnessRecovery());
+}
+
+TEST(ddc_controller_reread_reads_volume_only_after_brightness_succeeds)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].readable = false;
+    rig.ports.state(kIdA)->channels[kVolume].value = 30;
+    rig.controller.refresh();
+    const std::size_t brightnessReads = countOf(rig.ports.callsFor(kIdA), "read 16");
+    const std::size_t volumeReads = countOf(rig.ports.callsFor(kIdA), "read 98");
+
+    // Brightness still fails, so the refresh reads brightness once and does not read volume.
+    rig.controller.refresh();
+    CHECK_EQ(countOf(rig.ports.callsFor(kIdA), "read 16"), brightnessReads + 1);
+    CHECK_EQ(countOf(rig.ports.callsFor(kIdA), "read 98"), volumeReads);
+}
+
+TEST(ddc_controller_shutdown_clears_pending_brightness_recovery)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].readable = false;
+    rig.controller.refresh();
+    CHECK(rig.controller.hasPendingBrightnessRecovery());
+
+    rig.controller.shutdown();
+    CHECK(!rig.controller.hasPendingBrightnessRecovery());
+}
+
+TEST(ddc_controller_removed_flagged_monitor_clears_pending_brightness_recovery)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].readable = false;
+    rig.controller.refresh();
+    CHECK(rig.controller.hasPendingBrightnessRecovery());
+
+    rig.catalog.entries.clear();
+    rig.controller.refresh();
+    CHECK(!rig.controller.hasPendingBrightnessRecovery());
+    CHECK_EQ(rig.submitter.sent.back(), telaviva::buildMonitorDisconnected(kIdA));
+}
+
+// The same id is listed twice, once stable and once ambiguous. The stable entry is the monitor whose brightness
+// failed. Its ambiguous twin must not read brightness through that port, because an ambiguous identity may address
+// another panel. Without the outer guard in rereadFailedBrightness, the refresh would read brightness twice.
+TEST(ddc_controller_reread_skips_ambiguous_twin_of_flagged_monitor)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    rig.ports.state(kIdA)->channels[kBrightness].readable = false;
+    rig.controller.refresh();
+    CHECK(rig.controller.hasPendingBrightnessRecovery());
+    const std::size_t brightnessReads = countOf(rig.ports.callsFor(kIdA), "read 16");
+
+    rig.catalog.entries = {makeEntry(kIdA, false, kName), makeEntry(kIdA, true, kName)};
+    rig.controller.refresh();
+    CHECK_EQ(countOf(rig.ports.callsFor(kIdA), "read 16"), brightnessReads + 1);
+}
+
+TEST(ddc_controller_refresh_done_callback_runs_after_each_pass)
+{
+    Rig rig;
+    rig.catalog.entries = {makeEntry(kIdA, true, kName)};
+    std::vector<std::size_t> sentAtDone;
+    rig.controller.setRefreshDoneCallback(
+        [&rig, &sentAtDone] { sentAtDone.push_back(rig.submitter.sent.size()); });
+    rig.controller.refresh();
+    rig.controller.refresh();
+    CHECK_EQ(sentAtDone.size(), std::size_t(2));
+    // The callback runs after the pass, so the discovery made by the first pass was already submitted.
+    if (sentAtDone.size() == 2) {
+        CHECK_EQ(sentAtDone[0], std::size_t(1));
+        CHECK_EQ(sentAtDone[1], std::size_t(1));
+    }
+}

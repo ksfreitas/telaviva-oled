@@ -74,6 +74,11 @@ public:
     // monitor, by id (null for none). Guarded by the controller's lock, so it may be called at any time.
     void setMonitorHandles(std::shared_ptr<MonitorHandles> handles);
 
+    // Sets or clears the callback that runs at the end of every refresh pass, including a pass that returns early
+    // after shutdown (null for none). It runs on the executor thread with no lock held, after the pass has
+    // submitted its messages; a host must marshal it to its own thread. Guarded by the controller's lock.
+    void setRefreshDoneCallback(std::function<void()> callback);
+
     // Enumerates the catalog and diffs it against the known set. Each new external
     // monitor is read on the executor (VCP 0x10 and 0x62 through DdcTransaction::readVcp)
     // and reported as monitor_discovered. supported is true only when that read
@@ -84,8 +89,16 @@ public:
     // unsupported and no port is used for it. For each monitor already known and still
     // listed (external, active, stable identity), the port is reopened without reporting
     // anything to the core, so a handle invalidated by a topology change recovers; a failed
-    // reopen keeps the old port.
+    // reopen keeps the old port. A known monitor whose initial brightness read failed is read again on each
+    // refresh; when that read succeeds, monitor_discovered is sent again for the same id with the new channels.
     void refresh();
+
+    // True while a known monitor's initial brightness read has failed and no later refresh has read it. The host
+    // uses it to decide whether to schedule another refresh. Always false after shutdown. Guarded by the
+    // controller's lock, so it may be called at any time.
+    // A monitor without a DDC handle (the provider returned null) is never flagged, so no later refresh re-reads it.
+    // It stays unsupported until it is discovered again. Accepted gap, not changed here (T021).
+    bool hasPendingBrightnessRecovery() const;
 
     // Records the connection generation and display state of each known monitor in the
     // snapshot. Monitors not yet discovered are skipped. Nothing else is done.

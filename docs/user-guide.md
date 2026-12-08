@@ -32,13 +32,13 @@ Click the menu bar icon (macOS) or the tray icon (Windows) to open it.
   - a filled dot when a face is detected;
   - no dot when no face is detected, or when presence is off, suspended or unavailable;
   - a dot outline when light is insufficient.
-- **About TelaViva OLED** is in Settings on macOS, as the **About** page in the sidebar. On Windows, it is in Settings and the tray right-click menu. It shows the installed version, the project's GitHub page and whether a newer release is available. **Check now** asks GitHub again. The app only informs you; it never downloads or installs an update. On macOS, the app also checks by itself, at launch if a check is due and then at most once every 6 hours while it runs. This is on by default, and the **Check for updates automatically** switch, the first row of the **Updates** section, turns it off; the choice is kept across restarts. Opening About and **Check now** still check, whatever the switch says. The result is shown only in About, with no notification or menu item. On macOS, the **Updates** section shows the status, a **Last checked** line once a check has finished, **Check now**, and **Open release page** when an update exists. The **About** section lists **Licenses…**, which opens a sheet inside the app with the bundled license notices and a find bar, with no network request, and **Project site**, which opens the project page with **Open**.
+- **About TelaViva OLED** is in Settings on macOS, as the **About** page in the sidebar. On Windows, it is in Settings and the tray right-click menu. It shows the installed version, the project's GitHub page and whether a newer release is available. **Check now** asks GitHub again. The app only informs you; it never downloads or installs an update. On macOS and Windows, the app also checks by itself, at launch if a check is due and then at most once every 6 hours while it runs. This is on by default, and the **Check for updates automatically** switch, the first row of the **Updates** section, turns it off; the choice is kept across restarts. Opening About and **Check now** still check, whatever the switch says. The result is shown only in About, with no notification or menu item. On macOS, the **Updates** section shows the status, a **Last checked** line once a check has finished, **Check now**, and **Open release page** when an update exists. The **About** section lists **Licenses…**, which opens a sheet inside the app with the bundled license notices and a find bar, with no network request, and **Project site**, which opens the project page with **Open**. On Windows, the About page opens with the application icon, name, version and copyright line. Its **Updates** section shows the status with a status dot, a **Last checked** line once a check has finished, and **Check now**. Its **About** section has a **Third-party components** row with a **Licenses…** button, which opens a dialog inside the app with the license notices read from the `licenses` folder next to `TelaViva.exe`, with a find box and no network request, and a **Project site** row with an **Open** button. Visual, Narrator, hardware and hand checks of the Windows About page are pending.
 
 ## Settings
 
 On macOS, Settings is a sidebar window with six pages, in this order: General, Protection, Keyboard, Automatic brightness, Advanced and About. The window opens at 900 by 720 points, can be resized in both directions with no maximum, and stops at a minimum of 760 by 560 points. The sidebar can be dragged between 200 and 320 points wide, 240 by default.
 
-On Windows, Settings has General, Keyboard, Automatic brightness, Advanced and About pages.
+On Windows, Settings has General, Keyboard, Automatic brightness, Advanced and About pages. On the General, Keyboard, Advanced and Automatic brightness pages, status lines use a status dot instead of a glyph, and the Keyboard page's **Volume key step** is a number box from 1 to 15. A redesign of the Windows General page and of the popup or flyout is still open.
 
 - **Language:** English (US) or Portuguese (Brazil).
 - **Camera** (**Advanced** page on macOS): the app remembers the cameras you select, up to eight, most recent first, and uses the first one that is connected, so reconnecting a camera or plugging in a preferred one is picked up without changing settings. When none is connected, it falls back to the system default camera. On Windows, infrared cameras are hidden from selection.
@@ -46,8 +46,8 @@ On Windows, Settings has General, Keyboard, Automatic brightness, Advanced and A
 - **Sampling intervals:** the presence sampling interval defaults to 10 seconds (5 to 300 seconds). While dimmed, return checks default to 0.5 seconds (0.25 to 5 seconds). Values you have already saved are not changed.
 - **Battery behavior:** presence checking pauses on battery by default.
 - **Keep awake while present** (Protection page on macOS, General page on Windows): off by default. Keeps monitoring active, including on battery and below brightness thresholds, independently of brightness protection. See [Keep awake while present](#keep-awake-while-present).
-- **Check presence only above brightness:** the presence brightness threshold. It is a slider from 1 to 90%, 20% by default. Each display keeps its own value. When you upgrade, a stored 0% is raised to 1%, and your other settings are kept. See [Laptop screen protection](#laptop-screen-protection).
-- **Lock the screen after confirmed absence** (macOS; Windows pending): off by default, and it needs presence protection on. After the display has been dimmed for absence, the app waits the **Wait before locking** time (1 to 60 seconds, 5 by default), checks again, and locks the session only if it still sees nobody and the camera image has enough light. It never unlocks the session or wakes the computer. See [Lock the screen after confirmed absence](#lock-the-screen-after-confirmed-absence).
+- **Check presence only above brightness:** the presence brightness threshold. It is a slider on macOS and a number box on Windows, from 1 to 90%, 20% by default. Each display keeps its own value. When you upgrade, a stored 0% is raised to 1%, and your other settings are kept. See [Laptop screen protection](#laptop-screen-protection).
+- **Lock the screen after confirmed absence** (macOS and Windows; Windows hardware and hand checks pending): off by default, and it needs presence protection on. After the display has been dimmed for absence, the app waits the **Wait before locking** time (1 to 60 seconds, 5 by default), checks again, and locks the session only if it still sees nobody and the camera image has enough light. It never unlocks the session or wakes the computer. See [Lock the screen after confirmed absence](#lock-the-screen-after-confirmed-absence).
 - **Launch at login:** off by default.
 - **Hardware-key steps:** see [Keyboard and hardware keys](#keyboard-and-hardware-keys).
 - **Inference device** (Advanced page): where face detection runs. See [Inference device](#inference-device).
@@ -69,7 +69,7 @@ On Windows, the same toggle is in **Settings > General** and no permission promp
 
 ## Presence protection
 
-Presence protection is off until you enable it, and enabling it requests camera access. It detects any face locally. It does not identify people, enroll faces, save webcam images or send frames to a service. On macOS, a face behind a mask, or with a hand or tissue over the mouth and nose, is also recognised. A hand-sized round or hairy object can rarely be mistaken for a face, which only leaves the screen lit. Windows still uses the earlier detection model until its port. Hardware checks are pending.
+Presence protection is off until you enable it, and enabling it requests camera access. It detects any face locally. It does not identify people, enroll faces, save webcam images or send frames to a service. On macOS and Windows, a face behind a mask, or with a hand or tissue over the mouth and nose, is also recognised. A hand-sized round or hairy object can rarely be mistaken for a face, which only leaves the screen lit. Both platforms use the RetinaFace MobileNet0.25 model (see [ADR 0042](../adr/0042-occlusion-robust-face-detection.md)). Hardware checks are pending.
 
 ### How it works
 
@@ -91,7 +91,7 @@ With **Keep awake while present** off, capture stops when:
 - battery suspension applies;
 - no protected display that the app can read and dim remains;
 - every eligible display is asleep and none is dimmed by presence;
-- the gate display is at or below its brightness threshold and no display is dimmed by presence (20% by default; the slider goes down to 1%);
+- the gate display is at or below its brightness threshold and no display is dimmed by presence (20% by default; the control goes down to 1%);
 - the camera reports "no image" or "unavailable", until its next automatic retry (see [How it works](#how-it-works));
 - the app exits.
 
@@ -113,13 +113,13 @@ Insufficient light suspends face detection instead of counting as absence. Recov
 
 ## Lock the screen after confirmed absence
 
-This option is macOS only for now; the Windows version is pending. It is off by default and needs [presence protection](#presence-protection) on. Turn it on in Settings, and set **Wait before locking** (1 to 60 seconds, 5 seconds by default).
+This option is available on macOS and on Windows. Windows hardware and hand checks are pending. It is off by default and needs [presence protection](#presence-protection) on. Turn it on in Settings, and set the delay (1 to 60 seconds, 5 seconds by default). The delay is labeled **Wait before locking** on both platforms. On macOS the switch is on the **Protection** page; on Windows it is in the protection group of **General**.
 
-- After the display has been dimmed for absence (two no-face checks, as today), the app waits the **Wait before locking** time, checks the camera again, and locks the session only if it still sees nobody and the camera image has enough light.
-- The app locks the session through a macOS system function. It never unlocks the session, never wakes the computer and does not change any macOS setting.
+- After the display has been dimmed for absence (two no-face checks, as today), the app waits the delay, checks the camera again, and locks the session only if it still sees nobody and the camera image has enough light.
+- On macOS, the app locks the session through a macOS system function. On Windows, it calls the `LockWorkStation` function. It never unlocks the session and never wakes the computer. On macOS it does not change any macOS setting.
 - If the light is too low at any point, the app does not lock. The display stays dimmed or returns to normal, as it does today. In a dark room, dimming the monitor can itself make the camera image too dark, so the lock may never happen there. This is intended.
 - While the session is locked, the camera is paused. It resumes about a second after you unlock, and the first face restores the brightness.
-- The lock relies on a macOS system function that Apple may change in a future release. If it stops working, the app does not lock and keeps the display dimmed, and the [diagnostic log](#diagnostic-logs) records it.
+- On macOS, the lock relies on a macOS system function that Apple may change in a future release. If it stops working, the app does not lock and keeps the display dimmed, and the [diagnostic log](#diagnostic-logs) records it. On Windows, the lock is confirmed by the session-lock event within 3 seconds; a failed lock keeps the screen dimmed.
 - A face the camera cannot see counts as absence, for example when you look away. If you sit partly out of frame, you may prefer to keep this option off.
 
 ## Screensaver protection
@@ -160,7 +160,7 @@ This section applies to macOS and Windows. On macOS, the built-in screen of a Ma
 - **Monitored display**, in **Settings > Protection** on macOS and **Settings > General** on Windows, chooses the display whose brightness decides whether the camera runs. The default is **Automatic**, which on macOS picks the main external display, then the other external displays, then this Mac. On Windows, it picks the main external display, otherwise the laptop screen. You can also choose a specific display.
 - The app remembers your choices by priority, most recent first, up to eight, like the camera choice. If the chosen display is not connected, the next remembered display that is connected is used, and then Automatic.
 - The camera follows the gate display, which is the monitored display or, when the monitored display sleeps, the next awake display. The camera runs while the gate display is above its threshold, or while any display is dimmed by presence. Absence still dims every protected screen, including the laptop screen.
-- **Check presence only above brightness** is saved for each display, from 1% to 90%. The slider edits the monitored display's value, or the global value when no display resolves. It is editable while presence protection is on. A display without its own value uses the global value, 20% by default. The camera stays off while the gate display is at or below its threshold and no display is dimmed by presence. At the 1% minimum, a display reading 0% or 1% still keeps the camera off.
+- **Check presence only above brightness** is saved for each display, from 1% to 90%. The slider (a number box on Windows) edits the monitored display's value, or the global value when no display resolves. It is editable while presence protection is on. A display without its own value uses the global value, 20% by default. The camera stays off while the gate display is at or below its threshold and no display is dimmed by presence. At the 1% minimum, a display reading 0% or 1% still keeps the camera off.
 - With the lid closed, the built-in camera is not used. It behaves as if it were disconnected, and your camera choice is kept. The built-in camera is used again when the lid opens.
 
 ## Following the laptop brightness
@@ -175,14 +175,14 @@ On a laptop whose built-in display has adjustable brightness, **Settings > Autom
 - Choosing a point sets the monitor to that brightness and shows a slider for the laptop screen, so you can match the two screens by eye.
 - Removing points until fewer than two remain stops following, and the monitor shows as not calibrated. Existing points are kept and listed.
 - Calibrations made by earlier development builds must be redone.
-- Calibration cannot be performed while the laptop screen is off or the lid is closed: the calibration controls stay hidden, and a calibration in progress stops and restores the earlier brightness. Calibration is also refused while protection holds the laptop screen dimmed; the app asks you to try again in a moment.
+- Calibration cannot be performed while the laptop screen is off or the lid is closed: the calibration controls stay hidden, and a calibration in progress stops and restores the earlier brightness. Calibration is also refused while protection holds the laptop screen dimmed. On macOS the app asks you to try again in a moment; on Windows it says that calibration can be done when protection ends.
 - While calibrating, the app turns the system's automatic brightness off. It restores the earlier brightness and setting when you finish, cancel, close Settings or quit. Calibration and the [automatic brightness option](#automatic-brightness-option) share one owner of that setting, so it is restored only when the last of them ends. If the app was interrupted, it recovers the setting at the next launch. If the external monitor is not connected then, its brightness is restored when the monitor appears, for up to 90 seconds.
 
 ### Following
 
 - Only monitors with supported DDC brightness and a complete calibration (at least two points) follow the laptop. Other monitors keep manual control.
 - For a following monitor, the popup shows only the volume slider (and the protection brightness), and the brightness keys control the laptop screen.
-- Following pauses while the lid is closed or the built-in screen is off. During the pause the popup shows the brightness slider again, the brightness keys (with keyboard routing enabled) control the external monitor again, and the monitors keep their last brightness.
+- Following pauses while the lid is closed or the built-in screen is off. During the pause the popup shows the brightness slider again, and the monitors keep their last brightness. On macOS, the brightness keys (with keyboard routing enabled) control the external monitor again. Windows does not route brightness keys, so they keep their normal Windows behavior.
 - Following also pauses while protection dims the laptop screen. The dimmed level is never used as a follow input, so the monitors keep their brightness. Following resumes with a fresh reading after the laptop screen is restored.
 - When the lid opens or the screen turns on, following resumes by itself and sets each calibrated monitor to the current laptop level, replacing any manual change made during the pause.
 - Calibration is saved per monitor ID, kept for disconnected monitors and reused when the same monitor ID returns. The protection switch, the presence threshold, the protection brightness and the monitored-display choice follow the monitor ID too. On macOS the ID does not depend on the port, so a calibration follows the monitor across ports, docks, lock and wake; this is not yet verified on hardware.
@@ -213,7 +213,7 @@ Physical keyboard capture and device compatibility still require hardware accept
 
 The Windows volume and mute keys are opt-in. They adjust an external monitor only while it is the default sound output. Brightness keys are not intercepted and keep their normal Windows behavior.
 
-- Each press changes the volume by the step set in Settings as **Volume key step** (5 points by default, from 1 to 15). Holding Shift uses a fine step of 1 point.
+- Each press changes the volume by the step set on the Keyboard page of Settings as **Volume key step**, a number box from 1 to 15 (5 points by default). Holding Shift uses a fine step of 1 point.
 
 ### On-screen indicator
 
@@ -233,7 +233,7 @@ While keyboard routing is off, the switches are disabled and keep their values: 
 - On macOS, the indicator sits at the top right of the monitor, below the menu bar. On a full-screen monitor, with no menu bar, it sits at the top center. On Windows, it is centered above the taskbar of that monitor.
 - If the monitor cannot be matched to a screen, for example because it was unplugged while the indicator was visible, the main screen (macOS) or the primary monitor (Windows) is used.
 
-On Windows the indicator shows volume only. The Windows app does not route the brightness keys, and it cannot tell a brightness change made by a key from one made by Windows adaptive brightness, by presence protection or by a restore. For the same reason, the Windows Keyboard page has no brightness switch. The Windows side of the indicator is written but not built or run; hardware checks are pending.
+On Windows the indicator shows volume only. The Windows app does not route the brightness keys, and it cannot tell a brightness change made by a key from one made by Windows adaptive brightness, by presence protection or by a restore. For the same reason, the Windows Keyboard page has no brightness switch. The Windows side of the indicator is built and unit-tested, not run or hand-checked on Windows yet; hardware checks are pending.
 
 Settings files saved by this version contain the two new switches. An older version resets its settings when it reads such a file, and renames the file to `settings.json.corrupt`. Keep a copy of `settings.json` before you go back to an older version. See the [CHANGELOG](../CHANGELOG.md).
 
@@ -259,7 +259,8 @@ On Windows, DirectML is supplied by Windows and is not bundled with the app. If 
 - **Tray icon:** Windows 11 may place a new tray icon in the overflow area. Select the overflow arrow in the taskbar and drag TelaViva OLED onto the taskbar, or open Settings > Personalization > Taskbar > Other system tray icons and turn it on.
 - **Efficiency mode:** the app requests Efficiency mode (EcoQoS) while it is idle in the background, and it leaves a user-forced Efficiency mode in place.
 - **Launch at login:** off by default, through the per-user `Run` registry value.
-- **Install, uninstall and data locations:** see the [Windows packaging guide](../packaging/windows/README.md). Settings, calibration and logs stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you remove them on uninstall.
+- **Update check:** the **Check for updates automatically** switch and the time of the last attempt are kept per user in the registry key `HKCU\Software\TelaVivaOLED` (values `AutoUpdateCheck` and `LastUpdateAttempt`), not in `settings.json`.
+- **Install, uninstall and data locations:** see the [Windows packaging guide](../packaging/windows/README.md). Settings, calibration and logs stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you remove them on uninstall. Running the uninstaller with `-RemoveUserData` also deletes the registry key `HKCU\Software\TelaVivaOLED`, which holds the update check settings.
 - **SmartScreen:** release builds are not code-signed yet, so Windows may show "Windows protected your PC" the first time you run `TelaViva.exe`. Only continue for a zip you downloaded from the project and checked against its SHA-256.
 - **Acceleration:** see [Inference device](#inference-device). The package ships one ONNX Runtime, the DirectML build, and uses the DirectML that comes with Windows. NPUs are not supported.
 - **Laptop screen protection:** the laptop's built-in screen takes part in protection, in the monitored display choice and in the lid rule for the built-in camera, as on macOS. See [Laptop screen protection](#laptop-screen-protection). The automatic brightness option uses **Change brightness automatically when lighting changes** in the active power plan, for AC and DC, and restores it afterwards. The laptop panel is set through Windows Management Instrumentation (WMI), which accepts only the panel's supported levels: a requested level lands on the nearest one, and 0% lands on the lowest supported level, which can be above 0%. The Windows laptop checks are not yet recorded, so these features are not verified on Windows hardware.
@@ -295,6 +296,6 @@ A camera that stops delivering images leaves `camera_failure status=busy failure
 
 Everything runs locally and the app has no telemetry. Camera frames are processed in memory and are not stored, transmitted or logged, and device identifiers are not logged. Diagnostic logs show a monitor only as a short hashed id, never by its serial number, name or connection path.
 
-The only network request is an anonymous HTTPS GET to the GitHub releases API, which looks for a newer version. It is made when the About page is open, when **Check now** is pressed and, on macOS, by the automatic check: at launch if a check is due, and then at most once every 6 hours while the app runs. The automatic check is on by default; turn it off with **Check for updates automatically** in **Settings > About**. As with any request, GitHub sees your IP address, and the automatic check makes at most one request every 6 hours. Apart from the standard HTTPS headers, it sends nothing but the app version in the `User-Agent` header, and it downloads nothing.
+The only network request is an anonymous HTTPS GET to the GitHub releases API, which looks for a newer version. It is made when the About page is open, when **Check now** is pressed and, on macOS and Windows, by the automatic check: at launch if a check is due, and then at most once every 6 hours while the app runs. The automatic check is on by default; turn it off with **Check for updates automatically** in **Settings > About**. As with any request, GitHub sees your IP address, and the automatic check makes at most one request every 6 hours. Apart from the standard HTTPS headers, it sends nothing but the app version in the `User-Agent` header, and it downloads nothing. On Windows, the switch and the time of the last attempt are kept per user in the registry key `HKCU\Software\TelaVivaOLED`, not in `settings.json`.
 
 Third-party licenses are listed in [`licenses/DEPENDENCIES.md`](../licenses/DEPENDENCIES.md).

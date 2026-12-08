@@ -58,6 +58,8 @@ struct MonitorRecord {
     bool hasGeneration = false;
     uint64_t generation = 0;
     std::string displayState;
+    // Set when the initial brightness read failed. A later re-read that succeeds clears it (rereadFailedBrightness).
+    bool brightnessReadFailed = false;
 };
 
 // Maps a transport error to the error name sent in attempt_done. None is treated as "io".
@@ -145,6 +147,8 @@ struct DdcController::Impl {
     std::map<std::string, uint32_t> failureStreaks_;  // guarded by mutex_
     // Set by setMonitorHandles and replaced after each enumeration. Guarded by mutex_; null for none.
     std::shared_ptr<MonitorHandles> monitorHandles_;
+    // Set by setRefreshDoneCallback. Guarded by mutex_; null for none. Copied under mutex_, called without the lock.
+    std::function<void()> refreshDone_;
 
     // The listener in effect now. Read under mutex_, and the hook is called with the lock released.
     IDdcListener* currentListener()
@@ -153,8 +157,28 @@ struct DdcController::Impl {
         return listener_;
     }
 
-    // Runs on the executor.
+    // Runs on the executor. One full refresh pass, then the refresh-done callback.
     void refreshOnExecutor()
+    {
+        runRefreshPass();
+        notifyRefreshDone();
+    }
+
+    // Runs on the executor. Calls the refresh-done callback, if one is set, with no lock held.
+    void notifyRefreshDone()
+    {
+        std::function<void()> callback;
+        {
+            std::lock_guard<std::recursive_mutex> lock(mutex_);
+            callback = refreshDone_;
+        }
+        if (callback) {
+            callback();
+        }
+    }
+
+    // Runs on the executor. The pass itself; its early returns after shutdown still reach the callback.
+    void runRefreshPass()
     {
         std::vector<CatalogEntry> previous;
         {
@@ -199,6 +223,9 @@ struct DdcController::Impl {
         // Entries just added are not in monitors_ yet, so they are skipped here.
         reopenKnownPorts(current);
 
+        // Known monitors whose initial brightness read failed are read again on this refresh.
+        rereadFailedBrightness(current);
+
         for (const CatalogEntry& entry : diff.added) {
             if (entry.isInternalPanel) {
                 continue;
@@ -227,6 +254,9 @@ struct DdcController::Impl {
                 if (record.port) {
                     info.brightness = readFeature(*record.port, record.profile, kBrightnessCode);
                     info.volume = readFeature(*record.port, record.profile, kVolumeCode);
+                    if (!info.brightness.supported) {
+                        record.brightnessReadFailed = true;
+                    }
                 }
             }
 
@@ -311,6 +341,67 @@ struct DdcController::Impl {
             if (replaced) {
                 notify("port_reopened monitor=" + shortId(entry.identity.id));
             }
+        }
+    }
+
+    // Runs on the executor, after reopenKnownPorts. Reads brightness again for each known monitor whose initial
+    // brightness read failed, and volume only once brightness answers, so a monitor that answers late gets its slider
+    // without a restart. A
+    // successful read clears the flag, logs brightness_recovered and resubmits monitor_discovered with the fresh
+    // channels, as a second discovery of a known id does. A failed read keeps the flag for the next refresh.
+    // Inactive, ambiguous or portless monitors are skipped, as in reopenKnownPorts.
+    void rereadFailedBrightness(const std::vector<CatalogEntry>& current)
+    {
+        for (const CatalogEntry& entry : current) {
+            if (entry.isInternalPanel || !entry.active || !entry.identity.stable || entry.identity.id.empty()) {
+                continue;
+            }
+            std::shared_ptr<IDdcPort> port;
+            DdcTimingProfile profile;
+            {
+                std::lock_guard<std::recursive_mutex> lock(mutex_);
+                if (stopped_) {
+                    return;
+                }
+                const auto found = monitors_.find(entry.identity.id);
+                if (found == monitors_.end() || !found->second.brightnessReadFailed || found->second.ambiguous ||
+                    !found->second.port) {
+                    continue;
+                }
+                port = found->second.port;
+                profile = found->second.profile;
+            }
+
+            MonitorInfo info;
+            info.id = entry.identity.id;
+            info.name = entry.identity.name;
+            info.identityStable = entry.identity.stable;
+            info.connectionPath = entry.connectionPath;
+            info.primary = entry.primary;
+            // Brightness first: volume is read only after brightness answers, so a still-failing monitor costs one read.
+            info.brightness = readFeature(*port, profile, kBrightnessCode);
+            if (!info.brightness.supported) {
+                continue;
+            }
+            info.volume = readFeature(*port, profile, kVolumeCode);
+
+            {
+                std::lock_guard<std::recursive_mutex> lock(mutex_);
+                if (stopped_) {
+                    return;
+                }
+                const auto found = monitors_.find(info.id);
+                if (found == monitors_.end()) {
+                    continue;
+                }
+                // Same reset as a fresh discovery: the next snapshot supplies the generation the core assigns.
+                found->second.brightnessReadFailed = false;
+                found->second.hasGeneration = false;
+                found->second.generation = 0;
+                found->second.displayState.clear();
+            }
+            notify("brightness_recovered monitor=" + shortId(info.id) + " " + brightnessSummary(info.brightness));
+            submit(buildMonitorDiscovered(info));
         }
     }
 
@@ -523,9 +614,29 @@ void DdcController::setMonitorHandles(std::shared_ptr<MonitorHandles> handles)
     impl_->monitorHandles_ = std::move(handles);
 }
 
+void DdcController::setRefreshDoneCallback(std::function<void()> callback)
+{
+    std::lock_guard<std::recursive_mutex> lock(impl_->mutex_);
+    impl_->refreshDone_ = std::move(callback);
+}
+
 void DdcController::shutdown()
 {
     impl_->stop();
+}
+
+bool DdcController::hasPendingBrightnessRecovery() const
+{
+    std::lock_guard<std::recursive_mutex> lock(impl_->mutex_);
+    if (impl_->stopped_) {
+        return false;
+    }
+    for (const auto& entry : impl_->monitors_) {
+        if (entry.second.brightnessReadFailed) {
+            return true;
+        }
+    }
+    return false;
 }
 
 AttemptOutcome DdcController::run(const AttemptRequest& request)

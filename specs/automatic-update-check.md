@@ -10,7 +10,7 @@ As a person who keeps TelaViva OLED running in the menu bar or tray, I want the 
 
 ## Problem Statement
 
-Today the update check runs only when the About page is open or "Check now" is pressed (ADR 0026; `AboutView.swift:85` and `AboutPage.xaml.cpp:261`). An app that lives in the menu bar is rarely opened on About, so a user can stay on an old version for months. ADR 0026 rejected a launch or timer check and an opt-out switch, so the change needs a new ADR, and AGENTS.md says no other network use is added without one.
+Today the update check runs only when the About page is open or "Check now" is pressed (ADR 0026; `AboutView.swift:105` and `AboutPage.xaml.cpp:302`). An app that lives in the menu bar is rarely opened on About, so a user can stay on an old version for months. ADR 0026 rejected a launch or timer check and an opt-out switch, so the change needs a new ADR, and AGENTS.md says no other network use is added without one.
 
 ## Solution Statement
 
@@ -30,13 +30,13 @@ Read before editing; all paths are from the repository root.
 - `AGENTS.md` (line 37, network rule), `README.md` (line 108, privacy), `packaging/windows/README.md` (line 109), `docs/user-guide.md` (lines 35 and 276), `ARCHITECTURE.md` (lines 281-289), `CHANGELOG.md`: wording that says the check runs only from About.
 - `docs/styleguide.md` (About anatomy, around line 132): the new switch row.
 - `native/macos/TelaViva/UpdateChecker.swift`: the scheduler calls `checkNow` (not `checkIfNeeded`), which ignores a settled result but not a running check or an attempt younger than 30 s; `checkIfNeeded` (6 h success, 30 s failure reuse, in-flight guard) is the reuse path. `lastAttempt` also feeds the 30 s "Check now" throttle, so an automatic attempt counts there on purpose.
-- `native/macos/TelaViva/MenuBarController.swift` (lines 11-14 build the shared checker; `applicationDidFinishLaunching`): owns and starts the scheduler.
-- `native/macos/TelaViva/AboutView.swift` (Updates section, lines 35-52): adds the switch and the help text.
+- `native/macos/TelaViva/MenuBarController.swift` (lines 12-21 build the shared checker; `applicationDidFinishLaunching`): owns and starts the scheduler.
+- `native/macos/TelaViva/AboutView.swift` (Updates section, from line 51): adds the switch and the help text.
 - `native/macos/TelaViva/Localization.swift`: en-US and pt-BR strings; must not reference `Theme`/`StatusKind` (tests compile it alone).
 - `native/macos/TelaViva/SettingsView.swift`, `App.swift`: pass the preferences object down to `AboutView`.
 - `native/macos/Tests/UpdateCheckerTests.swift`, `tools/tests/test-update-checker.sh`, `.github/workflows/macos.yml` (lines 60-61): the pattern for a standalone test.
 - `packaging/macos/build-app.sh` (the `SOURCES` array) and `native/macos/TelaViva.xcodeproj/project.pbxproj`: register new Swift files, as done for `StepperRow.swift`.
-- Windows: `native/windows/Platform/UpdateChecker.{h,cpp}` (checker to reuse), `native/windows/TelaViva/Host/AppController.cpp` (lines 1395-1406 build the checker), `native/windows/TelaViva/AboutPage.xaml.cpp` (update card), `native/windows/Platform/LaunchAtLogin.cpp` (precedent for a registry-stored shell setting), `native/windows/TelaViva/Strings/{en-US,pt-BR}/Resources.resw` (`about.update.*`, lines ~361-385), `native/windows/Tests/update_checker.cpp`, `native/windows/Tests/strings_keys.cpp` (locale parity), `.github/workflows/windows.yml`.
+- Windows: `native/windows/Platform/UpdateChecker.{h,cpp}` (checker to reuse), `native/windows/TelaViva/Host/AppController.cpp` (the checker is built at line 1729; the scheduler is created at line 1942 and started at line 1914), `native/windows/TelaViva/AboutPage.xaml.cpp` (update card), `native/windows/Platform/LaunchAtLogin.cpp` (precedent for a registry-stored shell setting), `native/windows/TelaViva/Strings/{en-US,pt-BR}/Resources.resw` (`about.update.*`, lines ~361-385), `native/windows/Tests/update_checker.cpp`, `native/windows/Tests/strings_keys.cpp` (locale parity), `.github/workflows/windows.yml`.
 - Reference, read-only: `/Users/cassio/GitHub/vitalis` (`native/macos/Vitalis/Settings/ShellSettings.swift:93-146` for `AutoUpdatePolicy` and `AutoUpdateChecker`; `AboutPage.swift:96-131`; `adr/0006-network-uses.md:118-127`; `Tests/SettingsViewLogicTests.swift:267-390`).
 
 ### New Files
@@ -100,8 +100,8 @@ Wire the scheduler into app start on macOS, add the switch to the About page wit
 ### 7. Windows (tasks stay open, see Clarification Needed)
 
 - `UpdatePreferences` over a per-user registry key (`AutoUpdateCheck` DWORD, default 1 when absent; `LastUpdateAttempt` as Unix seconds), modeled on how `LaunchAtLogin.cpp` stores its value. Read `LaunchAtLogin.cpp` and `AppPaths.cpp` first to choose the key path; do not invent one. An injectable fake for tests.
-- `AutoUpdateScheduler` using the existing thread-pool runner and a dispatcher timer; same policy constants and the same rules as the Swift version; started from `AppController` after the checker is built (`AppController.cpp:1395-1406`).
-- `AboutPage`: a `ToggleSwitch` as the first row of the update card; strings `about.update.auto` and `about.update.autoHelp` in both `Resources.resw` (the parity test `strings_keys.cpp` must still pass).
+- `AutoUpdateScheduler` using the existing thread-pool runner and a dispatcher timer; same policy constants and the same rules as the Swift version; started from `AppController` after the checker is built (`AppController.cpp:1729` and `1914-1949` now).
+- `AboutPage`: a `ToggleSwitch` as the first row of the Updates section, directly above the status card; strings `about.update.auto` and `about.update.autoHelp` in both `Resources.resw` (the parity test `strings_keys.cpp` must still pass).
 - `native/windows/Tests/auto_update_scheduler.cpp` with the same cases as the Swift tests. Not buildable on this Mac: write it carefully and mark it as not built or run here, as was done for earlier Windows work.
 
 ### 8. Run the Validation Commands
@@ -176,16 +176,17 @@ Typecheck every app source with `swiftc -typecheck` as `packaging/macos/build-ap
 - [x] 2-4. `AutoUpdateScheduler.swift`, `AutoUpdateSchedulerTests.swift`, `tools/tests/test-auto-update.sh`, CI step, `build-app.sh` SOURCES and `project.pbxproj`. The locale parity check is not in the test: `Localization.swift` needs `CoreSnapshot` from `CoreBridge.swift`, so it does not compile with the two files alone. The keys were checked by grep in both locales.
 - [x] 5. Wired into `MenuBarController`, `App.swift`, `SettingsView`, `AboutView` and `Localization.swift`.
 - [x] 6. Documentation.
-- [ ] 7. Windows: open. The owner scoped this change to macOS only and will do Windows later (AGENTS.md allows this when the owner scopes a task to one platform). Nothing under `native/windows/` was changed. Open checks:
-  - [ ] 7.1 `Platform/UpdatePreferences.{h,cpp}`: registry-backed `autoUpdateCheck` (default on) and `lastUpdateAttempt`, with an injectable fake. Read `LaunchAtLogin.cpp` and `AppPaths.cpp` to choose the key path.
-  - [ ] 7.2 `Platform/AutoUpdateScheduler.{h,cpp}`: the same policy as the Swift version (6 h, due at launch, clock moved back counts as due, one-shot timer, attempt stored before the request).
-  - [ ] 7.3 Start it from `AppController.cpp` after the checker is built (lines ~1395-1406).
-  - [ ] 7.4 About page: the switch as the first row of the update card, and `about.update.auto` and `about.update.autoHelp` in both `Resources.resw` files (the `strings_keys.cpp` parity test must pass).
-  - [ ] 7.5 `Tests/auto_update_scheduler.cpp` with the same cases as `AutoUpdateSchedulerTests.swift`.
-  - [ ] 7.6 Docs: remove the "macOS only for now" wording in `AGENTS.md`, `README.md`, `packaging/windows/README.md`, `docs/user-guide.md`, `ARCHITECTURE.md`, `CHANGELOG.md` and ADR 0048 (its Decision and Consequences already say the Windows part is open).
+- [ ] 7. Windows: open. The owner first scoped this change to macOS only (AGENTS.md allows this when the owner scopes a task to one platform). The Windows part was done on 2026-12-08, except the hand check of the About page below. Open checks:
+  - [x] 7.1 `Platform/UpdatePreferences.{h,cpp}`: registry-backed `autoUpdateCheck` (default on) and `lastUpdateAttempt`, with an injectable fake. Read `LaunchAtLogin.cpp` and `AppPaths.cpp` to choose the key path. Done 2026-12-08 on Windows: `RegistryUpdatePreferences` under `HKCU\Software\TelaVivaOLED` (values `AutoUpdateCheck`, a DWORD where an absent value reads as on, and `LastUpdateAttempt`); `InMemoryUpdatePreferences` is the fake.
+  - [x] 7.2 `Platform/AutoUpdateScheduler.{h,cpp}`: the same policy as the Swift version (6 h, due at launch, clock moved back counts as due, one-shot timer, attempt stored before the request). Done 2026-12-08 on Windows: the scheduler owns no thread and no timer; the timer is injected.
+  - [x] 7.3 Start it from `AppController.cpp` after the checker is built (lines ~1395-1406). Done 2026-12-08 on Windows: started from `AppController`; each arm creates a one-shot `DispatcherQueueTimer` on the UI thread.
+  - [x] 7.4 About page: the switch as the first row of the Updates section, directly above the status card, and `about.update.auto` and `about.update.autoHelp` in both `Resources.resw` files (the `strings_keys.cpp` parity test must pass). Done 2026-12-08 on Windows: the switch is the first row of the Updates section; both keys are in both `Resources.resw` files; `tests.exe` passes, including the parity test.
+  - [x] 7.5 `Tests/auto_update_scheduler.cpp` with the same cases as `AutoUpdateSchedulerTests.swift`. Done 2026-12-08 on Windows: `native/windows/Tests/auto_update_scheduler.cpp`; `tests.exe` passes.
+  - [x] 7.6 Docs: remove the "macOS only for now" wording in `AGENTS.md`, `README.md`, `packaging/windows/README.md`, `docs/user-guide.md`, `ARCHITECTURE.md`, `CHANGELOG.md` and ADR 0048 (its Decision and Consequences already say the Windows part is open). Done 2026-12-08 on Windows: all the listed documents are updated.
+  - Still open: the hand check of the About page on Windows 11. It was not run; no visual, Narrator or installed-package check was run. The Release build of the Windows solution and `tests.exe` pass.
 - [x] 8. Validation: 29 of 29 standalone test scripts pass, the app typechecks with the old Sendable warning only, and a real `Timer` run of the scheduler fired once, did not repeat after a restart and persisted the switch.
 - Not done: opening the built app. A launch would send the real request and write the owner's real preferences, so it is left to the owner.
-- Code review fixes: see `specs/codereview/codereview-automatic-update-check.md` (T001 to T008) applied.
+- Code review fixes (T001 to T008) applied.
 
 ## Notes
 

@@ -370,18 +370,6 @@
   <data name="about.version" xml:space="preserve">
     <value>Versão</value>
   </data>
-  <data name="about.project" xml:space="preserve">
-    <value>Projeto</value>
-  </data>
-  <data name="about.credits.architect" xml:space="preserve">
-    <value>Arquitetado por</value>
-  </data>
-  <data name="about.credits.coder" xml:space="preserve">
-    <value>Codificado por</value>
-  </data>
-  <data name="about.credits.coders" xml:space="preserve">
-    <value>Claude e Codex</value>
-  </data>
   <data name="about.update.title" xml:space="preserve">
     <value>Atualizações</value>
   </data>
@@ -408,6 +396,81 @@
   </data>
   <data name="about.update.openRelease" xml:space="preserve">
     <value>Abrir página da versão</value>
+  </data>
+  <data name="about.copyright" xml:space="preserve">
+    <value>© 2026 Cássio de Freitas e Silva. Licença MIT.</value>
+  </data>
+  <data name="about.update.lastChecked" xml:space="preserve">
+    <value>Última verificação: {0}</value>
+  </data>
+  <data name="about.update.auto" xml:space="preserve">
+    <value>Verificar atualização automaticamente</value>
+  </data>
+  <data name="about.update.autoHelp" xml:space="preserve">
+    <value>Procura uma versão nova no máximo a cada 6 horas e avisa aqui. Nunca instala nada.</value>
+  </data>
+  <data name="about.section.title" xml:space="preserve">
+    <value>Sobre</value>
+  </data>
+  <data name="about.site.title" xml:space="preserve">
+    <value>Site do projeto</value>
+  </data>
+  <data name="about.site.open" xml:space="preserve">
+    <value>Abrir</value>
+  </data>
+  <data name="about.thirdParty.title" xml:space="preserve">
+    <value>Componentes de terceiros</value>
+  </data>
+  <data name="about.thirdParty.detail" xml:space="preserve">
+    <value>ONNX Runtime e modelo RetinaFace</value>
+  </data>
+  <data name="about.thirdParty.licenses" xml:space="preserve">
+    <value>Licenças…</value>
+  </data>
+  <data name="about.thirdParty.intro" xml:space="preserve">
+    <value>O TelaViva OLED é distribuído sob a licença MIT. Seguem os avisos dos componentes de código aberto dentro do aplicativo.</value>
+  </data>
+  <data name="about.thirdParty.hint" xml:space="preserve">
+    <value>Mostra os avisos de licença dos componentes.</value>
+  </data>
+  <data name="about.thirdParty.close" xml:space="preserve">
+    <value>Fechar</value>
+  </data>
+  <data name="about.thirdParty.missing" xml:space="preserve">
+    <value>Os arquivos de avisos não estão nesta versão.</value>
+  </data>
+  <data name="about.thirdParty.loading" xml:space="preserve">
+    <value>Carregando…</value>
+  </data>
+  <data name="about.thirdParty.find" xml:space="preserve">
+    <value>Localizar</value>
+  </data>
+  <data name="about.thirdParty.findPrevious" xml:space="preserve">
+    <value>Anterior</value>
+  </data>
+  <data name="about.thirdParty.findNext" xml:space="preserve">
+    <value>Próxima</value>
+  </data>
+  <data name="about.thirdParty.noMatch" xml:space="preserve">
+    <value>Nenhum resultado</value>
+  </data>
+  <data name="about.thirdParty.findPlaceholder" xml:space="preserve">
+    <value>Localizar nos avisos</value>
+  </data>
+  <data name="lock.toggle" xml:space="preserve">
+    <value>Bloquear a tela após ausência confirmada</value>
+  </data>
+  <data name="lock.help" xml:space="preserve">
+    <value>Depois que o brilho diminui porque ninguém está diante da tela, o app espera esse tempo e confere de novo. Se ainda não ver ninguém e a luz for suficiente, bloqueia a sessão. Nunca desbloqueia.</value>
+  </data>
+  <data name="lock.delay" xml:space="preserve">
+    <value>Espera antes de bloquear</value>
+  </data>
+  <data name="lock.delayHelp" xml:space="preserve">
+    <value>Entre 1 e 60 segundos (por exemplo, 5 s).</value>
+  </data>
+  <data name="hardwareKeys.step.help" xml:space="preserve">
+    <value>O passo vai de 1 a 15 pontos por toque.</value>
   </data>
   <data name="ambient.toggle" xml:space="preserve">
     <value>Seguir o brilho da tela do notebook</value>

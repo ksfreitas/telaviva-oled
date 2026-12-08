@@ -6,7 +6,7 @@ This file is the written source for the visual language of TelaViva OLED on macO
 
 The sizes and colors here are the board's design targets. Where a platform draws a standard control, the platform sets its final look. Each value is either used by the code as written, or marked **design target, not applied** where the code uses the system value instead. This file covers appearance only. Behavior, settings and value ranges are in the [user guide](user-guide.md).
 
-The macOS column of the platform mapping describes the macOS implementation. The Windows column is pending for every row.
+The macOS column of the platform mapping describes the macOS implementation. The Windows column describes the Windows implementation of each row; a row marked Pending is not yet implemented on Windows. Where only part of a row is implemented, its Windows cell names the implemented part and the part still pending.
 
 ## Palette
 
@@ -62,7 +62,7 @@ SF Pro, the system font. The board mock uses Inter, but the app keeps the system
 
 | Element | Value |
 | --- | --- |
-| Settings window | 900 x 720 pt by default, resizable down to 760 x 560 pt (`SettingsWindowLayout`) |
+| Settings window | macOS: 900 x 720 pt by default, resizable down to 760 x 560 pt (`SettingsWindowLayout`). Windows: 880 x 640 DIP by default, 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`) |
 | Settings sidebar | 240 pt wide by default, resizable 200 to 320 pt |
 | Settings title bar | Design target, 52 pt high, not applied: the page title is in the unified toolbar |
 | Section heading indent | Design target, 12 pt, not applied: the `Form` sets the indent |
@@ -122,7 +122,7 @@ The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape 
 
 ## Settings page anatomy
 
-- **Window.** 900 x 720 pt by default, resizable down to 760 x 560 pt. A sidebar on the left is 240 pt wide by default; the user can drag it between 200 and 320 pt. The window uses a unified toolbar, and the page title is the system navigation title in it, not the 52 pt title bar with 15 pt text of the board (a design target, not applied). Content that does not fit scrolls.
+- **Window.** macOS: 900 x 720 pt by default, resizable down to 760 x 560 pt. Windows: 880 x 640 DIP by default, with a 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`). On macOS, a sidebar on the left is 240 pt wide by default; the user can drag it between 200 and 320 pt. The window uses a unified toolbar, and the page title is the system navigation title in it, not the 52 pt title bar with 15 pt text of the board (a design target, not applied). Content that does not fit scrolls.
 - **Sidebar.** Six tiles, in this order: General, Protection, Keyboard, Automatic brightness, Advanced, About. Each tile is a 20 pt rounded square filled with its tile color from the palette, with a white SF Symbol: `gearshape.fill`, `shield.fill`, `keyboard.fill`, `sun.max.fill`, `cpu.fill` and `info.circle.fill`.
 - **Page.** A grouped `Form` (`.formStyle(.grouped)`) with no outer padding, so the scroll view fills the detail pane edge to edge, the scrollbar sits on the window edge and content scrolls under the toolbar; the grouped style supplies the inset of the cards. Section headings and row titles use the system styles. Help that applies to a whole section goes in the section footer; help for one row is a caption under it or a tooltip.
 - **Rows.** A switch, a stepper row, a picker, a slider or a button, with a status line (`StatusLabel`) where a state is shown.
@@ -193,31 +193,31 @@ Reference pairs:
 
 ## Platform mapping
 
-The macOS column names the Swift types. The Windows column is pending for every row; it names the WinUI 3 controls planned for the Windows work.
+The macOS column names the Swift types. The Windows column names the WinUI 3 types that implement each row; for a row marked Pending, it names the controls planned for that row.
 
 | Token or pattern | macOS implementation | Windows implementation |
 | --- | --- | --- |
-| Window, sidebar, card and divider | System `Form` grouping and sidebar style; popup card fill in `MonitorPopup` and `BuiltInCardView` | Pending |
-| Primary and secondary text | System label colors (`.primary`, `.secondary`) | Pending |
-| Accent | System accent on `Toggle` and `Slider`, and on the selected calibration point; the `CapsuleSlider` fill is near-white, not the accent | Pending (`ToggleSwitch`, `Slider`; slider thumb `#4CC2FF`) |
-| Positive status | `StatusDot` with `Theme.statusOK` (`#5EC8F2`), kind `StatusKind.ok` | Pending |
-| Warning and error | `StatusKind.warning` (system orange) and `StatusKind.error` (system red) | Pending |
-| Status line | `StatusLabel(kind:text:)` | Pending |
+| Window, sidebar, card and divider | System `Form` grouping and sidebar style; popup card fill in `MonitorPopup` and `BuiltInCardView` | Partly implemented: each Settings row is a card with the system card brushes (`CardBackgroundFillColorDefaultBrush`, `CardStrokeColorDefaultBrush`, 4 px radius; `Host/SettingRow.cpp`); the sidebar and the dividers are pending |
+| Primary and secondary text | System label colors (`.primary`, `.secondary`) | Partly implemented: secondary text uses `TextFillColorSecondaryBrush` (`Host/SettingRow.cpp`); primary text uses the system default |
+| Accent | System accent on `Toggle` and `Slider`, and on the selected calibration point; the `CapsuleSlider` fill is near-white, not the accent | Partly implemented: `ToggleSwitch` and `Slider` use the system accent; the board's slider thumb `#4CC2FF` is pending |
+| Positive status | `StatusDot` with `Theme.statusOK` (`#5EC8F2`), kind `StatusKind.ok` | Implemented: `StatusKind::Ok` in `MakeStatusLine` (`Host/SettingRow`), an 8 px dot in `#5EC8F2` |
+| Warning and error | `StatusKind.warning` (system orange) and `StatusKind.error` (system red) | Implemented: `SystemFillColorCautionBrush` for warning and `SystemFillColorCriticalBrush` for error, in the status dot (`statusDotBrush`, `Host/SettingRow.cpp`) and in the brightness failure line of `MonitorCard.xaml` |
+| Status line | `StatusLabel(kind:text:)` | Implemented: `MakeStatusLine` (`Host/SettingRow`), with one automation element; used by the General, Keyboard, Advanced, Automatic brightness and About pages |
 | Type scale | System font at the sizes in this file | Pending |
-| Icons | SF Symbols | Pending (Segoe Fluent Icons) |
-| Pill button | System `Button` | Pending (`Button`) |
-| Number field with stepper | `StepperRow` (`StepperRow.swift`), using `StepperValue.clamp`, `StepperValue.parse` and `StepperValue.liveValue` | Pending (`NumberBox` with spin buttons) |
-| Settings switch | System `Toggle` | Pending (`ToggleSwitch`) |
-| Popup mini switch | System `Toggle` with `.controlSize(.mini)` | Pending (`ToggleSwitch`) |
-| Secondary slider | System `Slider` | Pending (`Slider`) |
-| Popup capsule slider | `CapsuleSlider`, with the geometry in `CapsuleSliderMath` | Pending (`Slider`) |
+| Icons | SF Symbols | Implemented with Segoe Fluent Icons (`FontIcon`) in `MonitorCard.xaml`, `PopupWindow.xaml`, `SettingsWindow.xaml`, `TrayMenuWindow.xaml` and `Host/OsdWindow.cpp` |
+| Pill button | System `Button` | Implemented with the system `Button` (About and Automatic brightness); the board's pill shape and 24 pt height are pending |
+| Number field with stepper | `StepperRow` (`StepperRow.swift`), using `StepperValue.clamp`, `StepperValue.parse` and `StepperValue.liveValue` | Implemented with a `NumberBox`. `MakeNumberBox` (`Host/SettingRow.cpp`, inline spin buttons) is used for the Keyboard volume step and the General lock delay. The presence threshold, the check and return intervals and the calibration point add use a local `makeNumberBox` in `GeneralPage.xaml.cpp` and `AutomaticBrightnessPage.xaml.cpp`, with compact spin buttons |
+| Settings switch | System `Toggle` | Implemented with `ToggleSwitch` (`makeSwitch` on the General, Keyboard, Advanced and Automatic brightness pages, and the About switch); `Host/SettingRow.cpp` shrinks it to its track |
+| Popup mini switch | System `Toggle` with `.controlSize(.mini)` | Implemented with `ToggleSwitch` (`ProtectionToggle` in `MonitorCard.xaml`); the mini size is pending |
+| Secondary slider | System `Slider` | Implemented with `Slider` (`makeSlider` in `GeneralPage.xaml.cpp`, for the per-display Protection brightness rows) |
+| Popup capsule slider | `CapsuleSlider`, with the geometry in `CapsuleSliderMath` | Partly implemented: the Windows card uses the system `Slider` in `MonitorCard.xaml`; the capsule styling is pending |
 | Popup footer rows | Menu-style rows in `MonitorPopup` | Pending (`Button`) |
 | Sidebar tile colors | `SettingsTab.tileColor`, drawn by `SettingsSidebarTile` | Pending |
 | Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Pending |
-| Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Pending |
-| Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Pending |
-| On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Pending (`OsdWindow`, a WinUI window with extra Win32 styles and acrylic, and `OsdController`) |
-| Indicator segment bar | `OsdSegmentBar` in `OsdPanel.swift` | Pending (display-only `Slider`) |
+| Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Partly implemented: a WinUI window at 880 x 640 DIP by default and 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`); the design's title bar is pending |
+| Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Implemented: `ThirdPartyNoticesDialog`, a `ContentDialog` 600 DIP wide with a read-only Consolas 11 `RichEditBox`, a find row with Previous and Next, Close as the default button, and Ctrl+F to focus the find field |
+| On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Implemented: `OsdWindow`, a WinUI window with extra Win32 styles (tool window, no activation, topmost, click-through) and acrylic, and `OsdController` (`Host/OsdWindow.cpp`, `Host/OsdController.cpp`); its hand, UI and hardware checks are pending |
+| Indicator segment bar | `OsdSegmentBar` in `OsdPanel.swift` | Not used on Windows: the Windows indicator has a display-only `Slider` and no segment bar (`Host/OsdWindow.cpp`) |
 
 ## How to add or change a screen
 

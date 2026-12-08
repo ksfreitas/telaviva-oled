@@ -3,6 +3,7 @@
 // runner's thread; the observer is called from that thread, never under the lock.
 #include "IClock.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -50,6 +51,9 @@ public:
     UpdateChecker& operator=(const UpdateChecker&) = delete;
 
     UpdateState state() const;
+    // Unix time in seconds (IClock::epochMillis) at which the last check settled; nullopt until one has.
+    // A check in flight leaves the previous value in place.
+    std::optional<std::int64_t> lastSettledUnixSeconds() const;
     void checkIfNeeded();
     void checkNow();
     void setOnChanged(std::function<void()> onChanged);  // called from the worker thread
@@ -59,6 +63,8 @@ private:
 
     // Expects the lock held; releases it before notifying and running the job.
     void start(std::unique_lock<std::mutex>& lock);
+    // Stores next as the state, clears inFlight and notifies the observer. Expects the lock not held.
+    static void settle(const std::shared_ptr<Impl>& impl, const UpdateState& next);
     static void runJob(const std::shared_ptr<Impl>& impl);
 
     std::shared_ptr<Impl> impl_;
