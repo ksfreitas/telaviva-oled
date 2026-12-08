@@ -82,7 +82,6 @@ struct AboutView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
         .onAppear { checker.checkIfNeeded() }
     }
 

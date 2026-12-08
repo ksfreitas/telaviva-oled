@@ -169,7 +169,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
     }
 
     /// Keep-awake status dot: cyan only while the feature is in use, neutral for every other state.
@@ -304,7 +303,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
     }
 
     /// Advanced tab: the camera (which one, its state, keeping it on between checks), then the CoreML compute-unit
@@ -329,7 +327,6 @@ struct SettingsView: View {
             InferenceSettingsView(selection: $inferenceDevice, report: inferenceReport, locale: locale)
         }
         .formStyle(.grouped)
-        .padding(20)
     }
 
     /// Keyboard tab: hardware keys, step sizes, and the permissions they need.
@@ -381,7 +378,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
     }
 
     /// One permission row: a status line, then the request button, which appears only until the permission is

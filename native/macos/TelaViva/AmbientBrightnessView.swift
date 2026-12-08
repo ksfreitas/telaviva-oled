@@ -67,7 +67,6 @@ struct AmbientBrightnessView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
         .onDisappear { calibration?.end(.leftTab) }
     }
 
