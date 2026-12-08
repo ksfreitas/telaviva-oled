@@ -26,13 +26,7 @@ struct MonitorPopup: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(AppText.string("app", locale: core.snapshot.settings?.locale), systemImage: "display.2")
-                    .font(.headline)
-                Spacer()
-                Button { core.refresh(); refreshDisplays() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help(AppText.string("refresh", locale: core.snapshot.settings?.locale))
-            }
+            header
             Divider()
             if showsBuiltIn || !monitors.isEmpty {
                 ScrollView {
@@ -57,19 +51,80 @@ struct MonitorPopup: View {
                 Label(AppText.string("coreUnavailable", locale: core.snapshot.settings?.locale), systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            HStack {
-                Text(cameraStatus).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Button(AppText.string("settings", locale: core.snapshot.settings?.locale), action: openSettings)
-                Button(AppText.string("quit", locale: core.snapshot.settings?.locale)) { NSApp.terminate(nil) }.keyboardShortcut("q")
-            }
+            Divider()
+            footer
         }
-        .padding(16)
-        .frame(width: 360)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(width: Theme.popupWidth)
+    }
+
+    /// App icon, title, the camera state with its status dot, and the circular refresh button.
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "display.2")
+                .font(.system(size: 18))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AppText.string("app", locale: core.snapshot.settings?.locale))
+                    .font(.system(size: 13, weight: .semibold))
+                StatusLabel(kind: cameraStatusKind, text: cameraStatus)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button { core.refresh(); refreshDisplays() } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.primary.opacity(0.12)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(AppText.string("refresh", locale: core.snapshot.settings?.locale))
+            .accessibilityLabel(AppText.string("refresh", locale: core.snapshot.settings?.locale))
+        }
+    }
+
+    /// Two full-width menu-style rows: settings and quit, each with its shortcut at the right.
+    private var footer: some View {
+        VStack(spacing: 2) {
+            footerRow(symbol: "gearshape", titleKey: "popup.footer.settings", shortcut: "⌘,", action: openSettings)
+                .keyboardShortcut(",")
+            footerRow(symbol: "power", titleKey: "popup.footer.quit", shortcut: "⌘Q") { NSApp.terminate(nil) }
+                .keyboardShortcut("q")
+        }
     }
 
     private var cameraStatus: String {
         "\(AppText.string("camera", locale: core.snapshot.settings?.locale)): \(AppText.cameraStatus(core.snapshot, locale: core.snapshot.settings?.locale))"
+    }
+
+    /// Cyan only while the camera reports a face; the rule lives in `AppText.cameraReportsFace`, shared with Settings.
+    private var cameraStatusKind: StatusKind {
+        AppText.cameraReportsFace(core.snapshot) ? .ok : .neutral
+    }
+
+    /// A full-width footer row: icon, title, and the shortcut at the right. The title is the tooltip and accessibility label.
+    private func footerRow(symbol: String, titleKey: String, shortcut: String, action: @escaping () -> Void) -> some View {
+        let title = AppText.string(titleKey, locale: core.snapshot.settings?.locale)
+        return Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .frame(width: 16)
+                Text(title)
+                Spacer()
+                Text(shortcut)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
     }
 }
 
@@ -82,10 +137,18 @@ private struct MonitorControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(monitor.name).font(.subheadline.weight(.semibold))
+                PopupCardIcon(symbol: "display")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(monitor.name).font(.system(size: 13, weight: .semibold))
+                    // A followed monitor hides its brightness slider, so say why.
+                    if isFollowed {
+                        Text(AppText.string("popup.followsBuiltIn", locale: core.snapshot.settings?.locale))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 if core.snapshot.settings?.presence_protection_enabled == true || core.snapshot.settings?.screensaver_protection_enabled == true {
-                    protectionToggle
+                    PopupProtectControl(title: AppText.string("popup.protect", locale: core.snapshot.settings?.locale), toggle: protectionToggle)
                 }
             }
             if !isFollowed {
@@ -96,7 +159,7 @@ private struct MonitorControls: View {
                 screensaverTarget
             }
         }
-        .padding(12).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        .popupCardSurface()
     }
 
     /// Followed monitors are driven by the ambient sensor, so the card hides the manual brightness control.
@@ -107,8 +170,17 @@ private struct MonitorControls: View {
     /// Fixed 1...50 range, independent of the screen's brightness: with ambient follow the monitor's brightness can sit near 0.
     private var screensaverTarget: some View {
         let target = protectionBrightnessDraft.displayed(snapshotValue: core.snapshot.settings?.screensaver_targets[monitor.id])
-        return HStack(spacing: 8) {
-            controlIcon("shield", help: AppText.string("control.protectionBrightness.help", locale: core.snapshot.settings?.locale))
+        return VStack(alignment: .leading, spacing: 4) {
+            // The caption above the slider says what it sets. VoiceOver reads the slider's label instead.
+            HStack {
+                Text(AppText.string("protectionBrightness", locale: core.snapshot.settings?.locale))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Spacer()
+                Text("\(Int(target.rounded()))%")
+                    .monospacedDigit()
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Slider(value: Binding(get: {
                 protectionBrightnessDraft.displayed(snapshotValue: core.snapshot.settings?.screensaver_targets[monitor.id])
             }, set: { value in
@@ -121,9 +193,10 @@ private struct MonitorControls: View {
                     protectionBrightnessDraft.endEditing()
                 }
             })
+            .controlSize(.small)
             .accessibilityLabel("\(AppText.string("protectionBrightness", locale: core.snapshot.settings?.locale)), \(monitor.name)")
             .accessibilityHint(AppText.string("control.protectionBrightness.help", locale: core.snapshot.settings?.locale))
-            Text("\(Int(target.rounded()))%").monospacedDigit().frame(width: 42, alignment: .trailing).font(.caption)
+            .help(AppText.string("control.protectionBrightness.help", locale: core.snapshot.settings?.locale))
         }
         .onChange(of: core.snapshot.settings?.screensaver_targets[monitor.id]) { _, value in
             protectionBrightnessDraft.receive(snapshotValue: value)
@@ -156,24 +229,26 @@ private struct MonitorControls: View {
     @ViewBuilder private func control(_ title: String, value: VcpValue?, feature: HardwareKeyFeature) -> some View {
         if let value, value.supported, let confirmed = value.value, monitor.generation != nil {
             let shown = controls.displayValue(monitor: monitor, feature: feature) ?? confirmed
-            VStack(alignment: .leading, spacing: 2) {
+            let helpKey = feature == .brightness ? "control.brightness.help" : "control.volume.help"
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    let helpKey = feature == .brightness ? "control.brightness.help" : "control.volume.help"
-                    controlIcon(feature == .brightness ? "sun.max" : "speaker.wave.2", help: AppText.string(helpKey, locale: core.snapshot.settings?.locale))
-                    Slider(value: Binding(get: {
+                    CapsuleSlider(value: Binding(get: {
                         controls.displayValue(monitor: monitor, feature: feature) ?? confirmed
                     }, set: { newValue in
                         controls.setValue(newValue, monitor: monitor, feature: feature)
-                    }), in: 0...100, onEditingChanged: { editing in
-                        controls.setEditing(editing, monitor: monitor, feature: feature)
-                    })
-                    .accessibilityLabel("\(title), \(monitor.name)")
-                    .accessibilityHint(AppText.string(helpKey, locale: core.snapshot.settings?.locale))
-                    Text("\(Int(shown.rounded()))%").monospacedDigit().frame(width: 42, alignment: .trailing).font(.caption)
+                    }), range: 0...100,
+                    symbol: feature == .brightness ? "sun.max" : "speaker.wave.2",
+                    label: "\(title), \(monitor.name)",
+                    hint: AppText.string(helpKey, locale: core.snapshot.settings?.locale),
+                    onEditingChanged: { controls.setEditing($0, monitor: monitor, feature: feature) })
+                    Text("\(Int(shown.rounded()))%")
+                        .monospacedDigit()
+                        .font(.system(size: 12))
+                        .frame(width: 36, alignment: .trailing)
                 }
                 if controls.status(monitor: monitor, feature: feature) == .failed {
-                    Text(AppText.string("controlFailed", locale: core.snapshot.settings?.locale))
-                        .font(.system(size: 9)).foregroundStyle(Color.red)
+                    Label(AppText.string("controlFailed", locale: core.snapshot.settings?.locale), systemImage: "exclamationmark.circle")
+                        .font(.caption).foregroundStyle(.red)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
@@ -182,12 +257,44 @@ private struct MonitorControls: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
+}
 
-    private func controlIcon(_ symbol: String, help: String) -> some View {
+/// The 26 pt circular icon that heads a popup card. It is decorative: the card's name says what the card is.
+struct PopupCardIcon: View {
+    let symbol: String
+
+    var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 14))
-            .frame(width: 24)
-            .help(help)
+            .font(.system(size: 12))
+            .frame(width: Theme.iconCircle, height: Theme.iconCircle)
+            .background(Circle().fill(Color.primary.opacity(0.12)))
             .accessibilityHidden(true)
+    }
+}
+
+/// A card's protect control: a shield glyph, the "Protect" label and the mini switch passed in as `toggle`.
+struct PopupProtectControl<Content: View>: View {
+    let title: String
+    let toggle: Content
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "shield")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            toggle
+        }
+    }
+}
+
+extension View {
+    /// The surface every popup card shares: 12 pt padding on a faint primary tint with the card radius.
+    func popupCardSurface() -> some View {
+        padding(12)
+            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }

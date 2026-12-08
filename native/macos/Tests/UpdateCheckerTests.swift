@@ -15,7 +15,7 @@ private final class FakeFetcher: UpdateFetching, @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private let reply: Reply
+    private var reply: Reply
     private var callCount = 0
     private var lastRequest: URLRequest?
 
@@ -31,8 +31,16 @@ private final class FakeFetcher: UpdateFetching, @unchecked Sendable {
         locked { lastRequest }
     }
 
+    func setReply(_ newReply: Reply) {
+        locked { reply = newReply }
+    }
+
+    /// Runs after the request is recorded and before the reply is returned, so a test can move the clock mid-fetch.
+    var beforeReply: (() -> Void)?
+
     func fetch(_ request: URLRequest) async throws -> (status: Int, body: Data) {
         let current = record(request)
+        beforeReply?()
         switch current {
         case let .response(status, body):
             return (status, body)
@@ -56,6 +64,44 @@ private final class FakeFetcher: UpdateFetching, @unchecked Sendable {
     }
 }
 
+/// Records every evaluation it is asked to perform, and returns the scripted outcome.
+private final class FakeEvaluator: @unchecked Sendable {
+    struct Call: Equatable {
+        let installed: String
+        let status: Int
+        let body: Data
+    }
+
+    private let lock = NSLock()
+    private var outcome: UpdateOutcome?
+    private var recorded: [Call] = []
+
+    init(outcome: UpdateOutcome?) {
+        self.outcome = outcome
+    }
+
+    var calls: [Call] {
+        locked { recorded }
+    }
+
+    func setOutcome(_ newOutcome: UpdateOutcome?) {
+        locked { outcome = newOutcome }
+    }
+
+    func evaluate(_ installed: String, _ status: Int, _ body: Data) -> UpdateOutcome? {
+        locked { () -> UpdateOutcome? in
+            recorded.append(Call(installed: installed, status: status, body: body))
+            return outcome
+        }
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+}
+
 /// A clock the test moves forward by hand.
 private final class FakeClock {
     var date: Date
@@ -68,6 +114,7 @@ private final class FakeClock {
 private struct Harness {
     let checker: UpdateChecker
     let fetcher: FakeFetcher
+    let evaluator: FakeEvaluator
     let clock: FakeClock
 }
 
@@ -80,13 +127,20 @@ private struct UpdateCheckerTests {
         await successStatesAreReusedForSixHours()
         await failureStatesAreReusedForThirtySeconds()
         await checkNowIsThrottledForThirtySeconds()
+        await checkNowBoundaryIsExactlyThirtySeconds()
         await noSecondFetchWhileChecking()
         await fetchErrorBecomesFailed()
         await nilEvaluationBecomesFailed()
         await unknownStatusBecomesFailed()
         everyStatusMapsThroughStateFrom()
         unusableUpdateOutcomesAreFailed()
+        await emptyUpdateFieldsAreFailed()
         await requestHasTheContractedShape()
+        await lastCheckedAtFollowsSettledResults()
+        await lastCheckedAtIsSetForUpdateAvailableAndNoRelease()
+        await lastCheckedAtIsKeptAfterRateLimitedAndFailed()
+        await successAfterFailureSetsLastCheckedAt()
+        await lastCheckedAtIsTheSettleTime()
         print("Update checker tests passed")
     }
 
@@ -97,12 +151,15 @@ private struct UpdateCheckerTests {
     }
 
     private static func checkIfNeededRunsOneFetchAndSettles() async {
-        let harness = makeHarness(reply: .response(200, Data()), outcome: makeOutcome("up_to_date", remote: "0.1.0"))
+        let body = Data("{\"tag_name\":\"v0.1.0\"}".utf8)
+        let harness = makeHarness(reply: .response(200, body), outcome: makeOutcome("up_to_date", remote: "0.1.0"))
         harness.checker.checkIfNeeded()
         expect(harness.checker.state == .checking, "checking starts immediately when About appears")
         let settled = await waitUntilSettled(harness.checker)
         expect(settled && harness.checker.state == .upToDate(remote: "0.1.0"), "the check settles as up to date")
         expect(harness.fetcher.calls == 1, "one check performs one fetch")
+        expect(harness.evaluator.calls == [FakeEvaluator.Call(installed: "0.1.0", status: 200, body: body)],
+               "the evaluation receives the installed version, the HTTP status and the fetched body")
     }
 
     private static func successStatesAreReusedForSixHours() async {
@@ -233,16 +290,153 @@ private struct UpdateCheckerTests {
         expect(!request.httpShouldHandleCookies, "the request does not handle cookies")
     }
 
+    private static func lastCheckedAtFollowsSettledResults() async {
+        let harness = makeHarness(reply: .response(200, Data()), outcome: makeOutcome("up_to_date", remote: "0.1.0"))
+        expect(harness.checker.lastCheckedAt == nil, "lastCheckedAt is nil before any check")
+
+        let checkedAt = harness.clock.date
+        harness.checker.checkIfNeeded()
+        let settled = await waitUntilSettled(harness.checker)
+        expect(settled && harness.checker.state == .upToDate(remote: "0.1.0"), "the check settles as up to date")
+        expect(harness.checker.lastCheckedAt == checkedAt, "lastCheckedAt is the clock time of the settled check")
+
+        harness.clock.date.addTimeInterval(60)
+        harness.fetcher.setReply(.failure)
+        harness.checker.checkNow()
+        let failed = await waitUntilSettled(harness.checker)
+        expect(failed && harness.checker.state == .failed, "the later check settles as failed")
+        expect(harness.checker.lastCheckedAt == checkedAt, "a failed check leaves lastCheckedAt unchanged")
+    }
+
+    private static func checkNowBoundaryIsExactlyThirtySeconds() async {
+        let harness = makeHarness(reply: .response(200, Data()), outcome: makeOutcome("up_to_date", remote: "0.1.0"))
+        harness.checker.checkNow()
+        let first = await waitUntilSettled(harness.checker)
+        expect(first && harness.fetcher.calls == 1, "the first check now runs one fetch")
+
+        harness.clock.date.addTimeInterval(29)
+        harness.checker.checkNow()
+        expect(harness.checker.state == .upToDate(remote: "0.1.0") && harness.fetcher.calls == 1,
+               "check now 29 s after the last attempt is ignored")
+
+        harness.clock.date.addTimeInterval(1)
+        harness.checker.checkNow()
+        expect(harness.checker.state == .checking, "check now 30 s after the last attempt starts a fetch")
+        let second = await waitUntilSettled(harness.checker)
+        expect(second && harness.fetcher.calls == 2, "check now at exactly 30 s runs a second fetch")
+    }
+
+    private static func emptyUpdateFieldsAreFailed() async {
+        // The guard in UpdateChecker.state(from:) rejects an empty version or URL, so the check fails.
+        expect(UpdateChecker.state(from: makeOutcome("update_available", remote: "", url: releaseURLString)) == .failed,
+               "an update with an empty remote version is failed")
+        expect(UpdateChecker.state(from: makeOutcome("update_available", remote: "0.2.0", url: "")) == .failed,
+               "an update with an empty release URL is failed")
+
+        let harness = makeHarness(reply: .response(200, Data()),
+                                  outcome: makeOutcome("update_available", remote: "", url: releaseURLString))
+        harness.checker.checkIfNeeded()
+        let settled = await waitUntilSettled(harness.checker)
+        expect(settled && harness.checker.state == .failed, "an empty-remote update settles as failed")
+        expect(harness.checker.lastCheckedAt == nil, "an empty-remote update does not set lastCheckedAt")
+    }
+
+    private static func lastCheckedAtIsSetForUpdateAvailableAndNoRelease() async {
+        let updateOutcome = makeOutcome("update_available", remote: "0.2.0", url: releaseURLString)
+        let updateHarness = makeHarness(reply: .response(200, Data()), outcome: updateOutcome)
+        let updateCheckedAt = updateHarness.clock.date
+        updateHarness.checker.checkIfNeeded()
+        let updateSettled = await waitUntilSettled(updateHarness.checker)
+        expect(updateSettled && updateHarness.checker.state == .updateAvailable(remote: "0.2.0", url: releaseURL),
+               "the update check settles as update available")
+        expect(updateHarness.checker.lastCheckedAt == updateCheckedAt,
+               "an update available check sets lastCheckedAt")
+
+        let noReleaseHarness = makeHarness(reply: .response(404, Data()), outcome: makeOutcome("no_release"))
+        let noReleaseCheckedAt = noReleaseHarness.clock.date
+        noReleaseHarness.checker.checkIfNeeded()
+        let noReleaseSettled = await waitUntilSettled(noReleaseHarness.checker)
+        expect(noReleaseSettled && noReleaseHarness.checker.state == .noRelease,
+               "the release check settles as no release")
+        expect(noReleaseHarness.checker.lastCheckedAt == noReleaseCheckedAt,
+               "a no release check sets lastCheckedAt")
+    }
+
+    private static func lastCheckedAtIsKeptAfterRateLimitedAndFailed() async {
+        let harness = makeHarness(reply: .response(403, Data()), outcome: makeOutcome("rate_limited"))
+        harness.checker.checkIfNeeded()
+        let limited = await waitUntilSettled(harness.checker)
+        expect(limited && harness.checker.state == .rateLimited, "a rate-limited check settles as rate limited")
+        expect(harness.checker.lastCheckedAt == nil, "a rate-limited check leaves lastCheckedAt nil")
+
+        harness.clock.date.addTimeInterval(60)
+        let successAt = harness.clock.date
+        harness.fetcher.setReply(.response(200, Data()))
+        harness.evaluator.setOutcome(makeOutcome("up_to_date", remote: "0.1.0"))
+        harness.checker.checkNow()
+        let succeeded = await waitUntilSettled(harness.checker)
+        expect(succeeded && harness.checker.state == .upToDate(remote: "0.1.0"),
+               "the check after a rate limit settles as up to date")
+        expect(harness.checker.lastCheckedAt == successAt, "the success sets lastCheckedAt")
+
+        harness.clock.date.addTimeInterval(60)
+        harness.fetcher.setReply(.response(403, Data()))
+        harness.evaluator.setOutcome(makeOutcome("rate_limited"))
+        harness.checker.checkNow()
+        let limitedAgain = await waitUntilSettled(harness.checker)
+        expect(limitedAgain && harness.checker.state == .rateLimited, "a later check settles as rate limited")
+        expect(harness.checker.lastCheckedAt == successAt, "a rate-limited check keeps the earlier lastCheckedAt")
+
+        harness.clock.date.addTimeInterval(60)
+        harness.fetcher.setReply(.failure)
+        harness.checker.checkNow()
+        let failed = await waitUntilSettled(harness.checker)
+        expect(failed && harness.checker.state == .failed, "a check after that settles as failed")
+        expect(harness.checker.lastCheckedAt == successAt, "a failed check keeps the earlier lastCheckedAt")
+    }
+
+    private static func successAfterFailureSetsLastCheckedAt() async {
+        let harness = makeHarness(reply: .failure, outcome: nil)
+        harness.checker.checkIfNeeded()
+        let failed = await waitUntilSettled(harness.checker)
+        expect(failed && harness.checker.state == .failed, "the first check settles as failed")
+        expect(harness.checker.lastCheckedAt == nil, "a failed first check leaves lastCheckedAt nil")
+
+        harness.clock.date.addTimeInterval(60)
+        let successAt = harness.clock.date
+        harness.fetcher.setReply(.response(200, Data()))
+        harness.evaluator.setOutcome(makeOutcome("up_to_date", remote: "0.1.0"))
+        harness.checker.checkIfNeeded()
+        let succeeded = await waitUntilSettled(harness.checker)
+        expect(succeeded && harness.checker.state == .upToDate(remote: "0.1.0"),
+               "the retry after a failure settles as up to date")
+        expect(harness.checker.lastCheckedAt == successAt, "a success after a failure sets lastCheckedAt")
+    }
+
+    private static func lastCheckedAtIsTheSettleTime() async {
+        let harness = makeHarness(reply: .response(200, Data()), outcome: makeOutcome("up_to_date", remote: "0.1.0"))
+        let startedAt = harness.clock.date
+        // The clock moves 5 s while the request is in flight, so the settle time differs from the start time.
+        harness.fetcher.beforeReply = { harness.clock.date.addTimeInterval(5) }
+        harness.checker.checkIfNeeded()
+        let settled = await waitUntilSettled(harness.checker)
+        expect(settled && harness.checker.state == .upToDate(remote: "0.1.0"),
+               "the slow check settles as up to date")
+        expect(harness.checker.lastCheckedAt == startedAt.addingTimeInterval(5),
+               "lastCheckedAt is the settle time, not the start time")
+    }
+
     private static let releaseURLString = "https://github.com/ksfreitas/telaviva-oled/releases/tag/v0.2.0"
     private static let releaseURL = URL(string: releaseURLString)!
 
     private static func makeHarness(reply: FakeFetcher.Reply, outcome: UpdateOutcome?) -> Harness {
         let clock = FakeClock(Date(timeIntervalSince1970: 1_800_000_000))
         let fetcher = FakeFetcher(reply: reply)
+        let evaluator = FakeEvaluator(outcome: outcome)
         let checker = UpdateChecker(installedVersion: "0.1.0", fetcher: fetcher,
-                                    evaluate: { _, _, _ in outcome },
+                                    evaluate: evaluator.evaluate,
                                     now: { clock.date })
-        return Harness(checker: checker, fetcher: fetcher, clock: clock)
+        return Harness(checker: checker, fetcher: fetcher, evaluator: evaluator, clock: clock)
     }
 
     private static func makeOutcome(_ status: String, remote: String? = nil, url: String? = nil) -> UpdateOutcome {

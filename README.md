@@ -156,6 +156,7 @@ After fetching the runtime, run `cargo test --workspace --all-targets --locked` 
 ## Documentation
 
 - [User guide](docs/user-guide.md): how each feature behaves.
+- [Styleguide](docs/styleguide.md): the visual language of both apps: palette, type, controls, status, and the popup and Settings anatomy.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`api.md`](api.md): the design and the native C ABI.
 - [`adr/`](adr/): architecture decision records.
 - [`specs/`](specs/): archived requirements, plans and validation evidence.

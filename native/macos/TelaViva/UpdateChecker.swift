@@ -33,6 +33,8 @@ final class UpdateChecker: ObservableObject {
     private static let failureLifetime: TimeInterval = 30
 
     @Published private(set) var state: UpdateState = .idle
+    /// Time of the last settled upToDate, updateAvailable or noRelease check; failed and rate-limited checks keep it.
+    @Published private(set) var lastCheckedAt: Date?
 
     private let installedVersion: String
     private let fetcher: UpdateFetching
@@ -115,6 +117,12 @@ final class UpdateChecker: ObservableObject {
     private func settle(_ result: UpdateState) {
         state = result
         settledAt = now()
+        switch result {
+        case .upToDate, .updateAvailable, .noRelease:
+            lastCheckedAt = settledAt
+        default:
+            break
+        }
     }
 
     private static func makeRequest(installedVersion: String) -> URLRequest {

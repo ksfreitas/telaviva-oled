@@ -47,9 +47,9 @@ struct TelaVivaApp: App {
                          updateChecker: appDelegate.updateChecker, installedVersion: appDelegate.installedVersion,
                          inferenceReport: appDelegate.camera.inferenceReport,
                          builtIn: appDelegate.builtInControls)
-                .fixedSettingsWindowSize()
+                .settingsWindowFrame()
         }
-        .windowResizability(.contentSize)
+        .windowResizability(.contentMinSize)
         .commands { CommandGroup(replacing: .newItem) {} }
     }
 }

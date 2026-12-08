@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- The macOS visual language is written down in `docs/styleguide.md`, and ADR 0046 records the decisions behind it.
+
+### Changed
+
+- The macOS Settings window has a sidebar with six pages: General, Protection, Keyboard, Automatic brightness, Advanced and About. The Protection page is new; it groups the OLED protection, presence checks, keep awake, lock and monitor settings that were on the General page before.
+- The macOS Settings window is resizable again: it opens at 900 by 720 points, can be shrunk to 760 by 560 points and has no maximum, and its sidebar is 240 points wide by default and can be dragged between 200 and 320 points. This replaces the fixed size of the previous release (see ADR 0047). Windows is unchanged.
+- macOS popup and Settings follow the new visual language: status dots instead of checkmarks, number fields with steppers for bounded values, capsule sliders in the popup, and a redesigned About page. Windows is pending.
+
 ### Fixed
 
 - Fix the brightness slider staying unavailable on macOS when a monitor was not answering DDC at discovery; the app retries for about two minutes. Windows is pending.

@@ -23,25 +23,29 @@ Click the menu bar icon (macOS) or the tray icon (Windows) to open it.
 
 - Each detected external monitor has a card with an independent brightness slider and speaker volume slider. A control the monitor does not support is shown as unavailable. On macOS and Windows, a laptop's built-in screen has a card too, with a brightness slider and no volume slider. See [Laptop screen protection](#laptop-screen-protection).
 - The popup fits one to three monitors and scrolls beyond three.
-- The sun, speaker and shield icons identify brightness, speaker volume and **Protection brightness**. Hover over an icon for an explanation in the selected language. Screen readers expose the control names and explanatory help on the sliders.
-- Each monitor has a switch that includes it in or excludes it from OLED protection (on by default). The same switches are listed in Settings. A laptop's built-in screen has one too.
+- On macOS, the brightness and volume sliders have a sun and a speaker icon. **Protect** has a shield icon and a mini switch, and **Protection brightness** is a thin slider with a caption above it. Hover over a slider for its explanation in the selected language, and screen readers expose the control names and explanatory help.
+- On Windows, the sun, speaker and shield icons identify brightness, speaker volume and **Protection brightness**. Hover over an icon for an explanation in the selected language. Screen readers expose the control names and explanatory help on the sliders.
+- On macOS, each monitor card has a **Protect** switch, shown while presence or screensaver protection is on, that includes or excludes the monitor from OLED protection (on by default). The laptop's built-in screen card has one too. The same switches are listed on the Protection page of Settings.
+- On Windows, each monitor has a switch that includes it in or excludes it from OLED protection (on by default). The same switches are listed in Settings. A laptop's built-in screen has one too.
 - While presence or screensaver protection is on, each protected monitor also has a **Protection brightness** slider, from 1% to 50%. The same level applies to presence and to the screensaver, and it does not depend on the monitor's current brightness. Protection never raises a screen above its current brightness.
-- Presence is shown by the menu bar icon (macOS) or the tray icon (Windows), not by a line in the popup. On Windows the popup footer shows only the camera status, as `Camera: <status>`. The icon shows:
+- On macOS, the popup header shows the camera status on a line, as `Camera: <status>` (for example `Camera: face detected`). Its dot is cyan only while a face is detected, and the status is always written out as text. On Windows the popup footer shows only the camera status, as `Camera: <status>`. The menu bar icon (macOS) or the tray icon (Windows) shows:
   - a filled dot when a face is detected;
   - no dot when no face is detected, or when presence is off, suspended or unavailable;
   - a dot outline when light is insufficient.
-- **About TelaViva OLED** is in Settings on macOS. On Windows, it is in Settings and the tray right-click menu. It shows the installed version, the project's GitHub page and whether a newer release is available. **Check now** asks GitHub again. The app only informs you; it never downloads or installs an update.
+- **About TelaViva OLED** is in Settings on macOS, as the **About** page in the sidebar. On Windows, it is in Settings and the tray right-click menu. It shows the installed version, the project's GitHub page and whether a newer release is available. **Check now** asks GitHub again. The app only informs you; it never downloads or installs an update. On macOS, the **Updates** section shows the status, a **Last checked** line once a check has finished, **Check now**, and **Open release page** when an update exists. The **About** section lists **Licenses…**, which reveals the bundled `ThirdPartyLicenses` folder in Finder with no network request, and **Project site**, which opens the project page with **Open**.
 
 ## Settings
 
-Settings has General, Keyboard, Automatic brightness, Advanced and About pages on both platforms.
+On macOS, Settings is a sidebar window with six pages, in this order: General, Protection, Keyboard, Automatic brightness, Advanced and About. The window opens at 900 by 720 points, can be resized in both directions with no maximum, and stops at a minimum of 760 by 560 points. The sidebar can be dragged between 200 and 320 points wide, 240 by default.
+
+On Windows, Settings has General, Keyboard, Automatic brightness, Advanced and About pages.
 
 - **Language:** English (US) or Portuguese (Brazil).
-- **Camera:** the app remembers the cameras you select, up to eight, most recent first, and uses the first one that is connected, so reconnecting a camera or plugging in a preferred one is picked up without changing settings. When none is connected, it falls back to the system default camera. On Windows, infrared cameras are hidden from selection.
+- **Camera** (**Advanced** page on macOS): the app remembers the cameras you select, up to eight, most recent first, and uses the first one that is connected, so reconnecting a camera or plugging in a preferred one is picked up without changing settings. When none is connected, it falls back to the system default camera. On Windows, infrared cameras are hidden from selection.
 - **Monitored display:** the display whose brightness decides whether the camera runs. See [Laptop screen protection](#laptop-screen-protection).
 - **Sampling intervals:** the presence sampling interval defaults to 10 seconds (5 to 300 seconds). While dimmed, return checks default to 0.5 seconds (0.25 to 5 seconds). Values you have already saved are not changed.
 - **Battery behavior:** presence checking pauses on battery by default.
-- **Keep awake while present** (General page, macOS and Windows): off by default. Keeps monitoring active, including on battery and below brightness thresholds, independently of brightness protection. See [Keep awake while present](#keep-awake-while-present).
+- **Keep awake while present** (Protection page on macOS, General page on Windows): off by default. Keeps monitoring active, including on battery and below brightness thresholds, independently of brightness protection. See [Keep awake while present](#keep-awake-while-present).
 - **Check presence only above brightness:** the presence brightness threshold. It is a slider from 1 to 90%, 20% by default. Each display keeps its own value. When you upgrade, a stored 0% is raised to 1%, and your other settings are kept. See [Laptop screen protection](#laptop-screen-protection).
 - **Lock the screen after confirmed absence** (macOS; Windows pending): off by default, and it needs presence protection on. After the display has been dimmed for absence, the app waits the **Wait before locking** time (1 to 60 seconds, 5 by default), checks again, and locks the session only if it still sees nobody and the camera image has enough light. It never unlocks the session or wakes the computer. See [Lock the screen after confirmed absence](#lock-the-screen-after-confirmed-absence).
 - **Launch at login:** off by default.
@@ -51,7 +55,7 @@ Settings has General, Keyboard, Automatic brightness, Advanced and About pages o
 
 ## Keep awake while present
 
-On macOS or Windows, in **Settings > General**, enable **Keep awake while a face is detected** (**Manter ativo enquanto um rosto for detectado** in Portuguese). This is separate from presence-based brightness protection. It keeps the camera open between scheduled checks even when **Keep camera on** is saved as off, and runs on battery, at low display brightness and without an external monitor. It does not change those saved preferences. Camera use and battery consumption can increase.
+On macOS, in **Settings > Protection**, and on Windows, in **Settings > General**, enable **Keep awake while a face is detected** (**Manter ativo enquanto um rosto for detectado** in Portuguese). This is separate from presence-based brightness protection. It keeps the camera open between scheduled checks even when **Keep camera on** is saved as off, and runs on battery, at low display brightness and without an external monitor. It does not change those saved preferences. Camera use and battery consumption can increase.
 
 While a face is detected, TelaViva makes temporary requests to keep the display and computer awake and reports activity (macOS) or sends a zero-displacement mouse move each second (Windows) to postpone automatic screensaver and locking. The first valid no-face result releases those requests immediately; the two-check confirmation for brightness protection is unchanged. Darkness, permission denial, camera failure and expired presence evidence also release them. A silent capture stall is bounded by the configured sampling interval plus 15 seconds. Detection occurs at the configured sampling interval, so leaving is not detected instantly.
 
@@ -128,7 +132,7 @@ This section applies to macOS and Windows. On macOS, the built-in screen of a Ma
 
 ### Controls
 
-- The laptop screen is listed in the popup and in **Settings > General** as **MacBook screen** on macOS and **Laptop** on Windows. It has a protection switch, a brightness slider and a **Protection brightness** slider. It has no volume control.
+- The laptop screen is listed in the popup and in Settings (**Settings > Protection** on macOS, **Settings > General** on Windows) as **MacBook screen** on macOS and **Laptop** on Windows. It has a protection switch, a brightness slider and a **Protection brightness** slider. It has no volume control.
 - The protection switch is on by default. Turn it off to exclude the screen from protection.
 - The brightness slider is locked while protection holds the screen dimmed and while the screen is unavailable. The brightness keys keep their normal macOS or Windows behavior.
 - The screen is listed only while it is available and adjustable. With the lid closed, it is hidden from the popup and from the Settings protection list, and it reappears when the lid opens. On Windows, a computer without a built-in panel that the app can adjust does not list it.
@@ -144,7 +148,7 @@ This section applies to macOS and Windows. On macOS, the built-in screen of a Ma
 
 ### Automatic brightness option
 
-- **Turn off the system's automatic brightness while this screen is protected** is off by default. On macOS it changes the setting **Automatically adjust brightness**. On Windows it changes **Change brightness automatically when lighting changes** in the active power plan, for both AC and DC power. Either way, it is not the **Automatic brightness** tab of this app. It is available only while the screen's protection switch is on.
+- **Turn off the system's automatic brightness while this screen is protected** is off by default. On macOS it changes the setting **Automatically adjust brightness**. On Windows it changes **Change brightness automatically when lighting changes** in the active power plan, for both AC and DC power. Either way, it is not the **Automatic brightness** page of this app. It is available only while the screen's protection switch is on.
 - When the option is on, the app turns the system setting off before it dims the laptop screen. It does this only when protection dims the laptop screen, not when only external monitors are dimmed. With the option off, protection never reads or changes the setting.
 - When protection ends, the app turns the setting back on, unless you turned it on during protection. That change is kept.
 - If the app quits or crashes while the screen is dimmed, the next launch restores the screen brightness and, if the app had turned the setting off, the setting.
@@ -153,7 +157,7 @@ This section applies to macOS and Windows. On macOS, the built-in screen of a Ma
 
 ### Monitored display and camera
 
-- **Monitored display**, in **Settings > General**, chooses the display whose brightness decides whether the camera runs. The default is **Automatic**, which on macOS picks the main external display, then the other external displays, then this Mac. On Windows, it picks the main external display, otherwise the laptop screen. You can also choose a specific display.
+- **Monitored display**, in **Settings > Protection** on macOS and **Settings > General** on Windows, chooses the display whose brightness decides whether the camera runs. The default is **Automatic**, which on macOS picks the main external display, then the other external displays, then this Mac. On Windows, it picks the main external display, otherwise the laptop screen. You can also choose a specific display.
 - The app remembers your choices by priority, most recent first, up to eight, like the camera choice. If the chosen display is not connected, the next remembered display that is connected is used, and then Automatic.
 - The camera follows the gate display, which is the monitored display or, when the monitored display sleeps, the next awake display. The camera runs while the gate display is above its threshold, or while any display is dimmed by presence. Absence still dims every protected screen, including the laptop screen.
 - **Check presence only above brightness** is saved for each display, from 1% to 90%. The slider edits the monitored display's value, or the global value when no display resolves. It is editable while presence protection is on. A display without its own value uses the global value, 20% by default. The camera stays off while the gate display is at or below its threshold and no display is dimmed by presence. At the 1% minimum, a display reading 0% or 1% still keeps the camera off.

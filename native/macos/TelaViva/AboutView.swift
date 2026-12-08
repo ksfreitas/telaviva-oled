@@ -1,10 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// About page: app identity, project and credits, and the on-demand update check.
+/// About page: app identity and copyright, the on-demand update check, and the third-party notices and project site.
 struct AboutView: View {
     static let projectURL = URL(string: "https://github.com/ksfreitas/telaviva-oled")!
-    static let architect = "Cássio de Freitas e Silva"
     static let productName = "TelaViva OLED"
 
     let installedVersion: String
@@ -12,25 +11,78 @@ struct AboutView: View {
     @ObservedObject var checker: UpdateChecker
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable()
-                    .frame(width: 96, height: 96)
-                    .accessibilityHidden(true)
-                Text(AboutView.productName)
-                    .font(.title2.bold())
-                Text("\(string("about.version")) \(installedVersion)")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                creditsCard
-                updatesSection
+        Form {
+            Section {
+                VStack(spacing: 6) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable()
+                        .frame(width: 96, height: 96)
+                        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                        .accessibilityHidden(true)
+                    Text(AboutView.productName)
+                        .font(.system(size: 22, weight: .bold))
+                    Text("\(string("about.version")) \(installedVersion)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Text(string("about.copyright"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             }
-            .frame(maxWidth: 480)
-            .frame(maxWidth: .infinity)
-            .padding(24)
+            Section(string("about.update.title")) {
+                HStack(alignment: .center, spacing: 12) {
+                    statusBlock
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        Button(string("about.update.checkNow")) {
+                            checker.checkNow()
+                        }
+                        .disabled(checker.state == .checking)
+                        if let url = releaseURL {
+                            Button(string("about.update.openRelease")) {
+                                _ = NSWorkspace.shared.open(url)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+            }
+            Section(string("about.section.title")) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(string("about.thirdParty.title"))
+                            .font(.system(size: 13))
+                        Text(string("about.thirdParty.detail"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button(string("about.thirdParty.licenses")) {
+                        guard let folder = licensesFolder else { return }
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    }
+                    .disabled(licensesFolder == nil)
+                }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(string("about.site.title"))
+                            .font(.system(size: 13))
+                        Text(AboutView.projectDisplay)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button(string("about.site.open")) {
+                        _ = NSWorkspace.shared.open(AboutView.projectURL)
+                    }
+                }
+            }
         }
+        .formStyle(.grouped)
+        .padding(20)
         .onAppear { checker.checkIfNeeded() }
     }
 
@@ -46,94 +98,67 @@ struct AboutView: View {
         return nil
     }
 
-    private var creditsCard: some View {
-        VStack(spacing: 12) {
-            infoRow(string("about.project")) {
-                Link(AboutView.projectURL.absoluteString, destination: AboutView.projectURL)
-            }
-            infoRow(string("about.credits.architect")) {
-                Text(AboutView.architect)
-            }
-            infoRow(string("about.credits.coder")) {
-                Text(string("about.credits.coders"))
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+    /// The project address without its scheme, for display (github.com/owner/repo).
+    private static var projectDisplay: String {
+        (AboutView.projectURL.host ?? "") + AboutView.projectURL.path
     }
 
-    /// Label on the left in secondary style, value on the right.
-    private func infoRow<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 16)
-            value()
-                .multilineTextAlignment(.trailing)
-        }
-        .accessibilityElement(children: .combine)
+    /// The bundled third-party notices folder, or nil when it is not in the app bundle.
+    private var licensesFolder: URL? {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("ThirdPartyLicenses"),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
     }
 
-    private var updatesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(string("about.update.title"))
-                .font(.headline)
-            VStack(alignment: .leading, spacing: 12) {
-                statusRow
-                HStack(spacing: 8) {
-                    Button(string("about.update.checkNow")) {
-                        checker.checkNow()
-                    }
-                    .disabled(checker.state == .checking)
-                    if let url = releaseURL {
-                        Button(string("about.update.openRelease")) {
-                            _ = NSWorkspace.shared.open(url)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    /// Time of the last settled check in the app locale, relative to today where that reads naturally; nil before any settled check.
+    private var formattedLastChecked: String? {
+        guard let date = checker.lastCheckedAt else { return nil }
+        let formatter = DateFormatter()
+        formatter.doesRelativeDateFormatting = true
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.locale = Locale(identifier: AppText.resolvedLanguage(locale))
+        return formatter.string(from: date)
     }
 
-    /// Icon (nil shows a spinner), tint and text for the current update state.
-    private var statusLine: (symbol: String?, tint: Color, text: String) {
+    /// Status dot and text for the current update state; a nil kind shows the spinner instead of a dot.
+    private var statusLine: (kind: StatusKind?, text: String) {
         switch checker.state {
         case .idle, .checking:
-            return (nil, .secondary, string("about.update.checking"))
+            return (nil, string("about.update.checking"))
         case .upToDate:
-            return ("checkmark.circle.fill", .green, string("about.update.upToDate"))
+            return (.ok, string("about.update.upToDate"))
         case .updateAvailable(let remote, _):
             let text = string("about.update.available").replacingOccurrences(of: "{version}", with: remote)
-            return ("arrow.down.circle.fill", .accentColor, text)
+            return (.ok, text)
         case .noRelease:
-            return ("info.circle", .secondary, string("about.update.noRelease"))
+            return (.neutral, string("about.update.noRelease"))
         case .rateLimited:
-            return ("exclamationmark.triangle.fill", .orange, string("about.update.rateLimited"))
+            return (.warning, string("about.update.rateLimited"))
         case .failed:
-            return ("exclamationmark.triangle", .secondary, string("about.update.failed"))
+            return (.error, string("about.update.failed"))
         }
     }
 
-    private var statusRow: some View {
+    /// The status line, plus the last-checked line once a check has settled.
+    private var statusBlock: some View {
         let line = statusLine
-        return HStack(spacing: 8) {
-            if let symbol = line.symbol {
-                Image(systemName: symbol)
-                    .foregroundStyle(line.tint)
-                    .accessibilityHidden(true)
+        return VStack(alignment: .leading, spacing: 2) {
+            if let kind = line.kind {
+                StatusLabel(kind: kind, text: line.text)
             } else {
-                ProgressView()
-                    .controlSize(.small)
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(line.text)
+                }
+                .accessibilityElement(children: .combine)
             }
-            Text(line.text)
-            Spacer(minLength: 0)
+            if let date = formattedLastChecked {
+                Text(string("about.update.lastChecked").replacingOccurrences(of: "{0}", with: date))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .accessibilityElement(children: .combine)
     }
 }

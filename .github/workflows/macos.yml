@@ -45,6 +45,12 @@ jobs:
         run: tools/tests/test-popup-layout.sh
       - name: Test settings window layout
         run: tools/tests/test-settings-window-layout.sh
+      - name: Test settings navigation
+        run: tools/tests/test-settings-navigation.sh
+      - name: Test theme helpers
+        run: tools/tests/test-theme.sh
+      - name: Test capsule slider
+        run: tools/tests/test-capsule-slider.sh
       - name: Test presence keep-awake lease and guards
         run: tools/tests/test-keep-awake.sh
       - name: Test session lock

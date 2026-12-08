@@ -486,14 +486,24 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                 self?.requestHardwareKeyPermission()
             }, ambientAvailability: ambientAvailability, inferenceReport: camera.inferenceReport, calibration: calibration,
                                             builtIn: builtInControls)
-                .fixedSettingsWindowSize()
-            let created = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowLayout.contentSize),
+                .settingsWindowFrame()
+            let created = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowLayout.defaultSize),
                                    styleMask: SettingsWindowLayout.styleMask,
                                    backing: .buffered, defer: false)
-            created.contentMinSize = SettingsWindowLayout.contentSize
-            created.contentMaxSize = SettingsWindowLayout.contentSize
+            created.contentMinSize = SettingsWindowLayout.minimumSize
             created.title = "TelaViva OLED"
-            created.contentViewController = NSHostingController(rootView: settingsView)
+            // The split view's sidebar runs under a unified toolbar, and the selected page's title becomes the
+            // window title, as in System Settings.
+            created.toolbar = NSToolbar(identifier: "TelaVivaSettings")
+            created.toolbarStyle = .unified
+            let hosting = NSHostingController(rootView: settingsView)
+            // The window owns its initial size and has no maximum; only the SwiftUI minimum (SettingsWindowLayout.minimumSize) is passed on as the window minimum.
+            hosting.sizingOptions = [.minSize]
+            hosting.sceneBridgingOptions = [.title, .toolbars]
+            created.contentViewController = hosting
+            // Assigning the controller resets the size and the minimum, so apply them again.
+            created.contentMinSize = SettingsWindowLayout.minimumSize
+            created.setContentSize(SettingsWindowLayout.defaultSize)
             created.isReleasedWhenClosed = false
             settingsCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: created, queue: .main) { [weak self] _ in
                 self?.calibration.end(.windowClosed)

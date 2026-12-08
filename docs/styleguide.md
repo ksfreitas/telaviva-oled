@@ -1,0 +1,201 @@
+# TelaViva OLED styleguide
+
+## Purpose and scope
+
+This file is the written source for the visual language of TelaViva OLED on macOS and Windows: colors, type, spacing and radii, controls, status indicators, the anatomy of the popup and the Settings window, copy and accessibility rules, and the mapping of each token to each platform. It records the design board the owner supplied on 2026-12-08. The decision is in [ADR 0046](../adr/0046-visual-language-and-styleguide.md).
+
+The sizes and colors here are the board's design targets. Where a platform draws a standard control, the platform sets its final look. Each value is either used by the code as written, or marked **design target, not applied** where the code uses the system value instead. This file covers appearance only. Behavior, settings and value ranges are in the [user guide](user-guide.md).
+
+The macOS column of the platform mapping describes the macOS implementation. The Windows column is pending for every row.
+
+## Palette
+
+The board shows dark appearance only. Use these tokens, and add a row here before a new color is used. A row marked design target, not applied records the board's value; the app uses the system color named in that row.
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| Window | `#1E1E20` | Design target, not applied. The Settings pages use the system window background. |
+| Sidebar | `#262629` | Design target, not applied. The sidebar uses the system sidebar style (`.listStyle(.sidebar)`). |
+| Card | `Color.primary.opacity(0.07)` | Fill of each popup card (`popupCardSurface()` in `MonitorPopup.swift`), with a 14 pt radius and no stroke. The board's grouped card, `rgba(255,255,255,.045)` with a 1 pt stroke of `rgba(255,255,255,.07)` and a 12 pt radius, is a design target, not applied: Settings groups use the system `Form` grouping. |
+| Divider | `rgba(255,255,255,.07)` | Design target, not applied. Dividers are the system `Divider()` and the `Form` separators. |
+| Accent | `#0A84FF` | Design target, not applied. Switches and sliders use the system accent, and so does the selected calibration point (`Color.accentColor`). |
+| Primary text | `rgba(255,255,255,.9)` | Design target, not applied. Labels use `.primary`. |
+| Secondary text | `rgba(235,235,245,.62)` | Design target, not applied. Descriptions, captions and neutral status text use `.secondary`. |
+| Positive status | `#5EC8F2` | Positive status dot (see [Status](#status)): `Theme.statusOK`, `StatusKind.ok`. |
+| Warning | system orange (`systemOrange`) | `StatusKind.warning`, drawn with `.orange`: warning dots and the orange triangle of the notices. |
+| Error | system red (`systemRed`) | `StatusKind.error`, drawn with `.red`: error dots and the rejected-write line in the popup. |
+| Circle fill | `Color.primary.opacity(0.12)` | The 26 pt display icon circle (`PopupCardIcon`) and the 28 pt refresh button. |
+| Capsule track | `Color.white.opacity(0.14)` | Track of `CapsuleSlider`. |
+| Capsule fill | `Color(white: 0.96)` | Fill of `CapsuleSlider`, at 55 % opacity while the slider is locked. |
+| Capsule symbol | `Color(white: 0.1)` | The symbol inside the left circle of `CapsuleSlider`. |
+| About icon shadow | `Color.black.opacity(0.35)` | Shadow under the 96 pt app icon on the About page (radius 8, y 4). |
+| Sidebar tile, General | `#8E8E93` | Tile fill (`SettingsTab.tileColor`, drawn with `.gradient` by `SettingsSidebarTile`) |
+| Sidebar tile, Protection | `#FF4D6A` | Tile fill (`SettingsTab.tileColor`) |
+| Sidebar tile, Keyboard | `#8E8E93` | Tile fill (`SettingsTab.tileColor`) |
+| Sidebar tile, Automatic brightness | `#FFB224` | Tile fill (`SettingsTab.tileColor`) |
+| Sidebar tile, Advanced | `#7B3FF2` | Tile fill (`SettingsTab.tileColor`) |
+| Sidebar tile, About | `#636366` | Tile fill (`SettingsTab.tileColor`) |
+| Windows slider accent | `#4CC2FF` | Slider thumb in the Windows boards only; pending |
+
+The Automatic brightness tile keeps `#FFB224`, the app icon amber; the board shows `#E39A0B`. Light appearance and Increase Contrast are not in the board, and they keep today's behavior.
+
+## Type scale
+
+SF Pro, the system font. The board mock uses Inter, but the app keeps the system font and adds no font. Values that change (numbers, percentages and durations) use tabular digits (`monospacedDigit()`). Where the code sets no size, it uses a system text style, and the platform sets that style's size.
+
+| Role | Size and weight | Notes |
+| --- | --- | --- |
+| Page title | System navigation title, shown in the window's unified toolbar | Design target, 15 pt semibold, not applied (see [Settings page anatomy](#settings-page-anatomy)) |
+| Section heading | System `Form` section header | Design target, 13 pt semibold, indented 12 pt, not applied |
+| Row title | System body style (`.body`) | |
+| Row description | System caption style (`.caption`), secondary text | Design target 11 pt, not applied |
+| Popup card name | 13 pt semibold | |
+| Popup card subtitle | System caption style (`.caption`), secondary text | Optional; shown only on a monitor that follows the MacBook screen |
+| About app name | 22 pt bold | Centered identity block |
+| About copyright line | System caption style (`.caption`) | Design target 11 pt, not applied |
+
+## Spacing and radii
+
+| Element | Value |
+| --- | --- |
+| Settings window | 900 x 720 pt by default, resizable down to 760 x 560 pt (`SettingsWindowLayout`) |
+| Settings sidebar | 240 pt wide by default, resizable 200 to 320 pt |
+| Settings title bar | Design target, 52 pt high, not applied: the page title is in the unified toolbar |
+| Section heading indent | Design target, 12 pt, not applied: the `Form` sets the indent |
+| Settings grouped card | Design target, 12 pt radius, not applied: the `Form` grouping sets the shape |
+| Popup panel | 344 pt wide (`Theme.popupWidth`). The panel is an `NSPopover` and keeps the system popover shape; the board's 18 pt radius is a design target, not applied |
+| Popup card | 14 pt radius (`Theme.cardRadius`) |
+| Popup display icon | 26 pt circle (`Theme.iconCircle`) |
+| Popup refresh button | 28 pt circle |
+| Status dot | 8 pt |
+| Hairline (card stroke and divider) | Design target, 1 pt (1 px on the board), not applied: the popup card has no stroke and the dividers are the system's |
+| Minimum hit target | Design target, 24 pt in both directions, not applied to the system mini switch. The custom controls are 28 pt high or more |
+
+## Controls
+
+The table gives the board's sizes. Where macOS draws a standard control, the system sets its final look and size, and the board's size is a design target. The custom pieces use the values in the table.
+
+| Control | Size | Drawn by |
+| --- | --- | --- |
+| Pill button | System-set; the board shows 24 pt high | System `Button` |
+| Number field with stepper and unit | Field 44 pt wide; the stepper is system-sized (the board's 16 pt is a design target, not applied) | `StepperRow` (custom), with the system `Stepper` |
+| Settings switch | System-set; the board shows 38 x 22 pt | System `Toggle` |
+| Popup mini switch | System mini size (`.controlSize(.mini)`); the board's 26 x 15 pt is a design target, not applied | System `Toggle` with `.switch` style |
+| Secondary slider | System-set; the board shows a 4 pt track and a 22 x 14 pt thumb. Protection brightness uses `.controlSize(.small)` | System `Slider` |
+| Popup capsule slider | 28 pt high | `CapsuleSlider` (custom) |
+
+Rules for the custom controls:
+
+- `StepperRow` is for bounded whole numbers. Its unit follows the number as a suffix. A valid whole number inside the range is stored as it is typed. Other text is applied on Return or when the field loses focus: a number outside the range is clamped to the nearer bound, and text that does not parse keeps the last valid value.
+- `CapsuleSlider` draws the symbol inside the left end of the track; the card shows the value at the right. A drag sets the value from the pointer position. Arrow keys and VoiceOver adjust the value by 1.
+- A locked `CapsuleSlider` is drawn at 55 % opacity, with its fill also 55 % opaque, and ignores pointer, key and VoiceOver input. The built-in screen's slider is locked while protection owns the brightness or the screen cannot take changes.
+
+## Status
+
+A status line is a dot followed by text, drawn by `StatusLabel`. The text is always present: color never carries the meaning alone, and the dot and the text form one accessibility element. A loading state has no dot; a spinner stands in for it, as on the About page while it checks.
+
+| Kind | Dot | Use when |
+| --- | --- | --- |
+| Positive | `#5EC8F2`, 8 pt (`StatusKind.ok`) | Something is confirmed: a face is detected, keep awake or keyboard routing is in use, a permission is granted, the app is up to date or an update is available, a monitor is calibrated, the inference device is in use |
+| Neutral | Secondary text color | The other states of the same line, for example no face detected, keep awake off, not granted, not calibrated or no release published |
+| Warning | System orange (`StatusKind.warning`) | The feature still works, but the user should look: a rate-limited update check, a monitor whose identity is not stable, or a chosen inference device that failed and fell back to the CPU, which shows the In use line in orange. The notices on the Advanced page keep their orange triangle. |
+| Error | System red (`StatusKind.error`) | A requested action failed; the text says what failed: a failed update check, or a rejected DDC write, shown under the popup slider |
+
+Positive replaces the green checkmark and `xmark` symbols used before. The camera dot in the popup header and on the Advanced page is positive only while the camera reports a face (`camera.presence` is `present`, through `AppText.cameraReportsFace`). Every other camera state is neutral, and the text beside the dot always shows the full camera state.
+
+## Popup anatomy
+
+The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape and material. The board's 18 pt panel radius is a design target, not applied. From top to bottom:
+
+1. **Header.** The SF Symbol `display.2`, the title "TelaViva OLED", the camera state as a status line (`StatusLabel`, one accessibility element), and a 28 pt circular refresh button with its help text, "Refresh status".
+2. **One card per display.** The built-in screen's card is listed first, when it is protectable and available. Each card has a 14 pt radius and the card fill from the palette, with no stroke. The popup shows up to three cards and scrolls beyond that. Inside a card:
+   - The name row: a 26 pt circular icon, the name (13 pt semibold) and, on an external monitor that follows the built-in screen, the subtitle "Brightness follows the MacBook screen". A followed monitor has no brightness row. The protect control, when shown, sits at the right of this row.
+   - The protect control, only when presence or screensaver protection is on: a shield glyph, the "Protect" label and the system mini switch. The board's 24 pt hit area is not applied.
+   - The brightness row: a 28 pt capsule slider with the sun symbol inside the track and the percentage at the right. External displays also have a volume row, with the speaker symbol in the same capsule. The built-in screen card has no volume row. A monitor that does not report a value shows "Brightness unavailable" or "Volume unavailable" in its place.
+   - The protection brightness row, while protection is on for that display: the caption "Protection brightness" with its value, over a small system slider from 1 to 50 %.
+   - Lines under a slider: a locked built-in slider is dimmed and followed by "Locked while the screen is protected." A monitor whose write was rejected shows "Could not apply; showing confirmed value" in red with its icon (the error kind). The built-in card shows its notice, with an orange triangle, at its foot.
+3. **Footer.** Two full-width menu-style rows: "TelaViva Settings…" with the ⌘, shortcut and the gear symbol, and "Quit TelaViva" with the ⌘Q shortcut and the power symbol.
+
+## Settings page anatomy
+
+- **Window.** 900 x 720 pt by default, resizable down to 760 x 560 pt. A sidebar on the left is 240 pt wide by default; the user can drag it between 200 and 320 pt. The window uses a unified toolbar, and the page title is the system navigation title in it, not the 52 pt title bar with 15 pt text of the board (a design target, not applied). Content that does not fit scrolls.
+- **Sidebar.** Six tiles, in this order: General, Protection, Keyboard, Automatic brightness, Advanced, About. Each tile is a 20 pt rounded square filled with its tile color from the palette, with a white SF Symbol: `gearshape.fill`, `shield.fill`, `keyboard.fill`, `sun.max.fill`, `cpu.fill` and `info.circle.fill`.
+- **Page.** A grouped `Form` (`.formStyle(.grouped)`) with 20 pt padding. Section headings and row titles use the system styles. Help that applies to a whole section goes in the section footer; help for one row is a caption under it or a tooltip.
+- **Rows.** A switch, a stepper row, a picker, a slider or a button, with a status line (`StatusLabel`) where a state is shown.
+- **Permission rows.** Each permission row shows a status line, "Granted" or "Not granted". Its request button appears only until the permission is granted. Its Open Settings button stays, and is disabled once the permission is granted.
+- **Pages.**
+  - General: the language picker (system language, English, Português) and the "Launch at login" switch.
+  - Protection: "OLED protection" (dim when no face is detected, dim while the screensaver is active), "Presence checks" (the presence threshold slider, the monitored display picker, the battery switch, and the check and return interval sliders), "Keep awake" (its switch, a status line, and the permission buttons only while permission is missing), "Lock" (the lock switch and a stepper row, 1 to 60 s) and "Monitors in protection" (a switch per monitor and, when protectable, the MacBook screen with its option and notice).
+  - Keyboard: "Keyboard controls" (the routing switch, its status line, and stepper rows for the brightness and volume key steps, 1 to 15 pt). A "Permissions" section, with Accessibility and Input Monitoring rows, appears only while routing is on.
+  - Automatic brightness: the follow switch with its help and, when unavailable, the reason. "External monitors" lists each monitor with its follow status line (Calibrated, Not calibrated and so on). A monitor that can be calibrated also shows its calibration points, with Calibrate and Remove, and an add row with a stepper row in percent. Calibration runs in a sheet with a slider.
+  - Advanced: "Camera" (the camera picker, the camera status line, the Keep camera on switch with its help and warning, and the camera help) and "Inference device" (the device picker, its help, the In use or not-decided line, and the notice when the chosen device is unavailable or failed).
+  - About: a centered identity block (the 96 pt app icon, the name in 22 pt bold, the version and the copyright line); "Updates" (a status line, "Last checked: {0}", "Check now" and, when an update is available, "Open release page"); and "About" (the rows "Third-party components" with "Licenses…" and "Project site" with "Open").
+
+## Copy rules
+
+- Use sentence case for labels, headings, buttons and status text: "Keep awake", "Automatic brightness".
+- Every string exists in en-US and pt-BR with the same meaning; the two key sets in `Localization.swift` match. The pt-BR wording from the board is used as written.
+- A button that opens a window, panel, sheet or list inside the app, or that needs more input, ends with an ellipsis (the single character …, not three dots): "TelaViva Settings…". A button that hands off to another app or to System Settings uses a plain verb without an ellipsis: "Open Settings", "Open", "Open release page". The one exception in the code is "Licenses…", which reveals the bundled notices folder in Finder and keeps its ellipsis.
+- Units follow the number as a suffix: "5 s", "10 pt", "40%".
+- Status text states the fact: "Granted", "Not granted", "Calibrated", "Last checked: {0}".
+
+Reference pairs:
+
+| en-US | pt-BR |
+| --- | --- |
+| Protect | Proteger |
+| Protection brightness | Brilho na proteção |
+| OLED protection | Proteção OLED |
+| Keep awake | Manter ativo |
+| Permissions | Permissões |
+| TelaViva Settings… | Ajustes do TelaViva… |
+| Quit TelaViva | Encerrar o TelaViva |
+| Licenses… | Licenças… |
+| Last checked: {0} | Última verificação: {0} |
+| Third-party components | Componentes de terceiros |
+| Project site | Site do projeto |
+| Locked while the screen is protected. | Bloqueado enquanto a tela está protegida. |
+| Presence checks | Verificação de presença |
+| Open release page | Abrir página da versão |
+
+## Accessibility rules
+
+- A custom control keeps the label, hint and keyboard path of the system control it replaces. The capsule slider's label names the control and its monitor (for example `Brightness, <monitor name>`), and its hint is `control.brightness.help` or `control.volume.help`. The protection brightness slider is a system slider with the hint `control.protectionBrightness.help`. The stepper row uses the row title as the label of its number field and of its stepper, and the stepper announces its value with the unit.
+- The capsule slider exposes a VoiceOver adjustable action that steps by 1.
+- The custom controls are at least 28 pt high: the capsule slider, the refresh button and the footer rows. The system mini switch is not padded to 24 pt; the board's 24 pt hit area is a design target, not applied.
+- Color is never the only signal. `StatusLabel` draws every status dot with its text, and VoiceOver reads the two as one element; the dot itself is hidden from accessibility.
+- Standard controls stay in use wherever SwiftUI or AppKit provides them. Custom drawing is the last resort.
+- Light appearance, Increase Contrast and Reduce Transparency are checked by hand on the running app. Until those checks are run and recorded, they stay pending.
+
+## Platform mapping
+
+The macOS column names the Swift types. The Windows column is pending for every row; it names the WinUI 3 controls planned for the Windows work.
+
+| Token or pattern | macOS implementation | Windows implementation |
+| --- | --- | --- |
+| Window, sidebar, card and divider | System `Form` grouping and sidebar style; popup card fill in `MonitorPopup` and `BuiltInCardView` | Pending |
+| Primary and secondary text | System label colors (`.primary`, `.secondary`) | Pending |
+| Accent | System accent on `Toggle` and `Slider`, and on the selected calibration point; the `CapsuleSlider` fill is near-white, not the accent | Pending (`ToggleSwitch`, `Slider`; slider thumb `#4CC2FF`) |
+| Positive status | `StatusDot` with `Theme.statusOK` (`#5EC8F2`), kind `StatusKind.ok` | Pending |
+| Warning and error | `StatusKind.warning` (system orange) and `StatusKind.error` (system red) | Pending |
+| Status line | `StatusLabel(kind:text:)` | Pending |
+| Type scale | System font at the sizes in this file | Pending |
+| Icons | SF Symbols | Pending (Segoe Fluent Icons) |
+| Pill button | System `Button` | Pending (`Button`) |
+| Number field with stepper | `StepperRow` (`StepperRow.swift`), using `StepperValue.clamp`, `StepperValue.parse` and `StepperValue.liveValue` | Pending (`NumberBox` with spin buttons) |
+| Settings switch | System `Toggle` | Pending (`ToggleSwitch`) |
+| Popup mini switch | System `Toggle` with `.controlSize(.mini)` | Pending (`ToggleSwitch`) |
+| Secondary slider | System `Slider` | Pending (`Slider`) |
+| Popup capsule slider | `CapsuleSlider`, with the geometry in `CapsuleSliderMath` | Pending (`Slider`) |
+| Popup footer rows | Menu-style rows in `MonitorPopup` | Pending (`Button`) |
+| Sidebar tile colors | `SettingsTab.tileColor`, drawn by `SettingsSidebarTile` | Pending |
+| Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Pending |
+| Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Pending |
+
+## How to add or change a screen
+
+1. Build the screen from the tokens and patterns in this file. Use the system control whenever one exists. A custom piece is allowed only for the ones named here: `StatusDot` and `StatusLabel`, `StepperRow`, `CapsuleSlider`, `SettingsSidebarTile`, and the popup chrome (card surface, icon circle, refresh button and footer rows).
+2. Change this file and the decision record in the same change. A new color, size or pattern gets a row in its table. A change to the decisions in [ADR 0046](../adr/0046-visual-language-and-styleguide.md) needs a new ADR.
+3. Apply the change to both platforms in the same change, with en-US and pt-BR strings and tests on each, unless the owner scopes the task to one platform. If the owner scopes it, mark the other platform's column as pending and record the handoff in the ADR.
+4. Keep the accessibility rules. Do not record a visual or VoiceOver check as done until it has been run.
+5. Update the [user guide](user-guide.md) where it describes a screen that changed, and add the change to [CHANGELOG.md](../CHANGELOG.md) under Unreleased.
