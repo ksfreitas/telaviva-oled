@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-10-30
 - Feature: brightness-slider-unavailable-after-failed-discovery-read
-- Spec: [Bug plan](../specs/brightness-slider-unavailable-after-failed-discovery-read.md)
+- Spec: [Archived spec](../specs/archived/brightness-slider-unavailable-after-failed-discovery-read/spec.md)
 
 ## Context
 
@@ -19,7 +19,7 @@ On macOS, a read that failed because the IOAV service had not been found yet was
 
 The shell retries the initial brightness read for a bounded time, and when the read succeeds it resubmits `monitor_discovered` for the same monitor id. The core already replaces a monitor on a second `monitor_discovered`, and `supported` comes from the new payload. No core, C ABI or `api.md` change is needed.
 
-- The retry runs at 2, 5, 10, 30 and 60 seconds after the failed read. That is five attempts, about 107 seconds in total. Then the shell stops and waits for the next display event.
+- The retry makes five attempts. The gaps between attempts are 2, 5, 10, 30 and 60 seconds, so the attempts land at about 2, 7, 17, 47 and 107 seconds after the failed read. Then the shell stops and waits for the next display event.
 - A monitor stays in the retry set while its initial brightness read is incomplete. This includes a read that failed because no IOAV service was found yet.
 - The attempt budget resets when no monitor has an incomplete read, and when a display event (screen change, wake or popup Refresh) starts a pass. A retry started by the timer does not reset it.
 - On success the shell logs `brightness_recovered` and submits `monitor_discovered` with the new reading. The core replaces the monitor, and the slider appears without a restart.

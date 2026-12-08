@@ -79,6 +79,8 @@ private struct SessionLockTests {
         missingSymbolCompletesUnavailableWithoutPolling()
         loadedSymbolRunsOnceAndPollingStopsWhenLocked()
         neverConfirmedCompletesNotConfirmed()
+        windowEndsOnlyWhenTheInjectedClockAdvances()
+        failedOutcomeIsNotRetriedForTheSameToken()
         print("Session lock tests passed")
     }
 
@@ -236,10 +238,12 @@ private struct SessionLockTests {
         expect(polls == 3, "polling continues through unknown answers and stops at the first lock")
     }
 
-    // (8) A session that never reports locked completes notConfirmed after confirmWithin.
+    // (8) A session that never reports locked completes notConfirmed once the injected monotonic clock
+    // passes confirmWithin. The clock advances 0.1 s per read, so the poll count is exact and no real time is needed.
     private static func neverConfirmedCompletesNotConfirmed() {
         var polls = 0
         var outcomes: [LockOutcome] = []
+        var clock: TimeInterval = 1000
         let locker = SessionLocker(
             loadSymbol: { recordLockSymbolRun },
             isLocked: {
@@ -247,14 +251,71 @@ private struct SessionLockTests {
                 return false
             },
             confirmWithin: 0.3,
-            pollInterval: 0.05
+            pollInterval: 0.001,
+            now: {
+                defer { clock += 0.1 }
+                return clock
+            }
         )
 
         locker.lockNow { outcomes.append($0) }
         waitUntil(timeout: 3) { !outcomes.isEmpty }
-        pump()
+        pump(0.05)
 
         expect(outcomes == [.notConfirmed], "a lock that never confirms completes notConfirmed")
-        expect(polls >= 2, "the lock state is polled repeatedly before giving up")
+        expect(polls == 3, "the window ends exactly when the injected clock passes confirmWithin")
+    }
+
+    // (9) The window follows only the injected monotonic clock: while it stands still the lock keeps polling
+    // however much real time passes, and it ends as soon as the clock moves past the window.
+    private static func windowEndsOnlyWhenTheInjectedClockAdvances() {
+        var polls = 0
+        var outcomes: [LockOutcome] = []
+        var clock: TimeInterval = 50
+        let locker = SessionLocker(
+            loadSymbol: { recordLockSymbolRun },
+            isLocked: {
+                polls += 1
+                return false
+            },
+            confirmWithin: 3,
+            pollInterval: 0.001,
+            now: { clock }
+        )
+
+        locker.lockNow { outcomes.append($0) }
+        pump(0.1)
+        expect(outcomes.isEmpty && polls > 5, "a stopped clock keeps the confirmation window open")
+
+        clock += 2.9
+        pump(0.05)
+        expect(outcomes.isEmpty, "the window stays open just before confirmWithin")
+
+        clock += 0.1
+        waitUntil(timeout: 3) { !outcomes.isEmpty }
+        pump(0.05)
+        expect(outcomes == [.notConfirmed], "the window ends once the clock reaches confirmWithin")
+    }
+
+    // (10) A failed outcome is not retried for the same token; only a new token locks again.
+    private static func failedOutcomeIsNotRetriedForTheSameToken() {
+        let locker = FakeLocker()
+        locker.outcome = .notConfirmed
+        let recorder = CoordinatorRecorder()
+        let coordinator = makeCoordinator(locker, recorder)
+
+        coordinator.observe(requested: true, token: 6)
+        pump()
+        coordinator.observe(requested: true, token: 6)
+        coordinator.observe(requested: true, token: 6)
+        pump()
+
+        expect(locker.calls == 1, "a failed lock is not retried for the same token")
+        expect(recorder.submissions == [Submission(token: 6, ok: false, error: "not_confirmed")],
+               "the failure of a token is submitted once")
+
+        coordinator.observe(requested: true, token: 7)
+        pump()
+        expect(locker.calls == 2, "a new token locks again after a failure")
     }
 }

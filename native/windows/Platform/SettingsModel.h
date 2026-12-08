@@ -38,7 +38,7 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings);
 
 // Clamps every value to the core's accepted range. NaN numeric values become the
 // field default; NaN screensaver targets are dropped because no default is meaningful.
-// Per-display presence thresholds clamp to 0..90 and NaN becomes the global default.
+// Per-display presence thresholds clamp to 1..90 and NaN becomes the global default.
 // Locales other than auto, en-US and pt-BR become auto. Empty or over-512-byte keys
 // are dropped. protection_disabled keeps at most 128 entries, the core's limit.
 // An inference device other than auto, cpu, ane, gpu or a gpu:vvvv:dddd:n selector

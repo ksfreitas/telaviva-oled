@@ -2,7 +2,7 @@
 
 - Status: Accepted for macOS; Windows port and hardware validation pending
 - Date: 2026-10-29
-- Feature: [Masked face detection and lock on absence](../specs/masked-face-detection-and-lock-on-absence/spec.md)
+- Feature: [Masked face detection and lock on absence](../specs/archived/masked-face-detection-and-lock-on-absence/spec.md)
 
 ## Context
 
@@ -10,7 +10,7 @@ YuNet accepts a face only at confidence 0.80. Faces behind a mask, or with a han
 
 A benchmark harness (`crates/telaviva-inference`, feature `bench`, example `occlusion_bench`) was built with 45 images from Wikimedia Commons, all CC0 or public domain: 29 with a face (8 masked, 11 hand or tissue at the mouth or nose, 10 plain, with glasses or tilted) and 16 face-free (a hand alone, a mask alone, objects, and a tarantula on a hand). The acceptance rule was fixed before the measurement (architecture.md, Decision 3).
 
-YuNet at its production threshold 0.80 reaches 14/19 occluded recall, 10/10 unoccluded, 0/16 face-free false positives, with p50 41.7 ms and 28.9 MB after load. At 0.65 it reaches 16/19 with 0/16 false positives, and three masked faces stay missed at any threshold that keeps false positives at zero. RetinaFace MobileNet0.25 at 0.50 reaches 19/19 occluded, 10/10 unoccluded and 1/16 false positives (the tarantula, 0.994; every other face-free image scores 0.39 or less), with p50 62.4 ms and 4.1 MB more memory than YuNet. The full results are in [validation/model-decision.md](../specs/masked-face-detection-and-lock-on-absence/validation/model-decision.md).
+YuNet at its production threshold 0.80 reaches 14/19 occluded recall, 10/10 unoccluded, 0/16 face-free false positives, with p50 41.7 ms and 28.9 MB after load. At 0.65 it reaches 16/19 with 0/16 false positives, and three masked faces stay missed at any threshold that keeps false positives at zero. RetinaFace MobileNet0.25 at 0.50 reaches 19/19 occluded, 10/10 unoccluded and 1/16 false positives (the tarantula, 0.994; every other face-free image scores 0.39 or less), with p50 62.4 ms and 4.1 MB more memory than YuNet. The full results are in [validation/model-decision.md](../specs/archived/masked-face-detection-and-lock-on-absence/validation/model-decision.md).
 
 ## Decision
 
@@ -35,4 +35,4 @@ The fixture set is small. It has 19 occluded faces, mostly 1918 archive and mili
 
 RetinaFace is trained on WIDER FACE (CC BY-NC-ND), the same legal caveat as YuNet. The owner decides on it. The model costs about 20 ms more CPU per sample and 4 MB more memory. Windows packaging and the DirectML check are pending, so the Windows build keeps YuNet. The macOS shell loads `face_detection_retinaface_mb025.onnx`.
 
-Implementation details and validation evidence remain in [architecture.md](../specs/masked-face-detection-and-lock-on-absence/architecture.md), [contracts.md](../specs/masked-face-detection-and-lock-on-absence/contracts.md) and [validation/model-decision.md](../specs/masked-face-detection-and-lock-on-absence/validation/model-decision.md).
+Implementation details and validation evidence remain in [architecture.md](../specs/archived/masked-face-detection-and-lock-on-absence/architecture.md), [contracts.md](../specs/archived/masked-face-detection-and-lock-on-absence/contracts.md) and [validation/model-decision.md](../specs/archived/masked-face-detection-and-lock-on-absence/validation/model-decision.md).

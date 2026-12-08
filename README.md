@@ -42,11 +42,11 @@
 | Laptop follow | MacBook | Laptop (called Notebook in Portuguese) |
 | Built-in screen protection | MacBook | Laptop (called Notebook in Portuguese) |
 
-Both apps are native shells over one shared Rust core, with face detection by the RetinaFace MobileNet0.25 model (MIT code, ONNX export by Axelera) through ONNX Runtime. The design is recorded in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the [architecture decision records](adr/).
+Both apps are native shells over one shared Rust core, with face detection through ONNX Runtime. macOS uses the RetinaFace MobileNet0.25 model (MIT code, ONNX export by Axelera); Windows still uses YuNet until its port ([ADR 0042](adr/0042-occlusion-robust-face-detection.md)). The design is recorded in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the [architecture decision records](adr/).
 
 ## Status
 
-This checkout reports application version 0.1.4 and remains under active development. The CI badges above show workflow status; hardware validation is still partial on both platforms:
+This checkout reports application version 0.1.5 and remains under active development. The CI badges above show workflow status; hardware validation is still partial on both platforms:
 
 - DDC support depends on the monitor, the port, the cable, any adapter or dock, and the graphics hardware. It is not uniform, and a passing check on one setup says nothing about another.
 - Only a small number of monitors and computers have been used for physical checks. Many checks are still pending, among them camera sharing with video calls, multi-monitor and dock setups, monitor sleep and wake, Laptop follow on real laptops, and keyboard routing on other keyboards.
@@ -144,7 +144,7 @@ After fetching the runtime, run `cargo test --workspace --all-targets --locked` 
 ## Repository layout
 
 - `crates/telaviva-core/`: shared settings, protection policy and the C ABI.
-- `crates/telaviva-inference/`: image-quality assessment and local YuNet inference.
+- `crates/telaviva-inference/`: image-quality assessment and local inference (RetinaFace on macOS, YuNet on Windows).
 - `native/macos/`: SwiftUI/AppKit shell and macOS device adapters.
 - `native/windows/`: WinUI 3 shell, the Windows platform layer and tests.
 - `include/`: C headers used by the native shells.

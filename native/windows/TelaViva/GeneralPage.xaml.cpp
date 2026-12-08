@@ -49,7 +49,7 @@ constexpr double kPresenceIntervalMin = 5.0;
 constexpr double kPresenceIntervalMax = 300.0;
 constexpr double kReturnIntervalMin = 0.25;
 constexpr double kReturnIntervalMax = 5.0;
-constexpr double kMinBrightnessMin = 0.0;
+constexpr double kMinBrightnessMin = 1.0;
 constexpr double kMinBrightnessMax = 90.0;
 
 // One second in 100 ns ticks, the unit of TimeSpan.

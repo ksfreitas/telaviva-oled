@@ -24,12 +24,10 @@ final class MacDDCController {
     private var connectionGenerations: [String: UInt64] = [:]
     private var lastReportedDisplayStates: [String: ReportedDisplayState] = [:]
     private var incompleteBrightnessAtDiscovery = Set<String>()
-    // Bounded retry schedule for monitors whose initial brightness read failed.
+    // Bounded retry schedule and scheduling decision for monitors whose initial brightness read failed.
     private var brightnessRecovery = BrightnessRecoveryPolicy()
-    // True while one brightness recovery retry is queued on `queue`.
-    private var recoveryTimerPending = false
-    // True once the retry budget is spent, so brightness_recovery_gave_up logs once per budget.
-    private var brightnessRecoveryGaveUp = false
+    // The single queued retry; cancelled whenever the budget is reset so a reset never waits for it.
+    private var recoveryWorkItem: DispatchWorkItem?
     private var latestSnapshotRevision: UInt64?
     private var latestMonitors: [String: CoreMonitor] = [:]
     private var stopped = false
@@ -92,7 +90,7 @@ final class MacDDCController {
                 let brightness = self.readVCP(transport: transport, code: 0x10)
                 let volume = self.readVCP(transport: transport, code: 0x62)
                 return [
-                    "id": "\(transport.vendor)-\(transport.product)-\(transport.serial)-\(transport.edidUUID ?? "unknown")-\(transport.uuid)-\(transport.location)",
+                    "id": MonitorIdentity.id(vendor: transport.vendor, product: transport.product, serial: transport.serial, displayUUID: transport.uuid),
                     "name": self.displayName(adapterPath: transport.location) ?? "External display",
                     "vendor": transport.vendor, "product": transport.product, "serial": transport.serial,
                     "identity_stable": transport.identityIsStable,
@@ -111,6 +109,8 @@ final class MacDDCController {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopped = true
+            self.recoveryWorkItem?.cancel()
+            self.recoveryWorkItem = nil
             for transport in self.displays.values {
                 if let service = transport.service { Unmanaged<AnyObject>.fromOpaque(service).release() }
             }
@@ -173,8 +173,7 @@ final class MacDDCController {
     private func enumerate() {
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
-            self.brightnessRecovery.reset()
-            self.brightnessRecoveryGaveUp = false
+            self.resetBrightnessRecoveryBudget()
             self.discoverDisplays(recoverInitialBrightness: true)
         }
     }
@@ -197,11 +196,23 @@ final class MacDDCController {
         var count: UInt32 = 0
         guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else {
             probeReport = ["online_display_count": count, "external_display_count": 0, "discovered_monitor_count": 0, "ioav_transport_count": 0, "displays": []]
+            // Forget every monitor so a replug is discovered again and sends monitor_discovered.
+            for transport in displays.values {
+                if let service = transport.service { Unmanaged<AnyObject>.fromOpaque(service).release() }
+            }
+            displays.removeAll()
+            incompleteBrightnessAtDiscovery.removeAll()
+            staleServiceKeys.removeAll()
             publishDisconnectedDisplays([])
+            publishHardwareKeyDisplays()
+            scheduleBrightnessRecoveryIfNeeded()
             return
         }
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return }
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else {
+            scheduleBrightnessRecoveryIfNeeded()
+            return
+        }
 
         var next: [String: DisplayTransport] = [:]
         var collisions = Set<String>()
@@ -224,7 +235,7 @@ final class MacDDCController {
             let vendor = CGDisplayVendorNumber(displayID)
             let product = CGDisplayModelNumber(displayID)
             let serial = CGDisplaySerialNumber(displayID)
-            let key = "\(vendor)-\(product)-\(serial)-\(edidUUID ?? "unknown")-\(uuid)-\(location)"
+            let key = MonitorIdentity.id(vendor: vendor, product: product, serial: serial, displayUUID: uuid)
             let stable = info?.location != nil && !(info?.location?.isEmpty ?? true)
             diagnosticRows.append(["display_id": displayID, "connector": connector, "name": info?.name ?? "External display",
                                    "uuid": uuid, "location": location, "adapter_found": adapterFound,
@@ -262,9 +273,16 @@ final class MacDDCController {
             // Keep the existing IOAV object when this is the same monitor and
             // connection; routine display refreshes must not reset ownership.
             if let prior {
-                // Routine refreshes keep the existing IOAV object unless an attempt marked it stale.
-                let replaceStale = staleServiceKeys.contains(key) && transport.service != nil
+                // Routine refreshes keep the existing IOAV object unless an attempt marked it stale or the
+                // monitor moved to another connector (the id survives that, the cached service does not).
+                let movedConnector = transport.service != nil &&
+                    (transport.location != prior.location ||
+                     (prior.service != nil && transport.chipAddress != prior.chipAddress))
+                let replaceStale = (staleServiceKeys.contains(key) && transport.service != nil) || movedConnector
                 staleServiceKeys.remove(key)
+                if movedConnector {
+                    DiagnosticLog.ddc("service_replaced_after_move monitor=\(DiagnosticLog.shortId(key))")
+                }
                 if replaceStale {
                     if let oldService = prior.service, oldService != transport.service {
                         Unmanaged<AnyObject>.fromOpaque(oldService).release()
@@ -330,8 +348,7 @@ final class MacDDCController {
     private func refreshDisplayStates() {
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
-            self.brightnessRecovery.reset()
-            self.brightnessRecoveryGaveUp = false
+            self.resetBrightnessRecoveryBudget()
             self.discoverDisplays(recoverInitialBrightness: true)
         }
     }
@@ -364,28 +381,34 @@ final class MacDDCController {
 
     /// Retries the initial brightness read of monitors that failed it, on a bounded schedule.
     private func scheduleBrightnessRecoveryIfNeeded() {
-        if incompleteBrightnessAtDiscovery.isEmpty {
-            brightnessRecovery.reset()
-            brightnessRecoveryGaveUp = false
-            return
-        }
-        guard !recoveryTimerPending, !stopped else { return }
-        guard let delay = brightnessRecovery.nextDelay() else {
-            if !brightnessRecoveryGaveUp {
-                brightnessRecoveryGaveUp = true
-                DiagnosticLog.ddc("brightness_recovery_gave_up monitors=\(incompleteBrightnessAtDiscovery.count)")
+        guard !stopped else { return }
+        switch brightnessRecovery.plan(hasIncomplete: !incompleteBrightnessAtDiscovery.isEmpty) {
+        case .idle:
+            recoveryWorkItem?.cancel()
+            recoveryWorkItem = nil
+        case .unchanged:
+            break
+        case .gaveUp:
+            DiagnosticLog.ddc("brightness_recovery_gave_up monitors=\(incompleteBrightnessAtDiscovery.count)")
+        case let .schedule(delay, attempt):
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.recoveryWorkItem = nil
+                self.brightnessRecovery.timerFired()
+                guard !self.stopped else { return }
+                DiagnosticLog.ddc("brightness_recovery_attempt n=\(attempt) after=\(delay)s")
+                self.discoverDisplays(recoverInitialBrightness: true)
             }
-            return
+            recoveryWorkItem = item
+            queue.asyncAfter(deadline: .now() + delay, execute: item)
         }
-        recoveryTimerPending = true
-        let attempt = brightnessRecovery.attempt
-        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self else { return }
-            self.recoveryTimerPending = false
-            guard !self.stopped else { return }
-            DiagnosticLog.ddc("brightness_recovery_attempt n=\(attempt) after=\(delay)s")
-            self.discoverDisplays(recoverInitialBrightness: true)
-        }
+    }
+
+    /// Restores the retry budget and drops the queued retry, so the next pass schedules a fresh one immediately.
+    private func resetBrightnessRecoveryBudget() {
+        brightnessRecovery.reset()
+        recoveryWorkItem?.cancel()
+        recoveryWorkItem = nil
     }
 
     private func reportDisplayState(_ monitorID: String, state: String) {

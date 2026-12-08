@@ -5,6 +5,7 @@
 ### Fixed
 
 - Fix the brightness slider staying unavailable on macOS when a monitor was not answering DDC at discovery; the app retries for about two minutes. Windows is pending.
+- macOS: a monitor keeps its calibration and per-monitor settings after lock, wake and reconnect; the monitor id no longer contains the connector location or the EDID UUID. Calibrations and per-monitor settings saved before this change are not carried over and need one new calibration. Hardware checks are pending.
 
 ## 0.1.5 - 2026-10-29
 

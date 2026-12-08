@@ -102,6 +102,7 @@ pub(crate) fn decode_retinaface(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::iou;
 
     /// Anchors in the 640x640 model output: 80x80x2 + 40x40x2 + 20x20x2.
     const ANCHORS: usize = 16800;
@@ -183,9 +184,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_only_candidates_at_or_above_the_confidence_threshold() {
-        let (loc, conf) = model_output(&[(100, 0.9)]);
-        let boxes = decode_retinaface(&loc, &conf, 0.5, 0.4);
+    fn keeps_a_candidate_whose_score_equals_the_threshold_and_drops_the_one_below() {
+        // The decoder skips a score only when it is strictly below the threshold.
+        let just_below = f32::from_bits(0.9_f32.to_bits() - 1);
+        let (loc, conf) = model_output(&[(100, 0.9), (5000, just_below)]);
+        let boxes = decode_retinaface(&loc, &conf, 0.9, 0.4);
         assert_eq!(boxes.len(), 1);
         let detection = boxes[0];
         // Boxes are stored as top-left corner plus size, so compare the centre.
@@ -196,7 +199,7 @@ mod tests {
             detection.h,
         ];
         assert_approx4(centre_size, prior_pixels(100), 1e-3);
-        approx(detection.score, 0.9, 1e-6);
+        assert_eq!(detection.score, 0.9);
     }
 
     #[test]
@@ -218,5 +221,51 @@ mod tests {
     fn ignores_non_finite_face_scores() {
         let (loc, conf) = model_output(&[(100, f32::NAN), (101, f32::INFINITY)]);
         assert!(decode_retinaface(&loc, &conf, 0.5, 0.4).is_empty());
+    }
+
+    #[test]
+    fn nms_keeps_a_candidate_whose_iou_equals_the_threshold() {
+        // Suppression needs an IoU strictly above `nms_iou`; an equal IoU survives.
+        let (loc, conf) = model_output(&[(100, 0.9), (101, 0.8)]);
+        let both = decode_retinaface(&loc, &conf, 0.5, 1.0);
+        assert_eq!(both.len(), 2);
+        let overlap = iou(both[0], both[1]);
+        assert!(overlap > 0.0);
+        assert_eq!(decode_retinaface(&loc, &conf, 0.5, overlap).len(), 2);
+        let below = f32::from_bits(overlap.to_bits() - 1);
+        assert_eq!(decode_retinaface(&loc, &conf, 0.5, below).len(), 1);
+    }
+
+    #[test]
+    fn wrong_buffer_lengths_return_nothing() {
+        let (loc, conf) = model_output(&[(100, 0.9)]);
+        assert_eq!(decode_retinaface(&loc, &conf, 0.5, 0.4).len(), 1);
+        assert!(decode_retinaface(&loc[..loc.len() - 1], &conf, 0.5, 0.4).is_empty());
+        assert!(decode_retinaface(&loc, &conf[..conf.len() - 1], 0.5, 0.4).is_empty());
+        let mut long_loc = loc.clone();
+        long_loc.push(0.0);
+        assert!(decode_retinaface(&long_loc, &conf, 0.5, 0.4).is_empty());
+        let mut long_conf = conf.clone();
+        long_conf.push(0.0);
+        assert!(decode_retinaface(&loc, &long_conf, 0.5, 0.4).is_empty());
+        assert!(decode_retinaface(&[], &[], 0.5, 0.4).is_empty());
+    }
+
+    #[test]
+    fn nan_box_offset_is_skipped() {
+        // A NaN offset makes the decoded box non-finite, so that anchor is dropped while the
+        // other candidate survives.
+        let (mut loc, conf) = model_output(&[(100, 0.9), (5000, 0.9)]);
+        loc[100 * 4 + 2] = f32::NAN;
+        let boxes = decode_retinaface(&loc, &conf, 0.5, 0.4);
+        assert_eq!(boxes.len(), 1);
+        let detection = boxes[0];
+        let centre_size = [
+            detection.x + detection.w / 2.0,
+            detection.y + detection.h / 2.0,
+            detection.w,
+            detection.h,
+        ];
+        assert_approx4(centre_size, prior_pixels(5000), 1e-3);
     }
 }

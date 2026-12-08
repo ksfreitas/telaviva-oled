@@ -1070,15 +1070,27 @@ impl Core {
             .get("ok")
             .and_then(Value::as_bool)
             .ok_or("ok must be boolean")?;
+        // The validated error code goes to the diagnostic as a short token without identifiers.
+        let mut code = String::new();
         if let Some(error) = v.get("error") {
             let error = error.as_str().ok_or("error must be string")?;
             if error.chars().count() > 64 {
                 return Err("error must be at most 64 characters".into());
             }
+            code = error
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .collect();
         }
         if self.lock.result(token, ok) {
-            self.diagnostics
-                .push(if ok { "lock_ok" } else { "lock_failed" }, None, "");
+            if ok {
+                self.diagnostics.push("lock_ok", None, "");
+            } else if code.is_empty() {
+                self.diagnostics.push("lock_failed", None, "");
+            } else {
+                self.diagnostics
+                    .push("lock_failed", None, &format!("error={code}"));
+            }
             self.reconcile_camera();
         }
         Ok(())

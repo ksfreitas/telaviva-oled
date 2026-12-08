@@ -823,10 +823,19 @@ private struct CoreBridgeTests {
         let command = CoreBridge.lockResultCommand(token: 3, ok: false, error: "not_confirmed")
         let text = String(data: try! JSONSerialization.data(withJSONObject: command), encoding: .utf8)!
         expect(bridge.submitJSON(text), "a lock result is accepted by the core")
+        expect(bridge.submitLockResult(token: 3, ok: true, error: nil),
+               "submitLockResult reports the core's acceptance")
+        // No request is pending, so the results change nothing; neither a failed nor a locked stage appears.
+        let settled = waitUntil { bridge.snapshot.lock == nil || bridge.snapshot.lock?.stage == "idle" }
+        expect(settled, "a lock result without a pending request leaves the lock stage idle")
+        expect(bridge.snapshot.lock?.requested != true && bridge.snapshot.lock?.token == nil,
+               "a lock result without a pending request does not open a request")
 
         var shutdownFinished = false
         bridge.beginShutdown { shutdownFinished = true }
         expect(waitUntil { shutdownFinished }, "shutdown completes before the temporary directory is removed")
+        expect(!bridge.submitLockResult(token: 3, ok: true, error: nil),
+               "a lock result after shutdown is rejected and reported to the caller")
     }
 
     private static func updateCheckerUsesRealCore() {

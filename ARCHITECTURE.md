@@ -110,7 +110,7 @@ The original [feature specification](specs/archived/external-monitor-control-and
 
 ### Current implementation details
 
-- Policy/settings/ABI live in the core crate. The originally proposed separate Rust adapter and worker modules were not built, except the controls handle in `crates/telaviva-core/src/controls/` (see the [Controls handle](#controls-handle) section), which runs manual controls, the hardware-key policy and DDC dispatch on both Windows and macOS. The inference crate contains YuNet preprocessing and execution.
+- Policy/settings/ABI live in the core crate. The originally proposed separate Rust adapter and worker modules were not built, except the controls handle in `crates/telaviva-core/src/controls/` (see the [Controls handle](#controls-handle) section), which runs manual controls, the hardware-key policy and DDC dispatch on both Windows and macOS. The inference crate contains YuNet preprocessing and execution, and the `retinaface` module for the RetinaFace model that macOS uses ([ADR 0042](adr/0042-occlusion-robust-face-detection.md)); Windows still uses YuNet.
 - Presence sampling accepts 5–300 seconds (default 10); return sampling accepts 0.25–5 seconds (default 0.5; 1 before 2026-10-29). Older valid schema-1 interval values are clamped on load without discarding other preferences.
 - Normal checks capture a single frame. Return checks retain the camera session across deadlines, including the 5-second return interval; unused frames are discarded and inference remains limited to the chosen cadence. Disabled, suspended and shutdown states stop acquisition. Low-light recovery samples light every 10 seconds.
 - The camera snapshot separates operational status from presentation status: `display_status` carries language-neutral codes such as `checking`, `ready`, `insufficient_light`, `error` and the `suspended_*` reasons, and each native shell maps them to its own localized text ([ADR 0015](adr/0015-native-shells-own-ui-strings.md)). Successful fresh observations update operational readiness.
@@ -169,7 +169,7 @@ Nothing in this section is verified on hardware. The following remain unverified
 
 - the built-in brightness setter and the automatic-brightness setter on the private backend;
 - the brightness-change callback, which the polling design does not use;
-- monitor ID stability across ports and docks;
+- monitor ID stability across ports, docks, lock and wake (implemented in [ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md), hardware check pending);
 - NSPopover content sizing for the measured popup height;
 - behavior on a Mac without a built-in display;
 - lid-closed behavior;
@@ -272,7 +272,11 @@ Status: the Windows code is in the repository and covered by automated tests. Wi
 - [ADR-0032](adr/0032-reopen-ddc-ports-after-topology-change.md): Reopen DDC ports after a topology change or a failed attempt instead of keeping the first transport, without reporting the monitor to the core again (Accepted)
 - [ADR-0033](adr/0033-wait-for-ddc-readiness-after-wake.md): Wait up to 30 s for DDC to answer after a display wakes, retrying transient failures every 2 s without using up the per-primitive attempts, in the shared controls dispatcher (Accepted)
 - [ADR-0034](adr/0034-local-diagnostic-logs.md): Keep always-on local diagnostic logs of brightness decisions and DDC attempts, with monitors as hashed ids, through a bounded core ring drained by `tv_diagnostics_drain`, the macOS unified log and a rotating Windows file (Accepted)
+- [ADR-0041](adr/0041-lock-session-on-confirmed-absence.md): Opt-in lock of the session after a confirmed absence; implemented on macOS, Windows implementation and hardware checks pending (Accepted for macOS)
+- [ADR-0042](adr/0042-occlusion-robust-face-detection.md): Occlusion-robust face detection with the RetinaFace MobileNet0.25 model on macOS; Windows port and hardware validation pending (Accepted for macOS)
+- [ADR-0043](adr/0043-windows-laptop-display-parity.md): Windows parity for the laptop display protection; the owner marked the hardware rows, with no observed values recorded (Accepted)
 - [ADR-0044](adr/0044-retry-failed-initial-brightness-read.md): Retry a failed initial brightness read of a monitor on a bounded schedule (2, 5, 10, 30 and 60 s) and resubmit the discovery when it succeeds; implemented on macOS, Windows pending (Accepted)
+- [ADR-0045](adr/0045-macos-monitor-id-without-connector-path.md): macOS monitor identity without the connector location or the EDID UUID; implemented on macOS, hardware check pending (Accepted)
 
 ## About screen and update check — 2026-10-17
 
@@ -412,7 +416,7 @@ When the app owns the brightness of an external monitor and the device holds a v
 
 The entries are runtime only and are never persisted. External monitors have no on-disk record, so a quit before the monitor returns loses the dim, and the next launch adopts the dimmed reading. Shutdown discards every entry, so quitting never restores a parked dim. At most 16 entries are kept; when a new entry would exceed the cap, the first id in key order is dropped, not the oldest. An entry lasts until a stable, supported discovery of its id, shutdown, or eviction. A resumed monitor starts with no presence reason, so if the user is still away it dims again after two absent checks. No line is logged when parking, and `monitor_discovered` logs the device reading as both raw and baseline before the resume.
 
-On macOS the monitor id includes the port's IORegistry location, which contains a `dispextN@...` segment, so a monitor moved to another port or dock has another id and is not restored. Whether the location also changes after sleep is not verified. Windows ids are EDID based and do not include a port.
+On macOS the monitor id is built from the vendor, product, serial and display UUID only, without the port's IORegistry location or the EDID UUID ([ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md)). So a monitor moved to another port or dock, or reconnected after lock or wake, keeps its id and is restored. The hardware check for this is pending. Windows ids are EDID based and do not include a port.
 
 Manual brightness and volume values are stored as whole raw units. The slider percent is mapped to the device raw range, rounded to a whole unit and clamped, so the desired value and the baseline are whole numbers. Before this, a fractional baseline such as 45.1513 never matched the whole number that a DDC monitor reports, and the core re-read and re-wrote the monitor about every second (4753 cycles in three hours in the owner's log).
 
@@ -458,6 +462,14 @@ The shared core owns current-generation positive evidence and a monotonic lease 
 The owner approved manual-action precedence, release on unavailable detection, and release on the first valid absent observation. Native request success does not establish suppression of every screensaver/security policy. macOS posting permissions, session/saver guard limitations, manual-saver preservation, actual OS idle deadlines and Windows build/hardware results are tracked explicitly in the [validation report](specs/archived/keep-awake-with-presence/validation.md). The application version is 0.1.4. Release publication is separate from the version metadata update.
 
 See [ADR 0040](adr/0040-presence-driven-idle-inhibition.md), the [specification](specs/archived/keep-awake-with-presence/spec.md), [architecture](specs/archived/keep-awake-with-presence/architecture.md), [contracts](specs/archived/keep-awake-with-presence/contracts.md) and [implementation plan](specs/archived/keep-awake-with-presence/plan.md).
+
+## Lock on absence — 2026-10-29
+
+The opt-in `lock_on_absence` setting, off by default, locks the session after a confirmed absence. When an absent sample has dimmed a display, the core arms a lock stage. If a later absent sample arrives at least `lock_delay_s` seconds after arming (1 to 60 seconds, 5 by default), with sufficient light and the camera in face mode, the core requests the lock once per token. The shell locks the session, confirms it within 3 seconds and reports the result through `lock_result`. A failed lock keeps the display dimmed and is not retried in the same absence episode. Insufficient light, a present sample or an unavailable camera returns the stage to idle, so no lock is requested in unfavorable light. The core makes no OS calls, the application never unlocks the session, and the camera is suspended while the session is locked.
+
+The macOS lock uses a private system symbol that a future macOS release may remove; if it does, no lock is performed and a diagnostic line is written. The lock is implemented on macOS. The Windows implementation is pending: its `LockWorkStation` path is planned and does not exist yet. Hardware checks are pending on both platforms.
+
+See [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [API contract](api.md) for the settings, the `lock` snapshot block and the `lock_result` command.
 
 ## windows-laptop-parity — 2026-10-29
 

@@ -41,3 +41,7 @@ The three undecided items above stay open. `scripts\build-windows.ps1 -NoZip` pa
 - Hardware keys do not touch the built-in panel.
 
 Implementation tracking is in the [archived plan](../specs/archived/windows-laptop-parity/plan.md), and the contracts it relies on are in [api.md](../api.md#laptop-display-protection).
+
+## Amendment 2026-12-07: presence threshold floor
+
+The presence threshold floor is 1 percent (1 to 90) on both platforms, per display and global. The Windows shell now matches the core, so the statement in the Decision that the threshold goes down to 0 and the range is 0 to 90 is superseded. The core's floor became 1 percent in the 0.1.5 release (see its changelog entry, dated 2026-10-29); a stored 0 is raised to 1 on load.

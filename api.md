@@ -439,7 +439,7 @@ The command contract is unchanged, and the behavior below is runtime only: nothi
 - At most 16 parked entries. When a new entry would exceed the cap, the first id in key order is dropped, not the oldest.
 - An entry lasts until a stable, supported discovery of its id, shutdown, or eviction. `tv_shutdown` discards every entry, so a parked dim is never restored on quit. A quit before the monitor returns loses the dim, and the next launch adopts the dimmed reading.
 - A resumed monitor starts with no presence reason. If the user is still away, it dims again after two absent checks.
-- On macOS the monitor id includes the port's IORegistry location, so a monitor on another port or dock has another id and is not restored.
+- On macOS the monitor id is vendor, product, serial and display UUID, without the connector location or the EDID UUID ([ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md)), so a monitor on another port or dock keeps its id and is restored. Hardware check pending.
 
 ### Whole-unit manual values
 
@@ -464,7 +464,7 @@ Native drivers mirror the remaining lease with independent monotonic expiry and 
 
 ## lock-on-absence — 2026-10-29
 
-The opt-in lock after confirmed absence adds two settings, a snapshot `lock` block and one command. The core decides when a lock is due; the shell performs the lock, confirms it and reports the result. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/masked-face-detection-and-lock-on-absence/contracts.md). The macOS implementation is in the working tree. The Windows implementation is pending, and no hardware acceptance is claimed on either platform.
+The opt-in lock after confirmed absence adds two settings, a snapshot `lock` block and one command. The core decides when a lock is due; the shell performs the lock, confirms it and reports the result. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/archived/masked-face-detection-and-lock-on-absence/contracts.md). Implemented on macOS. The Windows implementation is pending, and no hardware acceptance is claimed on either platform.
 
 ### Settings `lock_on_absence` and `lock_delay_s`
 

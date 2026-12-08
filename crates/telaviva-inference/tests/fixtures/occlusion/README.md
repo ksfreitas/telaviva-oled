@@ -43,9 +43,9 @@ Update this section as images are collected, listing the categories or occlusion
 ## How to run
 
 ```bash
-cargo run -p telaviva-inference --features bench --example occlusion_bench -- --model <path> --family <yunet> [--runtime <libonnxruntime path>]
+cargo run -p telaviva-inference --features bench --example occlusion_bench -- --model <path> --family <yunet|retinaface> [--runtime <libonnxruntime path>]
 ```
 
 - `--model <path>`: the detector model file to benchmark.
-- `--family <yunet>`: the detector family, which selects the pre- and post-processing. Only `yunet` is available for now.
+- `--family <yunet|retinaface>`: the detector family, which selects the pre- and post-processing. `yunet` is the default; `retinaface` selects the RetinaFace processing.
 - `--runtime <libonnxruntime path>`: optional path to the ONNX Runtime library, if it is not found by default.

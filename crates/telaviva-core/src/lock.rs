@@ -13,9 +13,11 @@ pub struct LockFacts {
 pub enum LockStage {
     Idle,
     Armed { since_ms: u64 },
-    Requested { token: u64 },
+    // seen_inactive: the session went inactive while the request was waiting for its result.
+    Requested { token: u64, seen_inactive: bool },
     Locked { token: u64, seen_inactive: bool },
-    Failed { token: u64 },
+    // seen_inactive: the session went inactive after the report, so a late success is accepted.
+    Failed { token: u64, seen_inactive: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,9 +60,9 @@ impl LockState {
 
     pub fn token(&self) -> Option<u64> {
         match self.stage {
-            LockStage::Requested { token }
+            LockStage::Requested { token, .. }
             | LockStage::Locked { token, .. }
-            | LockStage::Failed { token } => Some(token),
+            | LockStage::Failed { token, .. } => Some(token),
             LockStage::Idle | LockStage::Armed { .. } => None,
         }
     }
@@ -76,13 +78,37 @@ impl LockState {
         let c = condition(facts);
         self.stage = match before {
             LockStage::Idle => LockStage::Idle,
-            LockStage::Armed { .. } | LockStage::Requested { .. } | LockStage::Failed { .. } => {
+            LockStage::Armed { .. } => {
                 if c {
                     before
                 } else {
                     LockStage::Idle
                 }
             }
+            // A request or a failed report survives the session going inactive, because the lock
+            // result can arrive after the session state change (or, for Failed, late). It ends
+            // when the option or the dim goes away, when the camera loses the face while the
+            // session is active, or when the session is active again after having been inactive.
+            LockStage::Requested {
+                token,
+                seen_inactive,
+            } => match pending_seen(facts, seen_inactive) {
+                Some(seen_inactive) => LockStage::Requested {
+                    token,
+                    seen_inactive,
+                },
+                None => LockStage::Idle,
+            },
+            LockStage::Failed {
+                token,
+                seen_inactive,
+            } => match pending_seen(facts, seen_inactive) {
+                Some(seen_inactive) => LockStage::Failed {
+                    token,
+                    seen_inactive,
+                },
+                None => LockStage::Idle,
+            },
             LockStage::Locked {
                 token,
                 seen_inactive,
@@ -118,7 +144,10 @@ impl LockState {
             {
                 let token = self.next_token;
                 self.next_token += 1;
-                LockStage::Requested { token }
+                LockStage::Requested {
+                    token,
+                    seen_inactive: false,
+                }
             }
             other => other,
         };
@@ -129,14 +158,32 @@ impl LockState {
     pub fn result(&mut self, token: u64, ok: bool) -> bool {
         let stage = self.stage;
         match stage {
-            LockStage::Requested { token: current } if current == token => {
+            LockStage::Requested {
+                token: current,
+                seen_inactive,
+            } if current == token => {
                 self.stage = if ok {
                     LockStage::Locked {
                         token,
-                        seen_inactive: false,
+                        seen_inactive,
                     }
                 } else {
-                    LockStage::Failed { token }
+                    LockStage::Failed {
+                        token,
+                        seen_inactive,
+                    }
+                };
+                true
+            }
+            // A lock that landed after the shell reported it as not confirmed: the session is now
+            // inactive, so the earlier failure was premature. A late failure changes nothing.
+            LockStage::Failed {
+                token: current,
+                seen_inactive: true,
+            } if current == token && ok => {
+                self.stage = LockStage::Locked {
+                    token,
+                    seen_inactive: true,
                 };
                 true
             }
@@ -149,6 +196,21 @@ impl LockState {
 // sees a face in an active session.
 fn condition(facts: LockFacts) -> bool {
     facts.enabled && facts.dimmed && facts.session_active && facts.camera_face
+}
+
+// Shared rule of Requested and Failed. Returns the updated seen_inactive while the stage stays,
+// or None when it returns to Idle. The face part applies only while the session is active, and
+// an active session after an inactive one ends the stage.
+fn pending_seen(facts: LockFacts, seen_inactive: bool) -> Option<bool> {
+    let seen_inactive = seen_inactive || !facts.session_active;
+    let stays = facts.enabled
+        && facts.dimmed
+        && if facts.session_active {
+            !seen_inactive && facts.camera_face
+        } else {
+            true
+        };
+    stays.then_some(seen_inactive)
 }
 
 // True once the confirming sample is at least delay_ms after the arming sample.
@@ -241,7 +303,13 @@ mod tests {
     fn requests_exactly_at_delay_with_increasing_tokens() {
         let on = all_on();
         let mut s = requested(on);
-        assert_eq!(s.stage(), LockStage::Requested { token: 1 });
+        assert_eq!(
+            s.stage(),
+            LockStage::Requested {
+                token: 1,
+                seen_inactive: false
+            }
+        );
         assert!(s.requested());
         assert_eq!(s.token(), Some(1));
 
@@ -253,7 +321,13 @@ mod tests {
         assert!(s.observe_absent(8000, 5000, on));
         assert!(!s.observe_absent(12999, 5000, on));
         assert!(s.observe_absent(13000, 5000, on));
-        assert_eq!(s.stage(), LockStage::Requested { token: 2 });
+        assert_eq!(
+            s.stage(),
+            LockStage::Requested {
+                token: 2,
+                seen_inactive: false
+            }
+        );
     }
 
     #[test]
@@ -277,6 +351,10 @@ mod tests {
             assert!(s.sync(off));
             assert_eq!(s.stage(), LockStage::Idle);
 
+            // An inactive session alone keeps Requested and Failed (see the tests below).
+            if !off.session_active {
+                continue;
+            }
             let mut s = requested(all_on());
             assert!(s.sync(off));
             assert_eq!(s.stage(), LockStage::Idle);
@@ -285,6 +363,92 @@ mod tests {
             assert!(s.sync(off));
             assert_eq!(s.stage(), LockStage::Idle);
         }
+    }
+
+    fn inactive() -> LockFacts {
+        let mut f = all_on();
+        f.session_active = false;
+        f
+    }
+
+    #[test]
+    fn requested_survives_an_inactive_session_and_accepts_the_result() {
+        let mut s = requested(all_on());
+        s.sync(inactive());
+        assert_eq!(
+            s.stage(),
+            LockStage::Requested {
+                token: 1,
+                seen_inactive: true
+            }
+        );
+        // The camera also loses the face once the session is inactive; the request stays.
+        let mut inactive_no_face = inactive();
+        inactive_no_face.camera_face = false;
+        s.sync(inactive_no_face);
+        assert_eq!(s.name(), "requested");
+        assert!(s.result(1, true));
+        assert_eq!(s.name(), "locked");
+        assert!(s.holds_camera(false));
+    }
+
+    #[test]
+    fn requested_after_inactive_returns_to_idle_when_session_is_active_again() {
+        let mut s = requested(all_on());
+        s.sync(inactive());
+        assert!(s.sync(all_on()));
+        assert_eq!(s.stage(), LockStage::Idle);
+    }
+
+    #[test]
+    fn requested_and_failed_after_inactive_end_when_option_or_dim_goes() {
+        let mut off = inactive();
+        off.enabled = false;
+        let mut undimmed = inactive();
+        undimmed.dimmed = false;
+        for facts in [off, undimmed] {
+            let mut s = requested(all_on());
+            s.sync(inactive());
+            assert!(s.sync(facts));
+            assert_eq!(s.stage(), LockStage::Idle);
+
+            let mut s = failed(all_on());
+            s.sync(inactive());
+            assert!(s.sync(facts));
+            assert_eq!(s.stage(), LockStage::Idle);
+        }
+    }
+
+    #[test]
+    fn late_success_moves_failed_to_locked_only_when_the_session_went_inactive() {
+        let mut s = failed(all_on());
+        // Still active: a success for a Failed stage is ignored.
+        assert!(!s.result(1, true));
+        assert_eq!(s.name(), "failed");
+
+        s.sync(inactive());
+        // A late failure and a wrong token change nothing.
+        assert!(!s.result(1, false));
+        assert!(!s.result(2, true));
+        assert_eq!(s.name(), "failed");
+        assert!(s.result(1, true));
+        assert_eq!(
+            s.stage(),
+            LockStage::Locked {
+                token: 1,
+                seen_inactive: true
+            }
+        );
+        assert!(s.holds_camera(false));
+    }
+
+    #[test]
+    fn failed_after_inactive_returns_to_idle_when_session_is_active_again() {
+        let mut s = failed(all_on());
+        s.sync(inactive());
+        assert!(s.sync(all_on()));
+        assert_eq!(s.stage(), LockStage::Idle);
+        assert!(!s.result(1, true));
     }
 
     #[test]
@@ -351,7 +515,13 @@ mod tests {
 
         let mut s = requested(on);
         assert!(s.result(1, false));
-        assert_eq!(s.stage(), LockStage::Failed { token: 1 });
+        assert_eq!(
+            s.stage(),
+            LockStage::Failed {
+                token: 1,
+                seen_inactive: false
+            }
+        );
     }
 
     #[test]
@@ -360,7 +530,13 @@ mod tests {
         let mut s = requested(on);
         assert!(!s.result(2, true));
         assert!(!s.result(2, false));
-        assert_eq!(s.stage(), LockStage::Requested { token: 1 });
+        assert_eq!(
+            s.stage(),
+            LockStage::Requested {
+                token: 1,
+                seen_inactive: false
+            }
+        );
 
         let mut s = LockState::new();
         assert!(!s.result(1, true));
@@ -376,7 +552,13 @@ mod tests {
 
         let mut s = failed(on);
         assert!(!s.result(1, true));
-        assert_eq!(s.stage(), LockStage::Failed { token: 1 });
+        assert_eq!(
+            s.stage(),
+            LockStage::Failed {
+                token: 1,
+                seen_inactive: false
+            }
+        );
     }
 
     #[test]
@@ -399,12 +581,24 @@ mod tests {
         let mut s = failed(on);
         assert!(!s.observe_absent(10_000, 5000, on));
         assert!(!s.observe_absent(20_000, 5000, on));
-        assert_eq!(s.stage(), LockStage::Failed { token: 1 });
+        assert_eq!(
+            s.stage(),
+            LockStage::Failed {
+                token: 1,
+                seen_inactive: false
+            }
+        );
 
         assert!(s.observe_absent(30_000, 5000, no_face));
         assert_eq!(s.name(), "idle");
         assert!(s.observe_absent(31_000, 5000, on));
         assert!(s.observe_absent(36_000, 5000, on));
-        assert_eq!(s.stage(), LockStage::Requested { token: 2 });
+        assert_eq!(
+            s.stage(),
+            LockStage::Requested {
+                token: 2,
+                seen_inactive: false
+            }
+        );
     }
 }

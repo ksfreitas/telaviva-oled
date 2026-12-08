@@ -240,11 +240,18 @@ final class CoreBridge: ObservableObject {
     }
 
     /// Reports the outcome of a lock request. `error` is sent only when it is set.
-    func submitLockResult(token: UInt64, ok: Bool, error: String?) {
+    /// Returns whether the core accepted the result; a rejection (for example after shutdown) is logged.
+    @discardableResult
+    func submitLockResult(token: UInt64, ok: Bool, error: String?) -> Bool {
         let command = CoreBridge.lockResultCommand(token: token, ok: ok, error: error)
         guard let data = try? JSONSerialization.data(withJSONObject: command),
-              let text = String(data: data, encoding: .utf8) else { return }
-        submitJSON(text)
+              let text = String(data: data, encoding: .utf8) else {
+            DiagnosticLog.session("lock_result_rejected reason=encode")
+            return false
+        }
+        let accepted = submitJSON(text)
+        if !accepted { DiagnosticLog.session("lock_result_rejected") }
+        return accepted
     }
 
     /// The `lock_result` command body. Pure, so the shape can be checked without a running core.

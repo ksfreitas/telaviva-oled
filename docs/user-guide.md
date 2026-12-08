@@ -181,7 +181,7 @@ On a laptop whose built-in display has adjustable brightness, **Settings > Autom
 - Following pauses while the lid is closed or the built-in screen is off. During the pause the popup shows the brightness slider again, the brightness keys (with keyboard routing enabled) control the external monitor again, and the monitors keep their last brightness.
 - Following also pauses while protection dims the laptop screen. The dimmed level is never used as a follow input, so the monitors keep their brightness. Following resumes with a fresh reading after the laptop screen is restored.
 - When the lid opens or the screen turns on, following resumes by itself and sets each calibrated monitor to the current laptop level, replacing any manual change made during the pause.
-- Calibration is saved per monitor ID, kept for disconnected monitors and reused when the same monitor ID returns. The protection switch, the presence threshold, the protection brightness and the monitored-display choice follow the monitor ID too. On macOS the ID is tied to the port, so the same monitor on a different port or dock may need recalibration and may come back as a new display. Whether the ID also changes after sleep is not verified.
+- Calibration is saved per monitor ID, kept for disconnected monitors and reused when the same monitor ID returns. The protection switch, the presence threshold, the protection brightness and the monitored-display choice follow the monitor ID too. On macOS the ID does not depend on the port, so a calibration follows the monitor across ports, docks, lock and wake; this is not yet verified on hardware.
 - On a computer without a built-in display with adjustable brightness, such as a desktop or a Mac mini, the switch stays disabled and explains why.
 
 ### Platform notes
@@ -244,7 +244,7 @@ On Windows, DirectML is supplied by Windows and is not bundled with the app. If 
 - Windows support is Windows 11 x64 only. Windows 10 and ARM64 are not supported yet.
 - The laptop screen features, including the automatic brightness option and the monitored display, are not verified on hardware yet on either platform: the macOS hardware checks and the Windows laptop checks are not yet recorded.
 - DDC support depends on the monitor, the port, the cable, any adapter or dock, and the graphics hardware. It is connection-specific and not uniform, including on Apple Silicon.
-- Per-display settings and the reconnect restore follow the monitor's ID. On macOS the ID includes the port location, so a monitor on another port or dock is treated as a new display: its settings return to defaults, a protection switch you turned off turns back on, and a brightness dimmed by protection stays at the dimmed level instead of being restored.
+- Per-display settings and the reconnect restore follow the monitor's ID. On macOS the ID does not include the port, so the same monitor on another port or dock keeps its settings and its protection restore; this is not yet verified on hardware.
 - Setting brightness to zero does not guarantee that an OLED panel turns completely off, and it does not prevent all burn-in.
 - The macOS private APIs for the built-in brightness and the system's automatic brightness are not verified on hardware. See [Laptop screen protection](#laptop-screen-protection).
 - On a laptop with no external monitor, the camera runs for the laptop screen, subject to battery suspension and the brightness threshold.

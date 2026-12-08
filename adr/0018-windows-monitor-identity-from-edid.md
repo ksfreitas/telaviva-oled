@@ -7,7 +7,7 @@
 
 ## Context
 
-The macOS monitor id embeds the connector location, so per-monitor curves are orphaned on a port change. Guessing between identical monitors could write to the wrong panel. [ADR 0008](0008-core-owned-ambient-follow-and-per-monitor-protection.md) records the macOS id behavior, and [ADR 0013](0013-user-managed-calibration-points.md) stores calibration points under the monitor id.
+The macOS monitor id embeds the connector location, so per-monitor curves are orphaned on a port change. Guessing between identical monitors could write to the wrong panel. [ADR 0008](0008-core-owned-ambient-follow-and-per-monitor-protection.md) records the macOS id behavior, and [ADR 0013](0013-user-managed-calibration-points.md) stores calibration points under the monitor id. Superseded for macOS on 2026-12-07 by [ADR 0045](0045-macos-monitor-id-without-connector-path.md): the macOS id no longer embeds the connector location.
 
 ## Decision
 

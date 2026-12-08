@@ -81,6 +81,8 @@ jobs:
         run: tools/tests/test-branding-assets.sh
       - name: Test diagnostic log
         run: tools/tests/test-diagnostic-log.sh
+      - name: Test monitor identity
+        run: tools/tests/test-monitor-identity.sh
       - name: Install Rust tools and arm64 target
         run: |
           rustup toolchain install stable --profile minimal
@@ -95,6 +97,10 @@ jobs:
         run: tools/tests/test-controls-bridge.sh
       - name: Fetch pinned Apple Silicon ONNX Runtime
         run: tools/inference/fetch-macos-runtime.sh
+      - name: Test RetinaFace occlusion fixtures
+        env:
+          TELAVIVA_REQUIRE_RUNTIME: "1"
+        run: cargo +stable test -p telaviva-inference --features bench --test occlusion_fixtures --locked
       - name: Package native macOS app
         run: |
           TELAVIVA_CORE_LIB="$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release/libtelaviva_core.a" \
