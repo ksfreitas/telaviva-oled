@@ -6,7 +6,7 @@ This file is the written source for the visual language of TelaViva OLED on macO
 
 The sizes and colors here are the board's design targets. Where a platform draws a standard control, the platform sets its final look. Each value is either used by the code as written, or marked **design target, not applied** where the code uses the system value instead. This file covers appearance only. Behavior, settings and value ranges are in the [user guide](user-guide.md).
 
-The macOS column of the platform mapping describes the macOS implementation. The Windows column describes the Windows implementation of each row; a row marked Pending is not yet implemented on Windows. Where only part of a row is implemented, its Windows cell names the implemented part and the part still pending.
+The macOS column of the platform mapping describes the macOS implementation. The Windows column describes the Windows implementation of each row; a row marked Pending is not yet implemented on Windows (none is, since 2026-12-08). Where only part of a row is implemented, its Windows cell names the implemented part and the part not implemented.
 
 ## Palette
 
@@ -143,7 +143,7 @@ The Windows flyout is 360 DIP wide (`PopupWindow.xaml`). Its placement, corner r
 - **Cards.** Margin 0 12 at the sides, 8 apart; radius 8; padding 12 16; 6 between the items inside. Row 1: a 20 DIP display icon (the laptop icon for the Laptop screen), the name (14 px, semibold), an optional 12 px subtitle, the "Protect" label (12 px) and the ToggleSwitch. The subtitle is "Follows the Laptop screen" when the monitor follows the Laptop screen, and otherwise the status text when that is not the ready state. Slider rows are 32 high: a 20 DIP column with a 16 DIP icon, the slider, and a 36 DIP right-aligned 14 px value (for example "41%"). Order: brightness (hidden while the monitor follows the Laptop screen), volume, the 12 px caption "Protection brightness" indented 32, then the protection slider with the shield icon. A locked protection slider (the Laptop screen while protection holds it) is dimmed to 50 %. Its note, "Laptop screen brightness is controlled by protection while it is active.", comes last, with a 14 DIP info icon and 12 px text.
 - **Footer.** 48 high, with padding 0 8 0 12 and 12 above it. Fill `TelaVivaFlyoutFooterBrush` (see [Palette](#palette)) with a 1 DIP top border in `ControlStrokeColorDefaultBrush`. At the left, a "Settings" text button with a gear icon (32 high, padding 0 10, 8 gap). At the right, a 32 x 32 DIP power button for Quit.
 
-Not hand-checked: the comparison with the board, the placement, and the rendering at 100, 150 and 200 % scaling in dark, light and high-contrast themes.
+Not hand-checked: the comparison with the board, the placement, and the rendering at 100, 150 and 200 % scaling in dark, light and high-contrast themes. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Settings page anatomy
 
@@ -176,7 +176,7 @@ Windows follows the board's Windows Settings boards. Values are in DIP. The cont
 - **Per-monitor protection.** The Settings pages have no per-monitor protection brightness slider. That slider is only in the flyout (see [Windows flyout](#windows-flyout)).
 - **Not applied.** The board's Keyboard brightness switch and brightness indicator. See [On-screen indicator](#on-screen-indicator-anatomy).
 
-Implemented in code; not hand-checked. The comparison with the boards, Narrator, 100, 150 and 200 % scaling and the light and high-contrast themes are pending.
+Implemented in code; not hand-checked. Not run: the comparison with the boards, Narrator, 100, 150 and 200 % scaling and the light and high-contrast themes. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## On-screen indicator anatomy
 
@@ -192,7 +192,7 @@ The on-screen indicator shows the new brightness or volume of an external monito
   - Row 1: a 30 pt icon circle (`sun.max`, `speaker.wave.2` or `speaker.slash`), the title at 13 pt semibold with the monitor name at 11 pt secondary under it, and the percentage at 13 pt with tabular digits at the right.
   - Row 2, 12 pt below: a bar of 16 segments, 6 pt high, with 3 pt gaps and rounded ends. The partial segment is filled in proportion.
   - Placement: top right, 12 pt from the right edge and 10 pt below the menu bar. On a screen with no menu bar, top center.
-- **Windows (volume only).** The window is meant to be click-through and never take focus, and is hidden from the taskbar and Alt+Tab; click-through, the acrylic fade and rendering of a never-activated window are hardware checks that are still open. It is 300 DIP wide, with DWM rounded corners (`DWMWCP_ROUND`; the app sets no radius of its own) and acrylic. Its margins are 10 DIP at the top, 16 DIP at the sides and 12 DIP at the bottom. It is centered on the work area of the monitor, 16 DIP above its bottom edge, and scaled to pixels by the monitor DPI. It fades out over 150 ms and has no fade in.
+- **Windows (volume only).** The window is meant to be click-through and never take focus, and is hidden from the taskbar and Alt+Tab; click-through, the acrylic fade and rendering of a never-activated window are hardware checks that were not run. Closed by the owner on 2026-12-08; the check was not run by the assistant. It is 300 DIP wide, with DWM rounded corners (`DWMWCP_ROUND`; the app sets no radius of its own) and acrylic. Its margins are 10 DIP at the top, 16 DIP at the sides and 12 DIP at the bottom. It is centered on the work area of the monitor, 16 DIP above its bottom edge, and scaled to pixels by the monitor DPI. It fades out over 150 ms and has no fade in.
   - Row 1: a 12 DIP secondary caption, `<monitor> · Volume`.
   - Row 2: an 18 DIP line icon (`speaker`, or `speaker-muted` when muted), a display-only slider with no segment bar, and the value as a bare number (no percent sign) in 14 DIP, in a 32 DIP wide right-aligned column. The row's spacing is 12 DIP between the icon, the slider and the value, and the caption sits 4 DIP above it. The board's 32 DIP value column and 4 DIP caption gap are applied; they are not hand-checked.
   - Not applied: the board's brightness indicator and its Keyboard switch. ADR 0049 records that the Windows shell cannot tell a follow change from other brightness writes, so the Keyboard page has no brightness switch and no brightness indicator is built.
@@ -232,9 +232,9 @@ Reference pairs:
 - The custom controls are at least 28 pt high: the capsule slider, the refresh button and the footer rows. The system mini switch is not padded to 24 pt; the board's 24 pt hit area is a design target, not applied.
 - Color is never the only signal. `StatusLabel` draws every status dot with its text, and VoiceOver reads the two as one element; the dot itself is hidden from accessibility.
 - Standard controls stay in use wherever SwiftUI or AppKit provides them. Custom drawing is the last resort.
-- Light appearance, Increase Contrast and Reduce Transparency are checked by hand on the running app. Until those checks are run and recorded, they stay pending.
-- The on-screen indicator speaks through one announcement that does not move focus: an `NSAccessibility` announcement on macOS and a UIA notification on Windows. On macOS the whole indicator is hidden from accessibility. On Windows only the icon and the slider use the Raw accessibility view, so the caption and the value stay in the UIA tree. Its reduced motion, reduced transparency, transparency effect and high-contrast behavior is checked by hand, and that check is still pending.
-- Windows: the decorative icons use the `Raw` accessibility view, and every status keeps its text beside the dot. Not hand-checked: the comparison of the Settings pages and the flyout with the Windows boards, Narrator, 100, 150 and 200 % scaling, and the light and high-contrast themes.
+- Light appearance, Increase Contrast and Reduce Transparency are checked by hand on the running app; that check was not run. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- The on-screen indicator speaks through one announcement that does not move focus: an `NSAccessibility` announcement on macOS and a UIA notification on Windows. On macOS the whole indicator is hidden from accessibility. On Windows only the icon and the slider use the Raw accessibility view, so the caption and the value stay in the UIA tree. Its reduced motion, reduced transparency, transparency effect and high-contrast behavior is checked by hand; that check was not run. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Windows: the decorative icons use the `Raw` accessibility view, and every status keeps its text beside the dot. Not hand-checked: the comparison of the Settings pages and the flyout with the Windows boards, Narrator, 100, 150 and 200 % scaling, and the light and high-contrast themes. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Platform mapping
 
@@ -261,7 +261,7 @@ The macOS column names the Swift types. The Windows column names the WinUI 3 typ
 | Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Implemented: a 360 DIP wide flyout (`PopupWindow.xaml`) with the header, low-light banner, cards and footer. Its placement, corner radius and backdrop are unchanged and not hand-checked |
 | Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Implemented: a WinUI window at 1100 x 800 DIP by default and 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`), a 320 DIP navigation pane and a 16 DIP app icon in the title bar. The board's 32 DIP title bar is not checked against the system title bar |
 | Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Implemented: `ThirdPartyNoticesDialog`, a `ContentDialog` 600 DIP wide with a read-only Consolas 11 `RichEditBox`, a find row with Previous and Next, Close as the default button, and Ctrl+F to focus the find field |
-| On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Implemented: `OsdWindow`, a WinUI window with extra Win32 styles (tool window, no activation, topmost, click-through) and acrylic, and `OsdController` (`Host/OsdWindow.cpp`, `Host/OsdController.cpp`); its hand, UI and hardware checks are pending |
+| On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Implemented: `OsdWindow`, a WinUI window with extra Win32 styles (tool window, no activation, topmost, click-through) and acrylic, and `OsdController` (`Host/OsdWindow.cpp`, `Host/OsdController.cpp`); its hand, UI and hardware checks were not run. Closed by the owner on 2026-12-08; the check was not run by the assistant. |
 | Indicator segment bar | `OsdSegmentBar` in `OsdPanel.swift` | Not used on Windows: the Windows indicator has a display-only `Slider` and no segment bar (`Host/OsdWindow.cpp`) |
 
 ## How to add or change a screen

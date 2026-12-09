@@ -1,4 +1,4 @@
-# Chore: Third-party notices dialog on Windows (done on macOS and Windows; Windows hand check pending)
+# Chore: Third-party notices dialog on Windows (done on macOS and Windows; Windows hand check closed by the owner on 2026-12-08, not run by the assistant)
 
 ## Chore Description
 
@@ -6,7 +6,7 @@ On macOS, the About page has a "Third-party components" row with a **Licenses…
 
 Windows has **no** such row today. The Windows About page (`native/windows/TelaViva/AboutPage.xaml.cpp`) shows the version, a "Project" link, the credits and the update card, and nothing opens a licenses folder or shows any notice. The licenses do ship: `build-app.ps1` copies the repository `licenses\` tree and `LICENSE` into `licenses\` next to `TelaViva.exe`, and the installer copies it to `%LOCALAPPDATA%\Programs\TelaVivaOLED\licenses\`. A user cannot reach them from the app. So on Windows this is a new feature, not a fix.
 
-The owner scoped the macOS change to macOS (AGENTS.md allows this when the owner scopes a task to one platform) and will do Windows later. This plan records what macOS does so that Windows gets equivalent behavior. The Windows tasks below were done on 2026-12-08; only the hand check (1.7) stays open (see Implementation Status).
+The owner scoped the macOS change to macOS (AGENTS.md allows this when the owner scopes a task to one platform) and left Windows for later. This plan records what macOS does so that Windows gets equivalent behavior. The Windows tasks below were done on 2026-12-08; only the hand check (1.7) is closed (see Implementation Status). Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 What the macOS implementation does (the reference; read these files first):
 
@@ -21,7 +21,7 @@ What the macOS implementation does (the reference; read these files first):
 - `AboutView.swift`: the "Licenses…" button opens the sheet; accessibility hint `about.thirdParty.hint`.
 - `Localization.swift`: `about.thirdParty.title`, `.detail`, `.licenses`, `.intro`, `.hint`, `.close`, `.missing`, `.loading` in en-US and pt-BR (the last five were added with the sheet).
 - Tests: `native/macos/Tests/ThirdPartyNoticesTests.swift` (176 lines, 10 cases: documented order, exact header, excluded `windows/` and nested licenses, hidden and non-UTF-8 files, empty and blank files, trimming and section spacing, missing folder, empty folder, bundle without the folder, resources folder reached through a symlink) and `tools/tests/test-third-party-notices.sh`, run by `.github/workflows/macos.yml`.
-- Docs: `docs/styleguide.md` (About anatomy, the copy rule for "Licenses…", the "Notices sheet" row of the platform mapping table, whose Windows column says "Pending"), `docs/user-guide.md:35`, `CHANGELOG.md` 0.1.6 "Fixed", `ARCHITECTURE.md`, ADR 0046.
+- Docs: `docs/styleguide.md` (About anatomy, the copy rule for "Licenses…", the "Notices sheet" row of the platform mapping table, whose Windows column was filled in on 2026-12-08), `docs/user-guide.md:35`, `CHANGELOG.md` 0.1.6 "Fixed", `ARCHITECTURE.md`, ADR 0046.
 
 What differs on Windows (found by reading the repository, not assumed):
 
@@ -40,7 +40,7 @@ What differs on Windows (found by reading the repository, not assumed):
 - `native/windows/Platform/AppPaths.h` and `.cpp`: **read first.** `AppPaths` has a `defaultRoot()`; confirm whether it is the data root and not the install folder, and how the other Platform code finds the executable folder (`GetModuleFileNameW`), before choosing how to find `licenses\`. Do not invent a location.
 - `native/windows/Tests/update_checker.cpp` and `keep_awake.cpp`, `TestHarness.h`, `TestMain.cpp`: how a UI-free test is written with the custom harness (`TEST(name)`, `CHECK`, `CHECK_EQ`; `tests.exe <substring>` runs a subset, `--list` lists).
 - `packaging/windows/build-app.ps1`, `Install-TelaVivaOLED.ps1`, `README.md`: confirm the `licenses\` layout the dialog reads (no change expected).
-- `docs/styleguide.md` (About anatomy line ~132, copy rule ~138, "Notices sheet" row ~194 with Windows "Pending"; read the Windows tokens before choosing brushes and sizes), `docs/user-guide.md:35`, `CHANGELOG.md`, `ARCHITECTURE.md`, `adr/0046-visual-language-and-styleguide.md`: documentation to update when the Windows part is done.
+- `docs/styleguide.md` (About anatomy line ~132, copy rule ~138, "Notices sheet" row ~194 (its Windows column was filled in on 2026-12-08); read the Windows tokens before choosing brushes and sizes), `docs/user-guide.md:35`, `CHANGELOG.md`, `ARCHITECTURE.md`, `adr/0046-visual-language-and-styleguide.md`: documentation, updated on 2026-12-08 with the Windows part.
 - `.github/workflows/windows.yml` (lines 193-216 build and run `tests.exe`): no change expected; the new test file is built and run by the existing steps.
 
 ### New Files
@@ -114,7 +114,7 @@ Run in `native\windows` or from the repository root on Windows (not buildable on
 
 ## Clarification Needed
 
-1. **Text control.** A `RichEditBox` (read-only) handles a large text better than a `TextBox` and supports `ITextRange.FindText`, so it is the default. If it is too slow or too heavy for about 750 KB on the owner's hardware, the fallback is a virtualized `ListView` with one section per item (selection then works within one section). Default: `RichEditBox`; measure the first open and the memory on a real machine before accepting it.
+1. **Text control.** A `RichEditBox` (read-only) handles a large text better than a `TextBox` and supports `ITextRange.FindText`, so it is the default. If it is too slow or too heavy for about 750 KB on the owner's hardware, the fallback is a virtualized `ListView` with one section per item (selection then works within one section). Default: `RichEditBox`; measure the first open and the memory on a real machine before accepting it. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 2. **Find.** WinUI has no find bar, so Windows needs its own find row (task 3). Default: include it, because the rule is equivalent behavior. If the owner prefers a smaller first version, ship the dialog without it and keep the item open.
 3. **What to include.** Default: everything in `licenses\`, with no exclusions. That includes `RETINAFACE-LICENSE`, for the RetinaFace model the Windows package ships, and `YUNET-LICENSE`, which still ships although YuNet is only the benchmark baseline. Alternative: leave `YUNET-LICENSE` out in the Windows build script. This is a packaging decision, not part of the dialog.
 4. **Byte order mark.** Default: strip a UTF-8 BOM from a notice file so it does not show as a stray character; macOS has no such case in the current files, so this is a guard, not a measured need.
@@ -123,14 +123,14 @@ Run in `native\windows` or from the repository root on Windows (not buildable on
 ## Implementation Status
 
 - [x] macOS: the sheet, the loader, tests and documentation are done in the working tree (uncommitted when this plan was written).
-- [ ] 1. Windows: open. The Windows work was done on 2026-12-08 (items 1.1 to 1.6); only the hand check (1.7) is open. Open checks:
+- [x] 1. Windows: closed. The Windows work was done on 2026-12-08 (items 1.1 to 1.6); only the hand check (1.7) was left and is closed. Closed by the owner on 2026-12-08; the check was not run by the assistant. Checks:
   - [x] 1.1 `Platform/ThirdPartyNotices.{h,cpp}`: the builder and `load()`, following the rules in task 2. Done 2026-12-08 on Windows: a UTF-8 BOM is stripped; no folder is excluded, so the whole `licenses\` tree is read (Clarification 3 and 4).
   - [x] 1.2 `TelaViva/ThirdPartyNoticesDialog.{xaml,xaml.h,xaml.cpp}`, added to `TelaViva.vcxproj`: the dialog of task 3 with loading, missing and text states, and the find row. Done 2026-12-08 on Windows: the dialog is in `TelaViva.vcxproj`; the text control is `RichEditBox` and the find row is included (Clarification 1 and 2).
   - [x] 1.3 `AboutPage.xaml.cpp`: the "Third-party components" row with "Licenses…" and its accessibility name and hint. Done 2026-12-08 on Windows: the row is on the About page, with the name and hint on the button; the button opens the dialog.
   - [x] 1.4 Both `Resources.resw` files: the `about.thirdParty.*` keys and the find strings; `strings_keys.cpp` still passes. Done 2026-12-08 on Windows: the keys and find strings are in both files; `tests.exe` passes, including `strings_keys.cpp`.
   - [x] 1.5 `Tests/third_party_notices.cpp` with the cases of task 6. Done 2026-12-08 on Windows: 13 tests; `tests.exe` passes. The real-tree case expects `licenses/DEPENDENCIES.md` first, not `licenses/LICENSE`, because the repository's `licenses\` folder has no `LICENSE` (the package copy adds it).
   - [x] 1.6 Documentation of task 7: `docs/styleguide.md` (Windows column of "Notices sheet"), `docs/user-guide.md`, `CHANGELOG.md`, `ARCHITECTURE.md`, ADR 0046. Done 2026-12-08 on Windows: the documentation of task 7.
-  - [ ] 1.7 Hand check on Windows 11: the About page and the dialog in both themes and both languages, keyboard only, Narrator, an unzipped package and an installed copy, and a folder with no `licenses\`. Not run: the Release build of the Windows solution and `tests.exe` pass, but no visual, Narrator or installed-package check was run.
+  - [x] 1.7 Hand check on Windows 11: the About page and the dialog in both themes and both languages, keyboard only, Narrator, an unzipped package and an installed copy, and a folder with no `licenses\`. Not run: the Release build of the Windows solution and `tests.exe` pass, but no visual, Narrator or installed-package check was run. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Notes
 

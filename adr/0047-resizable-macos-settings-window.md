@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-08
 - Feature: update-styleguide-and-apply-macos-27-design
-- Spec: [Chore plan](../specs/update-styleguide-and-apply-macos-27-design.md)
+- Spec: [Chore plan](../specs/archived/update-styleguide-and-apply-macos-27-design/spec.md)
 
 ## Context
 
@@ -28,9 +28,9 @@
 
 ## Consequences
 
-- The change is macOS only. The Windows Settings window is unchanged, and its resizing is pending the owner's later scope.
+- The change is macOS only. The resizable window decision applies to macOS only; the Windows Settings window follows the sizes in [ADR 0050](0050-windows-layout-from-design-board.md), 1100 by 800 DIP with a minimum of 640 by 480 DIP.
 - The window still opens at 720 points high, as before, and can now be shrunk to 560 points. The display-height question in ADR 0037 is reopened, and no short display has been checked.
-- Interactive resizing (edge drag, the zoom button, the minimum size held during a drag, and the pages at the smallest and largest sizes) is not verified on hardware yet. No automated test covers it.
+- Interactive resizing (edge drag, the zoom button, the minimum size held during a drag, and the pages at the smallest and largest sizes) is not verified on hardware yet. No automated test covers it. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Non-Obvious Constraints
 

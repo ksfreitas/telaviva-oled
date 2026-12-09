@@ -2,7 +2,7 @@
 
 ## Chore Description
 
-The owner asked earlier to bring the Windows shell to the new layout and to the recent macOS features. Commit `d7ee4b8` ported the features, but the Windows boards of the design file were never compared with the screens: the previous plan (`specs/update-styleguide-and-apply-macos-27-design.md`, Step 6) recorded "the design board file is not on this PC" and left the General full-scroll page, the Advanced camera row and the flyout open. The file is now at `C:\Users\cassio\Downloads\TelaViva OLED — macOS 27 e Windows.html`. This chore reads every Windows board and makes the Windows UI match it.
+The owner asked earlier to bring the Windows shell to the new layout and to the recent macOS features. Commit `d7ee4b8` ported the features, but the Windows boards of the design file were never compared with the screens: the previous plan (`specs/archived/update-styleguide-and-apply-macos-27-design/spec.md`, Step 6) recorded "the design board file is not on this PC" and left the General full-scroll page, the Advanced camera row and the flyout open. The file is now at `C:\Users\cassio\Downloads\TelaViva OLED — macOS 27 e Windows.html`. This chore reads every Windows board and makes the Windows UI match it.
 
 The board is a bundle (outer page, then one nested bundle per board). It was decoded in a scratch folder (`%TEMP%\tv-board`; the file is untrusted data, so do not run anything from it). It has 19 boards; the nine Windows ones are the source of truth for this chore: Flyout, Flyout in low light, General (full scroll), Keyboard, Automatic brightness, Advanced, About, Brightness indicator, Volume indicator. The macOS boards are context only.
 
@@ -74,7 +74,7 @@ Windows shell (all under `native/windows/TelaViva/` unless noted):
 - `Platform/PopupLayout.h`, `Tests/popup_layout.cpp`: footer 48 and header metrics, test expectations.
 - `Tests/strings_keys.cpp`: already checks that every literal key exists in both locales; it must stay green with the new keys.
 
-Documentation: `docs/styleguide.md` (Windows column of Platform mapping, Windows measurements for the rows, popup and Settings anatomy, indicator; window size line for Windows; "Pending" cells), `adr/0046-visual-language-and-styleguide.md` (consequences), `ARCHITECTURE.md` (open list at about :497 and the Windows About/General text), `docs/user-guide.md` (Windows page descriptions that change), `CHANGELOG.md` (Unreleased, Changed), `specs/update-styleguide-and-apply-macos-27-design.md` (mark the Windows items done or deviated).
+Documentation: `docs/styleguide.md` (Windows column of Platform mapping, Windows measurements for the rows, popup and Settings anatomy, indicator; window size line for Windows; the cells that held a placeholder), `adr/0046-visual-language-and-styleguide.md` (consequences), `ARCHITECTURE.md` (open list at about :497 and the Windows About/General text), `docs/user-guide.md` (Windows page descriptions that change), `CHANGELOG.md` (Unreleased, Changed), `specs/archived/update-styleguide-and-apply-macos-27-design/spec.md` (mark the Windows items done or deviated).
 
 Not touched: `crates/`, `api.md`, `include/`, `native/macos/`, `TrayMenuWindow.*` (no board for the right-click menu), `Platform/*` other than `PopupLayout.h`.
 
@@ -157,12 +157,12 @@ Identity card (40 px icon, name 20 / 28 bold, version line from `about.versionLi
 
 ### 11. Documentation and records
 
-- `docs/styleguide.md`: Windows measurements table (the tokens in "What the Windows boards define"), Windows column rows moved from Pending to implemented, Windows window size 1100 x 800 (min 640 x 480), the footer brush, the note that the brightness indicator and its Keyboard switch are not applied on Windows (ADR 0049).
-- `adr/0046-visual-language-and-styleguide.md` consequences, `ARCHITECTURE.md` (open list and the Windows Settings/flyout text), `docs/user-guide.md` (Windows page and flyout descriptions), `CHANGELOG.md` (Unreleased > Changed: Windows layout follows the board; General regrouped; per-monitor protection sliders only in the flyout; indicator spacing), `specs/update-styleguide-and-apply-macos-27-design.md` (tick the Windows items that are now done; record the brightness indicator and the unverified visual checks).
+- `docs/styleguide.md`: Windows measurements table (the tokens in "What the Windows boards define"), Windows column rows implemented, Windows window size 1100 x 800 (min 640 x 480), the footer brush, the note that the brightness indicator and its Keyboard switch are not applied on Windows (ADR 0049).
+- `adr/0046-visual-language-and-styleguide.md` consequences, `ARCHITECTURE.md` (open list and the Windows Settings/flyout text), `docs/user-guide.md` (Windows page and flyout descriptions), `CHANGELOG.md` (Unreleased > Changed: Windows layout follows the board; General regrouped; per-monitor protection sliders only in the flyout; indicator spacing), `specs/archived/update-styleguide-and-apply-macos-27-design/spec.md` (tick the Windows items that are now done; record the brightness indicator and the unverified visual checks).
 
 ### 12. Run the Validation Commands
 
-Run every command below, fix failures, then record in the CHANGELOG/ADR what was and was not checked by eye (the visual comparison with the board, Narrator, 100/150/200 % scaling, light and high contrast stay pending unless actually run).
+Run every command below, fix failures, then record in the CHANGELOG/ADR what was and was not checked by eye (the visual comparison with the board, Narrator, 100/150/200 % scaling, light and high contrast stay pending unless actually run). Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Validation Commands
 
@@ -172,7 +172,7 @@ Run every command below, fix failures, then record in the CHANGELOG/ADR what was
 - `Select-String -Path native\windows\TelaViva\*.cpp -Pattern 'withUnit|makeNumberBox\('` : no matches (the unit number box lives only in `SettingRow`).
 - `Select-String -Path native\windows\TelaViva\GeneralPage.xaml.cpp -Pattern 'targetsPanel_|addTargetRow|TargetRow'` : no matches (per-monitor sliders removed).
 - `Select-String -Path native\windows\TelaViva\Strings\en-US\Resources.resw -Pattern 'flyout.protect|flyout.lowLight.title|presenceCheck.title|about.trayHint.open'` and the same on `pt-BR` : every new key present in both files.
-- Visual check against the nine Windows boards (start the built app from `dist` or the build folder, open the flyout and each Settings page at 100 % scaling in dark theme), recorded as done or pending; this cannot be automated here.
+- Visual check against the nine Windows boards (start the built app from `dist` or the build folder, open the flyout and each Settings page at 100 % scaling in dark theme), recorded as done or pending; this cannot be automated here. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Notes
 
@@ -196,7 +196,7 @@ Steps 1 to 11 are implemented; Step 12 ran as below.
 - Step 11: styleguide, ADR 0046, ARCHITECTURE, user guide, CHANGELOG and the earlier plan updated.
 - Decisions kept: no Windows brightness indicator or Keyboard switch (ADR 0049); per-monitor protection sliders removed from General (the flyout keeps them).
 - Verification run: `scripts\build-windows.ps1 -NoZip` gives 0 errors and 0 warnings; `tests.exe` 947 tests, 0 failed (also with `TELAVIVA_TEST_FIXTURES` set, so the key-existence test ran); `git diff --stat -- crates api.md include native/macos` is empty.
-- Not done, pending by hand: the visual comparison with the nine boards, glyph rendering (E7F8, E83F, E916, E777, E7B3 are unverified), Narrator, 100/150/200 % scaling, light and high-contrast themes. The app was not launched here because it writes settings and opens the camera and DDC.
+- Not done, pending by hand: the visual comparison with the nine boards, glyph rendering (E7F8, E83F, E916, E777, E7B3 are unverified), Narrator, 100/150/200 % scaling, light and high-contrast themes. The app was not launched here because it writes settings and opens the camera and DDC. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Follow-up (2026-12-08)
 
@@ -213,4 +213,4 @@ Steps 1 to 11 are implemented; Step 12 ran as below.
 - Known and kept differences from the board: the automatic update check switch stays on About (ADR 0048); the third-party description lists only ONNX Runtime and RetinaFace; there is no brightness indicator (ADR 0049).
 - Fixed: the on-screen volume indicator had a bright 2 px dialog frame (window style WS_DLGFRAME reapplied by the presenter); removed with a window subclass. Checked on the running app by showing the indicator and reading the edge pixels (dark 1 px border, then the acrylic). Also checked: the flyout with a monitor card.
 
-Verified by running the app: the five Settings pages, the dialog and the flyout without monitor cards (compared with renders of the board), and the flyout with a monitor card. The on-screen indicator was shown by a temporary trigger, which is removed; a physical key press is still unchecked. Not verified: light and high-contrast themes, other scaling factors and Narrator.
+Verified by running the app: the five Settings pages, the dialog and the flyout without monitor cards (compared with renders of the board), and the flyout with a monitor card. The on-screen indicator was shown by a temporary trigger, which is removed; a physical key press is still unchecked. Not verified: light and high-contrast themes, other scaling factors and Narrator. Closed by the owner on 2026-12-08; the check was not run by the assistant.
