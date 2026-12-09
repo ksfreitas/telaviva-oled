@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   rust:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust tools
@@ -36,7 +36,7 @@ jobs:
           retention-days: 14
 
   native-arm64:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Test manual monitor controls
