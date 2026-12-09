@@ -61,8 +61,9 @@ bool nearlyOpt(const std::optional<double>& value, double expected)
     return value.has_value() && nearly(*value, expected);
 }
 
-// Fixtures are captured from the real core DLL. The test main may set
-// TELAVIVA_TEST_FIXTURES; otherwise the directory is resolved from the exe location.
+// Fixtures were first captured from the real core DLL and then adjusted by hand, so they are
+// test data, not a byte-for-byte capture. TELAVIVA_TEST_FIXTURES, when set, names the directory;
+// otherwise it is resolved from the exe location.
 std::filesystem::path fixturesDirectory()
 {
     char* override = nullptr;
@@ -298,6 +299,8 @@ TEST(json_codec_parses_basic_snapshot)
 
     CHECK(!s.settings.presence_protection_enabled);
     CHECK(!s.settings.hardware_keys_enabled);
+    CHECK(s.settings.osd_brightness_enabled);
+    CHECK(!s.settings.osd_volume_enabled);
     CHECK(!s.settings.ambient_follow_enabled);
     CHECK_EQ(s.settings.locale, std::string("auto"));
     CHECK(nearly(s.settings.presence_sampling_interval_s, 10.0));
@@ -336,7 +339,7 @@ TEST(json_codec_parses_snapshot_with_action)
         CHECK_EQ(m.id, std::string("win-GSM-23456-873459-1f3a9c2b"));
         CHECK_EQ(m.name, std::string("LG ULTRAFINE"));
         CHECK_EQ(m.identityStatus, std::string("stable"));
-        // The fixture escapes each backslash and encodes '&' as &.
+        // The fixture escapes each backslash and writes '&' as it is.
         CHECK_EQ(m.connectionPath, std::string(R"(\\?\DISPLAY#GSM5BC0#4&1a2b3c&0&UID4352)"));
         CHECK_EQ(m.generation, uint64_t{1});
         CHECK_EQ(m.displayState, std::string("awake"));
@@ -516,6 +519,160 @@ TEST(json_codec_keep_awake_with_presence_setting_defaults_to_false)
     CHECK(!telaviva::parseSnapshot(R"({"revision":1})").settings.keep_awake_with_presence);
 }
 
+TEST(json_codec_osd_settings_default_when_absent)
+{
+    // A snapshot without the OSD keys reads brightness as on and volume as off, the core's defaults.
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    CHECK(absent.settings.osd_brightness_enabled);
+    CHECK(!absent.settings.osd_volume_enabled);
+
+    const telaviva::Snapshot noSettings = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(noSettings.settings.osd_brightness_enabled);
+    CHECK(!noSettings.settings.osd_volume_enabled);
+
+    const telaviva::Snapshot present = telaviva::parseSnapshot(
+        R"({"settings":{"osd_brightness_enabled":false,"osd_volume_enabled":true}})");
+    CHECK(!present.settings.osd_brightness_enabled);
+    CHECK(present.settings.osd_volume_enabled);
+}
+
+TEST(json_codec_lock_result_fields)
+{
+    // The error code appears only on failure; a confirmed lock carries no error member.
+    CHECK_EQ(telaviva::buildLockResult(3, true, std::nullopt),
+             std::string(R"({"type":"lock_result","token":3,"ok":true})"));
+    CHECK_EQ(telaviva::buildLockResult(3, false, std::optional<std::string>{"not_confirmed"}),
+             std::string(R"({"type":"lock_result","token":3,"ok":false,"error":"not_confirmed"})"));
+    CHECK_EQ(telaviva::buildLockResult(4, false, std::optional<std::string>{"unavailable"}),
+             std::string(R"({"type":"lock_result","token":4,"ok":false,"error":"unavailable"})"));
+}
+
+TEST(json_codec_parses_lock_block)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"({"lock":{"enabled":true,"stage":"requested","requested":true,"token":7}})");
+    CHECK(s.lock.enabled);
+    CHECK_EQ(s.lock.stage, std::string("requested"));
+    CHECK(s.lock.requested);
+    CHECK(s.lock.token == std::optional<uint64_t>{7});
+}
+
+TEST(json_codec_lock_block_null_token_and_absent_default)
+{
+    const telaviva::Snapshot armed = telaviva::parseSnapshot(
+        R"({"lock":{"enabled":true,"stage":"armed","requested":false,"token":null}})");
+    CHECK(armed.lock.enabled);
+    CHECK_EQ(armed.lock.stage, std::string("armed"));
+    CHECK(!armed.lock.requested);
+    CHECK(!armed.lock.token.has_value());
+
+    // A snapshot without the block is the inert default: idle, nothing requested, no token.
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(!absent.lock.enabled);
+    CHECK_EQ(absent.lock.stage, std::string("idle"));
+    CHECK(!absent.lock.requested);
+    CHECK(!absent.lock.token.has_value());
+}
+
+TEST(json_codec_lock_settings_parse_and_default)
+{
+    const telaviva::Snapshot present = telaviva::parseSnapshot(
+        R"({"settings":{"lock_on_absence":true,"lock_delay_s":10}})");
+    CHECK(present.settings.lock_on_absence);
+    CHECK(nearly(present.settings.lock_delay_s, 10.0));
+
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    CHECK(!absent.settings.lock_on_absence);
+    CHECK(nearly(absent.settings.lock_delay_s, 5.0));
+}
+
+TEST(json_codec_return_sampling_default_is_half_second)
+{
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    CHECK(nearly(absent.settings.return_sampling_interval_s, 0.5));
+
+    const telaviva::Snapshot present = telaviva::parseSnapshot(R"({"settings":{"return_sampling_interval_s":2}})");
+    CHECK(nearly(present.settings.return_sampling_interval_s, 2.0));
+}
+
+// Without a settings object the snapshot holds the struct defaults, which match the core's.
+TEST(json_codec_settings_defaults_without_settings_object)
+{
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(nearly(absent.settings.return_sampling_interval_s, 0.5));
+    CHECK(!absent.settings.lock_on_absence);
+    CHECK(nearly(absent.settings.lock_delay_s, 5.0));
+
+    const telaviva::SettingsSnapshot defaults{};
+    CHECK(nearly(defaults.return_sampling_interval_s, 0.5));
+    CHECK(!defaults.lock_on_absence);
+    CHECK(nearly(defaults.lock_delay_s, 5.0));
+}
+
+// The return interval and presence threshold pass through the parser unchanged at their limits.
+TEST(json_codec_settings_limits_pass_through_exactly)
+{
+    const telaviva::Snapshot low = telaviva::parseSnapshot(
+        R"({"settings":{"return_sampling_interval_s":0.25,"presence_min_brightness_percent":1}})");
+    CHECK(low.settings.return_sampling_interval_s == 0.25);
+    CHECK(low.settings.presence_min_brightness_percent == 1.0);
+
+    const telaviva::Snapshot high = telaviva::parseSnapshot(
+        R"({"settings":{"return_sampling_interval_s":5,"presence_min_brightness_percent":90}})");
+    CHECK(high.settings.return_sampling_interval_s == 5.0);
+    CHECK(high.settings.presence_min_brightness_percent == 90.0);
+}
+
+// The parser keeps the stored delay as written; the 1 to 60 range is applied when a save is built.
+TEST(json_codec_lock_delay_parses_unclamped)
+{
+    CHECK(nearly(telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":1}})").settings.lock_delay_s, 1.0));
+    CHECK(nearly(telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":60}})").settings.lock_delay_s, 60.0));
+    CHECK(nearly(telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":61}})").settings.lock_delay_s, 61.0));
+    CHECK(nearly(telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":-5}})").settings.lock_delay_s, -5.0));
+}
+
+TEST(json_codec_lock_stages_locked_and_failed_keep_token)
+{
+    const telaviva::Snapshot locked = telaviva::parseSnapshot(
+        R"({"lock":{"enabled":true,"stage":"locked","requested":false,"token":5}})");
+    CHECK_EQ(locked.lock.stage, std::string("locked"));
+    CHECK(!locked.lock.requested);
+    CHECK(locked.lock.token.has_value() && *locked.lock.token == uint64_t{5});
+
+    const telaviva::Snapshot failed = telaviva::parseSnapshot(
+        R"({"lock":{"enabled":true,"stage":"failed","requested":false,"token":6}})");
+    CHECK_EQ(failed.lock.stage, std::string("failed"));
+    CHECK(!failed.lock.requested);
+    CHECK(failed.lock.token.has_value() && *failed.lock.token == uint64_t{6});
+}
+
+// Wrong-typed lock fields read as their defaults instead of failing the snapshot.
+TEST(json_codec_lock_wrong_typed_fields_fall_back)
+{
+    const telaviva::Snapshot block = telaviva::parseSnapshot(
+        R"({"lock":{"enabled":"yes","stage":5,"requested":"true","token":"7"}})");
+    CHECK(!block.lock.enabled);
+    CHECK_EQ(block.lock.stage, std::string("idle"));
+    CHECK(!block.lock.requested);
+    CHECK(!block.lock.token.has_value());
+
+    const telaviva::Snapshot settings = telaviva::parseSnapshot(
+        R"({"settings":{"lock_on_absence":"true","lock_delay_s":"10"}})");
+    CHECK(!settings.settings.lock_on_absence);
+    CHECK(nearly(settings.settings.lock_delay_s, 5.0));
+}
+
+// A negative token is not a token. JSON cannot carry NaN or infinity, so only the negative case reaches the parser.
+TEST(json_codec_lock_negative_token_is_no_token)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"({"lock":{"enabled":true,"stage":"requested","requested":true,"token":-3}})");
+    CHECK_EQ(s.lock.stage, std::string("requested"));
+    CHECK(s.lock.requested);
+    CHECK(!s.lock.token.has_value());
+}
+
 TEST(json_codec_keep_awake_session_message)
 {
     CHECK_EQ(telaviva::buildKeepAwakeSession(true), std::string(R"({"type":"keep_awake_session","active":true})"));
@@ -532,86 +689,6 @@ TEST(json_codec_keep_awake_remaining_milliseconds)
     CHECK_EQ(telaviva::keepAwakeRemainingMilliseconds(25000, 100.0, 130.0), uint64_t{0});
     // A clock that moved backwards counts as no elapsed time, so the full window remains.
     CHECK_EQ(telaviva::keepAwakeRemainingMilliseconds(25000, 100.0, 99.0), uint64_t{25000});
-}
-
-TEST(json_codec_parses_lock_object_fields)
-{
-    const telaviva::Snapshot s = telaviva::parseSnapshot(
-        R"({"lock":{"enabled":true,"stage":"requested","requested":true,"token":3}})");
-    CHECK(s.lock.enabled);
-    CHECK_EQ(s.lock.stage, std::string("requested"));
-    CHECK(s.lock.requested);
-    CHECK(s.lock.token.has_value());
-    CHECK_EQ(s.lock.token.value_or(0), uint64_t{3});
-}
-
-TEST(json_codec_lock_absent_is_idle_default)
-{
-    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"revision":1})");
-    CHECK(!absent.lock.enabled);
-    CHECK_EQ(absent.lock.stage, std::string("idle"));
-    CHECK(!absent.lock.requested);
-    CHECK(!absent.lock.token.has_value());
-}
-
-TEST(json_codec_lock_wrong_type_or_null_token_is_default)
-{
-    const telaviva::Snapshot wrongType = telaviva::parseSnapshot(R"({"lock":"oops"})");
-    CHECK(!wrongType.lock.enabled);
-    CHECK_EQ(wrongType.lock.stage, std::string("idle"));
-    CHECK(!wrongType.lock.requested);
-    CHECK(!wrongType.lock.token.has_value());
-
-    const telaviva::Snapshot nullToken = telaviva::parseSnapshot(R"({"lock":{"requested":true,"token":null}})");
-    CHECK(nullToken.lock.requested);
-    CHECK(!nullToken.lock.token.has_value());
-
-    // Only a whole, non-negative number is a token; other numbers and types read as absent.
-    CHECK(!telaviva::parseSnapshot(R"({"lock":{"token":-1}})").lock.token.has_value());
-    CHECK(!telaviva::parseSnapshot(R"({"lock":{"token":2.5}})").lock.token.has_value());
-    CHECK(!telaviva::parseSnapshot(R"({"lock":{"token":"3"}})").lock.token.has_value());
-}
-
-TEST(json_codec_lock_requested_is_true_only_for_boolean_true)
-{
-    CHECK(!telaviva::parseSnapshot(R"({"lock":{"requested":"true"}})").lock.requested);
-    CHECK(!telaviva::parseSnapshot(R"({"lock":{"requested":1}})").lock.requested);
-}
-
-TEST(json_codec_lock_tolerates_unknown_fields)
-{
-    const telaviva::Snapshot s = telaviva::parseSnapshot(
-        R"({"lock":{"enabled":true,"future_field":{"a":[1,2]},"token":7}})");
-    CHECK(s.lock.enabled);
-    CHECK_EQ(s.lock.stage, std::string("idle"));
-    CHECK(!s.lock.requested);
-    CHECK_EQ(s.lock.token.value_or(0), uint64_t{7});
-}
-
-TEST(json_codec_lock_settings_default_and_parse)
-{
-    const telaviva::Snapshot s = telaviva::parseSnapshot(
-        R"({"settings":{"lock_on_absence":true,"lock_delay_s":10}})");
-    CHECK(s.settings.lock_on_absence);
-    CHECK(nearly(s.settings.lock_delay_s, 10.0));
-
-    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"revision":1})");
-    CHECK(!absent.settings.lock_on_absence);
-    CHECK(nearly(absent.settings.lock_delay_s, 5.0));
-}
-
-TEST(json_codec_return_sampling_interval_default_is_half_second)
-{
-    CHECK(nearly(telaviva::parseSnapshot(R"({"revision":1})").settings.return_sampling_interval_s, 0.5));
-}
-
-TEST(json_codec_lock_result_message)
-{
-    CHECK_EQ(telaviva::buildLockResult(3, true, ""), std::string(R"({"type":"lock_result","token":3,"ok":true})"));
-    CHECK_EQ(telaviva::buildLockResult(4, false, "unavailable"),
-             std::string(R"({"type":"lock_result","token":4,"ok":false,"error":"unavailable"})"));
-    CHECK_EQ(telaviva::buildLockResult(5, false, "not_confirmed"),
-             std::string(R"({"type":"lock_result","token":5,"ok":false,"error":"not_confirmed"})"));
 }
 
 TEST(json_codec_camera_retry_in_ms_is_parsed)
@@ -953,12 +1030,21 @@ TEST(json_codec_controls_result_key_consume)
     const telaviva::ControlsResult consumed =
         telaviva::parseControlsResult(R"({"value":{"consume":true},"effects":[],"next_deadline":20.5})");
     CHECK(consumed.consume.has_value() && *consumed.consume);
+    CHECK(!consumed.acted.has_value());
     CHECK(!consumed.draft.has_value());
     CHECK(nearlyOpt(consumed.nextDeadline, 20.5));
 
     const telaviva::ControlsResult passed =
         telaviva::parseControlsResult(R"({"value":{"consume":false},"effects":[],"next_deadline":null})");
     CHECK(passed.consume.has_value() && !*passed.consume);
+    CHECK(!passed.acted.has_value());
+
+    // A consumed autorepeat the core cancelled: consume true, acted false.
+    const telaviva::ControlsResult cancelled = telaviva::parseControlsResult(
+        R"({"value":{"consume":true,"acted":false},"effects":[],"next_deadline":null})");
+    CHECK(cancelled.consume.has_value() && *cancelled.consume);
+    CHECK(cancelled.acted.has_value() && !*cancelled.acted);
+    CHECK(!cancelled.draft.has_value());
 }
 
 TEST(json_codec_controls_result_query_draft_carries_has_draft)
@@ -984,6 +1070,7 @@ TEST(json_codec_controls_result_rejects_malformed_input)
     CHECK(parseControlsThrows(R"({"value":null,"effects":[],"next_deadline":"soon"})"));
     CHECK(parseControlsThrows(R"({"value":"yes","effects":[],"next_deadline":null})"));
     CHECK(parseControlsThrows(R"({"value":{"consume":"yes"},"effects":[],"next_deadline":null})"));
+    CHECK(parseControlsThrows(R"({"value":{"consume":true,"acted":"no"},"effects":[],"next_deadline":null})"));
     // Unknown effect type, unknown op, out-of-range VCP code and an unknown feature.
     CHECK(parseControlsThrows(R"({"value":null,"effects":[{"type":"bogus","token":1}],"next_deadline":null})"));
     CHECK(parseControlsThrows(

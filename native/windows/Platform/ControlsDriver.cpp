@@ -71,7 +71,18 @@ std::optional<DraftView> ControlsDriver::slider(const std::string& monitorId, co
 bool ControlsDriver::key(const std::string& key, bool down, bool repeat, bool fine,
                          const std::optional<KeyOwnerRef>& owner)
 {
-    return dispatch(buildControlsKey(now(), key, down, repeat, fine, owner)).consume.value_or(false);
+    return keyAnswer(key, down, repeat, fine, owner).consume;
+}
+
+KeyAnswer ControlsDriver::keyAnswer(const std::string& key, bool down, bool repeat, bool fine,
+                                    const std::optional<KeyOwnerRef>& owner)
+{
+    const ControlsResult result = dispatch(buildControlsKey(now(), key, down, repeat, fine, owner));
+    KeyAnswer answer;
+    answer.consume = result.consume.value_or(false);
+    // A reply without 'acted' reads as acted whenever the key was consumed.
+    answer.acted = result.acted.value_or(answer.consume);
+    return answer;
 }
 
 DraftView ControlsDriver::queryDraft(const std::string& monitorId, const std::string& feature) const

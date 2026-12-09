@@ -157,6 +157,11 @@ impl Rig {
         self.send(key_up(key), Some(&owner))
     }
 
+    /// Whether the last key event acted, as the key reply reports it.
+    fn acted(&self) -> bool {
+        self.keys.acted()
+    }
+
     fn observe(&mut self) {
         self.keys.observe(self.now, &self.displays);
     }
@@ -411,6 +416,97 @@ fn brightness_rejected_and_stale_work() {
         stale.take().is_empty(),
         "stale generation cancels future writes"
     );
+}
+
+#[test]
+fn brightness_cancelled_repeat_is_consumed_without_acting() {
+    let mut rig = Rig::new();
+    rig.set(Feature::Brightness, Readback::at(50.0));
+    assert!(rig.press(KeyKind::BrightnessUp));
+    assert!(rig.acted(), "a fresh handled press acts");
+    assert_eq!(rig.single().target, 55.0);
+
+    // The owner's display goes away while the key is held: the repeat is consumed but cancelled.
+    rig.displays.remove_generation(1);
+    assert!(
+        rig.hold(KeyKind::BrightnessUp),
+        "the cancelled repeat is consumed"
+    );
+    assert!(!rig.acted(), "the cancelled repeat acts on nothing");
+    assert!(
+        rig.hold(KeyKind::BrightnessUp),
+        "a later repeat of the cancelled press is consumed"
+    );
+    assert!(
+        !rig.acted(),
+        "a later repeat of the cancelled press acts on nothing"
+    );
+    assert!(
+        rig.release(KeyKind::BrightnessUp),
+        "release of the cancelled press is consumed"
+    );
+    assert!(
+        !rig.acted(),
+        "release of the cancelled press acts on nothing"
+    );
+    assert!(rig.take().is_empty(), "nothing is written after the cancel");
+}
+
+#[test]
+fn brightness_handled_press_and_live_repeat_act() {
+    let mut rig = Rig::new();
+    rig.set(Feature::Brightness, Readback::at(50.0));
+    assert!(
+        rig.press(KeyKind::BrightnessUp),
+        "a fresh press is consumed"
+    );
+    assert!(rig.acted(), "a fresh handled press acts");
+    assert!(
+        rig.hold(KeyKind::BrightnessUp),
+        "a repeat of a live press is consumed"
+    );
+    assert!(rig.acted(), "a repeat of a live press acts");
+    assert!(
+        rig.release(KeyKind::BrightnessUp),
+        "release of a handled press is consumed"
+    );
+    assert!(rig.acted(), "release of a handled press acts");
+}
+
+#[test]
+fn brightness_unconsumed_key_does_not_act() {
+    // No owner: the whole sequence passes through, so nothing is consumed and nothing acts.
+    let mut rig = Rig::new();
+    rig.set(Feature::Brightness, Readback::at(50.0));
+    assert!(
+        !rig.send(key_down(KeyKind::BrightnessUp), None),
+        "no owner passes the press through"
+    );
+    assert!(!rig.acted(), "a key that is not consumed does not act");
+    assert!(
+        !rig.send(key_up(KeyKind::BrightnessUp), None),
+        "release passes through too"
+    );
+    assert!(
+        !rig.acted(),
+        "a released key that is not consumed does not act"
+    );
+}
+
+#[test]
+fn keys_mac_cancelled_mute_repeat_acts_on_nothing() {
+    let mut rig = Rig::new();
+    rig.set(Feature::Volume, Readback::at(50.0));
+    assert!(rig.press(KeyKind::Mute), "held mute starts on the monitor");
+    assert!(rig.acted(), "a fresh mute acts");
+    let muted = rig.single();
+    rig.keys.set_volume_owner(None);
+    assert!(
+        rig.send(key_repeat(KeyKind::Mute), None),
+        "repeat after output switch is consumed"
+    );
+    assert!(!rig.acted(), "the cancelled mute repeat acts on nothing");
+    rig.finish(&muted, true);
 }
 
 #[test]

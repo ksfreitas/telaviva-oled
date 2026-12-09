@@ -2,11 +2,14 @@
 
 #include <windows.h>
 
+#pragma comment(lib, "user32.lib")
+
 namespace telaviva {
 
-bool Win32SessionLocker::lockNow()
+bool WorkStationLocker::lock()
 {
-    return LockWorkStation() != 0;
+    // LockWorkStation returns nonzero when the request was made and zero when it was not.
+    return LockWorkStation() != FALSE;
 }
 
 }  // namespace telaviva

@@ -266,8 +266,8 @@ fn insufficient_light_never_requests_a_lock() {
     assert_eq!(s["lock"]["stage"], "idle");
     // One absent sample at least five seconds after the original arming must not request a lock.
     let s = presence_sample(&mut core, "absent", 8_000);
-    let stage = s["lock"]["stage"].as_str().unwrap();
-    assert!(stage == "idle" || stage == "armed", "stage was {stage}");
+    // The first absent sample after the clear does not dim again, so nothing arms.
+    assert_eq!(s["lock"]["stage"], "idle");
     assert_eq!(s["lock"]["requested"], false);
     assert!(s["lock"]["token"].is_null());
 }
@@ -406,4 +406,226 @@ fn locked_session_suspends_the_camera_and_unlock_resumes_it() {
     assert_eq!(s["lock"]["stage"], "idle");
     assert_eq!(s["camera"]["mode"], "face");
     assert!(s["camera"]["generation"].as_u64().unwrap() > before);
+}
+
+fn session(core: &mut Core, active: bool) -> Value {
+    send(
+        core,
+        json!({"type": "keep_awake_session", "active": active}),
+    )
+}
+
+// Arms, then requests a lock with token 1 at 7_000.
+fn requested_core() -> Core {
+    let mut core = camera_core(true);
+    arm(&mut core);
+    let s = presence_sample(&mut core, "absent", 7_000);
+    assert_eq!(s["lock"]["stage"], "requested");
+    core
+}
+
+#[test]
+fn session_inactive_before_lock_result_keeps_the_lock() {
+    let mut core = requested_core();
+    // The session locks before the shell confirms it: the request stays.
+    let s = session(&mut core, false);
+    assert_eq!(s["lock"]["stage"], "requested");
+    assert_eq!(s["lock"]["token"], 1);
+    let s = lock_result(&mut core, 1, true);
+    assert_eq!(s["lock"]["stage"], "locked");
+    assert_eq!(s["lock"]["requested"], false);
+    // The camera is held while the session stays locked.
+    assert_eq!(s["camera"]["mode"], "suspended");
+    let s = session(&mut core, true);
+    assert_eq!(s["lock"]["stage"], "idle");
+    assert_eq!(s["camera"]["mode"], "face");
+}
+
+#[test]
+fn requested_without_a_result_ends_when_the_session_is_active_again() {
+    let mut core = requested_core();
+    session(&mut core, false);
+    let s = session(&mut core, true);
+    assert_eq!(s["lock"]["stage"], "idle");
+    assert_eq!(s["lock"]["requested"], false);
+    // A result that arrives afterwards matches no request.
+    let s = lock_result(&mut core, 1, true);
+    assert_eq!(s["lock"]["stage"], "idle");
+}
+
+#[test]
+fn late_success_after_failed_report_reaches_locked() {
+    let mut core = requested_core();
+    // The shell gave up after its window, then the session locked, then the success arrived late.
+    let s = lock_result(&mut core, 1, false);
+    assert_eq!(s["lock"]["stage"], "failed");
+    let s = session(&mut core, false);
+    assert_eq!(s["lock"]["stage"], "failed");
+    // A late failure changes nothing.
+    let s = lock_result(&mut core, 1, false);
+    assert_eq!(s["lock"]["stage"], "failed");
+    let s = lock_result(&mut core, 1, true);
+    assert_eq!(s["lock"]["stage"], "locked");
+    assert_eq!(s["lock"]["token"], 1);
+    assert_eq!(s["camera"]["mode"], "suspended");
+    let s = session(&mut core, true);
+    assert_eq!(s["lock"]["stage"], "idle");
+}
+
+#[test]
+fn success_for_a_failed_stage_is_ignored_while_the_session_is_active() {
+    let mut core = requested_core();
+    lock_result(&mut core, 1, false);
+    let s = lock_result(&mut core, 1, true);
+    assert_eq!(s["lock"]["stage"], "failed");
+}
+
+#[test]
+fn lock_failed_diagnostic_carries_the_error_code() {
+    let mut core = requested_core();
+    core.drain_diagnostics();
+    send(
+        &mut core,
+        json!({"type": "lock_result", "token": 1, "ok": false, "error": "not_confirmed"}),
+    );
+    let lines = core.drain_diagnostics();
+    assert!(
+        lines.iter().any(|l| l == "lock_failed error=not_confirmed"),
+        "lines were {lines:?}"
+    );
+}
+
+#[test]
+fn lock_result_rejects_malformed_fields() {
+    let mut core = requested_core();
+    let long = "x".repeat(65);
+    let cases = [
+        json!({"type": "lock_result", "token": "1", "ok": true}),
+        json!({"type": "lock_result", "token": 1.5, "ok": true}),
+        json!({"type": "lock_result", "token": -1, "ok": true}),
+        json!({"type": "lock_result", "ok": true}),
+        json!({"type": "lock_result", "token": 1, "ok": "true"}),
+        json!({"type": "lock_result", "token": 1}),
+        json!({"type": "lock_result", "token": 1, "ok": false, "error": 7}),
+        json!({"type": "lock_result", "token": 1, "ok": false, "error": long}),
+    ];
+    for event in cases {
+        assert!(try_send(&mut core, event.clone()).is_err(), "{event}");
+        let s = core.snapshot_value().unwrap();
+        assert_eq!(s["lock"]["stage"], "requested", "{event}");
+        assert_eq!(s["lock"]["token"], 1);
+    }
+    // A 64-character error is accepted.
+    let ok = "x".repeat(64);
+    assert!(try_send(
+        &mut core,
+        json!({"type": "lock_result", "token": 1, "ok": false, "error": ok})
+    )
+    .is_ok());
+    assert_eq!(core.snapshot_value().unwrap()["lock"]["stage"], "failed");
+}
+
+#[test]
+fn lock_result_from_an_earlier_episode_is_ignored() {
+    let mut core = requested_core();
+    // A present sample ends the episode before the result arrives.
+    let s = presence_sample(&mut core, "present", 8_000);
+    assert_eq!(s["lock"]["stage"], "idle");
+    let s = lock_result(&mut core, 1, true);
+    assert_eq!(s["lock"]["stage"], "idle");
+    // A new episode takes token 2, and the old token still matches nothing.
+    presence_sample(&mut core, "absent", 9_000);
+    presence_sample(&mut core, "absent", 10_000);
+    let s = presence_sample(&mut core, "absent", 15_000);
+    assert_eq!(s["lock"]["stage"], "requested");
+    assert_eq!(s["lock"]["token"], 2);
+    let s = lock_result(&mut core, 1, true);
+    assert_eq!(s["lock"]["stage"], "requested");
+    assert_eq!(s["lock"]["token"], 2);
+}
+
+#[test]
+fn disabling_the_option_while_locked_releases_the_hold() {
+    let mut core = requested_core();
+    lock_result(&mut core, 1, true);
+    let s = session(&mut core, false);
+    assert_eq!(s["camera"]["mode"], "suspended");
+    let s = update(&mut core, json!({"lock_on_absence": false}));
+    assert_eq!(s["lock"]["stage"], "idle");
+    assert_eq!(s["camera"]["mode"], "face");
+
+    // With the session active, a present sample (the dim clears) also ends the locked stage.
+    let mut core = requested_core();
+    lock_result(&mut core, 1, true);
+    let s = presence_sample(&mut core, "present", 8_000);
+    assert_eq!(s["lock"]["stage"], "idle");
+    assert!(!dimmed(&s));
+
+    // And so does turning the option off while the session is active.
+    let mut core = requested_core();
+    lock_result(&mut core, 1, true);
+    let s = update(&mut core, json!({"lock_on_absence": false}));
+    assert_eq!(s["lock"]["stage"], "idle");
+}
+
+#[test]
+fn second_lock_after_unlock_uses_token_two() {
+    let mut core = requested_core();
+    lock_result(&mut core, 1, true);
+    session(&mut core, false);
+    let s = session(&mut core, true);
+    assert_eq!(s["lock"]["stage"], "idle");
+    // The next absence episode arms again and the delay issues the next token.
+    presence_sample(&mut core, "absent", 20_000);
+    let s = presence_sample(&mut core, "absent", 21_000);
+    assert_eq!(s["lock"]["stage"], "armed");
+    let s = presence_sample(&mut core, "absent", 26_000);
+    assert_eq!(s["lock"]["stage"], "requested");
+    assert_eq!(s["lock"]["token"], 2);
+}
+
+#[test]
+fn lock_settings_reject_wrong_types() {
+    let mut core = camera_core(true);
+    let before = core.snapshot_value().unwrap();
+    let invalid = [
+        json!({"lock_on_absence": "yes"}),
+        json!({"lock_on_absence": 1}),
+        json!({"lock_on_absence": null}),
+        json!({"lock_delay_s": "5"}),
+        json!({"lock_delay_s": true}),
+        json!({"lock_delay_s": null}),
+    ];
+    for settings in invalid {
+        assert!(
+            try_update(&mut core, settings.clone()).is_err(),
+            "{settings}"
+        );
+    }
+    let after = core.snapshot_value().unwrap();
+    assert_eq!(after["settings"]["lock_on_absence"], true);
+    assert_eq!(after["settings"]["lock_delay_s"].as_f64(), Some(5.0));
+    assert_eq!(after["revision"], before["revision"]);
+}
+
+#[test]
+fn lock_settings_persist_across_restart() {
+    let root = temp_root("persist");
+    let path = root.join("settings.json");
+    let mut core = persisted_core(&path);
+    let s = update(
+        &mut core,
+        json!({"lock_on_absence": true, "lock_delay_s": 12}),
+    );
+    assert_eq!(s["settings"]["lock_on_absence"], true);
+    drop(core);
+
+    let core = persisted_core(&path);
+    let s = core.snapshot_value().unwrap();
+    assert_eq!(s["settings"]["lock_on_absence"], true);
+    assert_eq!(s["settings"]["lock_delay_s"].as_f64(), Some(12.0));
+    assert_eq!(s["lock"]["enabled"], true);
+    assert_eq!(s["lock"]["stage"], "idle");
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
 }

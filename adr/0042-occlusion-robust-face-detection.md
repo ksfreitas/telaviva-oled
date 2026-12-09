@@ -50,4 +50,8 @@ RetinaFace is 2.5 times slower at p50, inside the 3x and 60 ms limits of rule 4.
 
 Decision: Windows uses RetinaFace MobileNet0.25 at the 0.50 threshold, the same as macOS. The Windows latency is inside the rule 4 limits, so the macOS latency exception above does not apply to it. The memory comparison is the relative one described above.
 
+## Windows loading and tests (2026-12-08)
+
+Windows (2026-12-08): the Windows shell loads `face_detection_retinaface_mb025.onnx`. The packaging script checks its SHA-256 against `assets/model/manifest.toml`, and the installer and the CI check were updated. On a Windows 11 PC the Rust smoke tests pass: the CPU test in `ort_yunet_smoke_windows.rs` runs the RetinaFace model on the CPU, and `directml_provider_windows.rs` (built with `--features directml`, with `TV_TEST_DIRECTML_RUNTIME` set to the DirectML runtime) selects DirectML, provider 2, with fixture confidence 0.999938. The occlusion results above are a property of the model, measured on the macOS fixture set; the Windows run did not measure them again. YuNet stays only as the benchmark baseline. The Windows statements in the Decision (YuNet as the Windows detector until the port) and in this section (the Windows build keeps YuNet) are superseded. Pending: the hand check on Windows 11, and hardware validation of latency and memory (T030).
+
 Implementation details and validation evidence remain in [architecture.md](../specs/archived/masked-face-detection-and-lock-on-absence/architecture.md), [contracts.md](../specs/archived/masked-face-detection-and-lock-on-absence/contracts.md) and [validation/model-decision.md](../specs/archived/masked-face-detection-and-lock-on-absence/validation/model-decision.md).

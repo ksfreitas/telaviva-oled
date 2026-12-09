@@ -2,18 +2,64 @@
 
 ## Unreleased
 
+### Added
+
+- An on-screen indicator for the external monitor you adjust with the keyboard, on macOS and Windows. It shows the new volume (and, on macOS, the new brightness) on that monitor, like the system indicator, and is controlled by two switches on the Keyboard page of Settings: brightness (on by default, macOS only) and volume (off by default). It never appears for the popup, the built-in screen or automatic changes. Windows has the volume indicator only, because Windows brightness keys are not routed and automatic brightness changes cannot be told apart. The Windows code is built and its unit tests pass. Not run: the hand, UI and hardware checks listed in ADR 0049. Closed by the owner on 2026-12-08; the check was not run by the assistant. See ADR 0049.
+- Windows: the automatic update check, on by default, as on macOS (see ADR 0048). The app checks for a newer release at launch if a check is due, and then at most once every 6 hours while it runs. The switch **Check for updates automatically** is the first row of **Updates** in Settings > About. Its setting and the time of the last attempt are kept per user in the registry (`HKCU\Software\TelaVivaOLED`, values `AutoUpdateCheck` and `LastUpdateAttempt`), not in `settings.json`. Users upgrading get the check on. It is the same anonymous GET to the GitHub releases API, and About shows **Last checked**. Not run: the hand check of the About page on Windows 11. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Windows: **Third-party components** in About opens a dialog inside the app with the license notices, read from the `licenses` folder next to `TelaViva.exe`, with a find box. It makes no network request. Not run: visual, Narrator, hardware and hand checks. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Windows: lock the session after confirmed absence, as on macOS (see ADR 0041). It is an opt-in switch in the protection group of Settings > General, with a delay of 1 to 60 seconds (5 by default). The app calls `LockWorkStation`, and the lock is confirmed by the session-lock event within 3 seconds; a failed lock keeps the screen dimmed. Hardware and hand checks are pending.
+
+### Changed
+
+- Windows: the About page follows the design board. It opens with an identity card and a **Keep TelaViva visible** note with an **Open taskbar settings** button; the **Updates** section has a status dot; and the **Project** and **Licenses** sections have the project site (**Open**) and **Third-party components**, a row that opens the notices. Not run: visual, Narrator, hardware and hand checks. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Windows: status lines on the General, Keyboard, Advanced and Automatic brightness pages use a status dot instead of a glyph, and the key step on the Keyboard page is a number box from 1 to 15. Not run: visual, Narrator, hardware and hand checks. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Windows: the Settings pages and the flyout follow the design board's Windows boards. The Settings window opens at 1100 by 800 pixels and stops at 640 by 480; rows have icons, rows of a group are joined, number boxes show their unit after the box, and the Keyboard, Automatic brightness (one expandable section per monitor) and Advanced pages use the same rows. Not run: visual, Narrator, scaling, theme and board comparison checks. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Windows: icons now match the design board's line icons (stroked vector paths) instead of Segoe Fluent Icons glyphs. Checked by running the flyout and the About page. Not run: the other visual, Narrator, scaling and theme checks. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Windows: the General page is regrouped into seven sections: General, OLED protection, Presence check, Keep awake, Lock, Monitors in protection and Camera. The per-monitor **Protection brightness** sliders are removed from Settings and stay in the flyout.
+- Windows: the camera status moved from the flyout footer to the flyout header. A new low-light banner in the flyout says that the camera cannot see enough to confirm presence and that protection waits for the light to return (English and Portuguese).
+- Windows: the on-screen indicator spacing follows the board: a smaller gap between the caption and the slider, and a 32-pixel value column that shows the bare number without a percent sign. The indicator's window frame is now a single 1 px border in the board's color: the dialog frame that Windows drew as a 2 px bright line is removed (frame subclass in `Host/OsdWindow.cpp`), checked on the running app.
+- Windows: the brightness indicator and its Keyboard switch from the design board are not applied, because the Windows shell cannot tell a follow change from other brightness writes (see ADR 0049).
+- Windows presence detection uses the RetinaFace MobileNet0.25 face model, as on macOS (see ADR 0042), instead of YuNet. It is packaged as `models\face_detection_retinaface_mb025.onnx`, and its SHA-256 is checked in `build-app.ps1`. The mask and occlusion results are a property of the model, measured on the small fixture set of the macOS decision (ADR 0042), not on Windows. The CPU and DirectML smoke tests passed on a Windows 11 PC on 2026-12-08 (`cargo test -p telaviva-inference --test ort_yunet_smoke_windows --test directml_provider_windows --features directml`, with `TV_TEST_DIRECTML_RUNTIME` set; provider value 2, fixture confidence 0.999938). Hardware checks are pending.
+- Windows: the layout follows the design board more closely: the app mark is drawn as vector in About and the flyout header, the About note is a card, the update button reads **Check for updates**, the licenses row has a down chevron, pages use 4 DIP spacing and navigation items a 16 DIP icon gap, toggles line up with the card padding, combo boxes are at least 160 by 32 DIP, the flyout low-light notice is a custom banner, and **In use** on Advanced shows only the device name. Not run: visual, Narrator, scaling and theme checks. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `osd_brightness_enabled` or `osd_volume_enabled`, as it already does for earlier additive settings. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
+
+### Fixed
+
+- Windows: fix the crash when **Third-party components** in About was opened with the notices present, because the read-only text box rejected the text.
+- Windows: fix the on-screen volume indicator being cut off; its row height is now fixed.
+- Windows retries the brightness read of a monitor that did not answer DDC at discovery, at 2, 5, 10, 30 and 60 seconds. The retries start again after a display change, after resume and on a popup refresh (see ADR 0044). Hardware checks are pending.
+
+## 0.1.6 - 2026-12-08
+
+### Added
+
+- The macOS visual language is written down in `docs/styleguide.md`, and ADR 0046 records the decisions behind it.
+- The macOS app also checks for a newer release by itself, at launch if a check is due and then at most once every 6 hours while it runs. The check is on by default, so users upgrading from 0.1.5 get it too; turn it off with "Check for updates automatically" in Settings > About. It is the same anonymous GET to the GitHub releases API as before: it sends no identifier, only the app version in the `User-Agent` header, and downloads nothing. GitHub sees your IP address in at most one such request every 6 hours. The result appears only in About, with no notification. Windows: see Unreleased.
+
+### Changed
+
+- The macOS Settings window has a sidebar with six pages: General, Protection, Keyboard, Automatic brightness, Advanced and About. The Protection page is new; it groups the OLED protection, presence checks, keep awake, lock and monitor settings that were on the General page before.
+- The macOS Settings window is resizable again: it opens at 900 by 720 points, can be shrunk to 760 by 560 points and has no maximum, and its sidebar is 240 points wide by default and can be dragged between 200 and 320 points. This replaces the fixed size of the previous release (see ADR 0047). Windows is unchanged.
+- macOS popup and Settings follow the new visual language: status dots instead of checkmarks, number fields with steppers for bounded values, capsule sliders in the popup, and a redesigned About page. Windows: see Unreleased.
+
+### Fixed
+
+- Fix the brightness slider staying unavailable on macOS when a monitor was not answering DDC at discovery; the app retries for about two minutes. Windows: see Unreleased.
+- macOS: a monitor keeps its calibration and per-monitor settings after lock, wake and reconnect; the monitor id no longer contains the connector location or the EDID UUID. Calibrations and per-monitor settings saved before this change are not carried over and need one new calibration. Hardware checks are pending.
+- macOS: **Licenses…** in the About page opens a window with the license notices inside the app. It used to reveal the notices folder in Finder, which opened the parent folder with the folder only highlighted and looked empty. Windows: see Unreleased.
+
 ## 0.1.5 - 2026-10-29
 
 ### Added
 
-- Lock the session after confirmed absence, an opt-in option in Settings that is off by default and needs presence protection on. When the screen has been dimmed for an absent user, the session is locked after a delay of 1 to 60 seconds (5 by default), if a confirming check still finds no face and the light is sufficient. The lock is requested once and is reported only when the system confirms it; a failed lock keeps the screen dimmed and is logged. The camera pauses while the session is locked and resumes after unlock. It is implemented on macOS, where it uses a private macOS interface that a future macOS release may remove, and on Windows, where it uses the public LockWorkStation function, confirmed by the session lock event. Windows policies can restrict it.
+- Lock the session after confirmed absence, an opt-in option in Settings that is off by default. When the screen has been dimmed for an absent user, the session is locked after a delay of 1 to 60 seconds (5 by default), if a confirming check still finds no face and the light is sufficient. The lock is requested once and is reported only when the system confirms it; a failed lock keeps the screen dimmed and is logged. The camera pauses while the session is locked and resumes after unlock. It is implemented on macOS only so far, Windows: see Unreleased, and it uses a private macOS interface that a future macOS release may remove. Hardware checks are pending.
 - A developer-only benchmark harness for face detection models, off by default and built only with the `bench` cargo feature of `telaviva-inference` (`examples/occlusion_bench.rs`). It is not part of the shipped libraries or the app.
 
 ### Changed
 
-- macOS and Windows use the RetinaFace MobileNet0.25 face detection model (see ADR 0042), which finds faces behind masks and with a hand over the mouth or nose. YuNet remains only as the benchmark baseline in the Rust crate.
-- The presence brightness threshold, global and per display, can be set from 1 percent on macOS and Windows (it was 0 percent). A stored 0 is raised to 1 when the settings load, and the other settings are kept.
-- The return check interval defaults to 0.5 second on macOS and Windows (it was 1 second). The confirming check before a dim uses the same interval, so the wait before a display is dimmed is shorter too. A saved value is kept.
+- macOS uses the RetinaFace MobileNet0.25 face detection model (see ADR 0042), which finds faces behind masks and with a hand over the mouth or nose; Windows: see Unreleased. Hardware checks are pending.
+- The presence brightness threshold, global and per display, can be set from 1 percent (it was 0 percent). A stored 0 is raised to 1 when the settings load, and the other settings are kept. Windows shipped the same minimum in 0.1.5. Hardware checks are pending.
+- The return check interval defaults to 0.5 second (it was 1 second). The confirming check before a dim uses the same interval, so the wait before a display is dimmed is shorter too. A saved value is kept. Windows shipped the same default in 0.1.5. Hardware checks are pending.
 - Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `lock_on_absence` or `lock_delay_s`, as it already does for earlier additive settings. It renames the file to `settings.json.corrupt` and starts from defaults.
 
 ## 0.1.4 - 2026-10-27

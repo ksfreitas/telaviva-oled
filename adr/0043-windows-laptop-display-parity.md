@@ -14,7 +14,7 @@
 Bring every handoff item to the Windows shell, with the handoff's proposed option wherever it left an open question. Tests come first, and the Windows wording is "Laptop" in en-US and "Notebook" in pt-BR (ADR 0023).
 
 - The Windows shell opts in to the core's built-in policy by sending `protectable` and `holding`. Until it does, the core makes no decision for the built-in screen. The shell reads and writes the panel through WMI and accepts the nearest supported level, because WMI snaps a write to a supported level.
-- Presence and the screensaver protect the screen at a fixed 1 to 50 percent level. The presence threshold goes down to 0 (it was 10) (since [ADR 0044](0044-presence-brightness-threshold-floor-of-one-percent.md) the minimum is 1), and it is saved per display (0 to 90) through `presence_min_brightness_by_display`.
+- Presence and the screensaver protect the screen at a fixed 1 to 50 percent level. The presence threshold goes down to 0 (it was 10) (since [ADR 0052](0052-presence-brightness-threshold-floor-of-one-percent.md) the minimum is 1), and it is saved per display (0 to 90) through `presence_min_brightness_by_display`.
 - A shared owner (`AutoBrightnessOwner`) holds and restores the Windows setting that changes brightness automatically with lighting, for both protection and calibration, with recovery after a forced quit. Calibration also restores the monitor after a crash and waits up to 90 seconds for it to reappear (the monitor part of the recovery only).
 - The monitored display picker chooses which display gates the camera. `primary` is sent only inside `monitor_discovered`, so a change of the primary display applies at the next discovery.
 - The picker for cameras hides built-in cameras while the lid is closed.
@@ -22,7 +22,7 @@ Bring every handoff item to the Windows shell, with the handoff's proposed optio
 
 ## Alternatives
 
-- Not implemented because the handoff marks them as undecided: the wake re-read of a known monitor that was discovered with brightness unsupported (7.6 d), in-place rediscovery (7.6 e) and the adaptive give-up of calibration recovery (7.5 item 6: delete the record and show a notice, or keep blocking).
+- Not implemented because the handoff marks them as undecided: the wake re-read of a known monitor that was discovered with brightness unsupported (7.6 d), in-place rediscovery (7.6 e) and the adaptive give-up of calibration recovery (7.5 item 6: delete the record and show a notice, or keep blocking). Item 7.6 d is decided in [ADR 0044](0044-retry-failed-initial-brightness-read.md): implemented on macOS only, still pending on Windows.
 - `lock-macos-settings-window-size` is scoped to macOS by the owner and is not part of this work.
 - Routing the built-in screen through the DDC monitor path was already rejected in ADR 0035, and the Windows shell keeps the panel out of the core `monitors` map.
 
@@ -41,3 +41,7 @@ The three undecided items above stay open. `scripts\build-windows.ps1 -NoZip` pa
 - Hardware keys do not touch the built-in panel.
 
 Implementation tracking is in the [archived plan](../specs/archived/windows-laptop-parity/plan.md), and the contracts it relies on are in [api.md](../api.md#laptop-display-protection).
+
+## Amendment 2026-12-07: presence threshold floor
+
+The presence threshold floor is 1 percent (1 to 90) on both platforms, per display and global. The Windows shell now matches the core, so the statement in the Decision that the threshold goes down to 0 and the range is 0 to 90 is superseded. The core's floor became 1 percent in the 0.1.5 release (see its changelog entry, dated 2026-10-29); a stored 0 is raised to 1 on load.

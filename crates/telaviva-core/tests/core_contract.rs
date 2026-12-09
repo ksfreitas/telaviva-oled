@@ -301,6 +301,123 @@ fn hardware_key_setting_is_optional_default_false_persisted_and_type_checked() {
 }
 
 #[test]
+fn osd_settings_default_to_brightness_on_and_volume_off() {
+    let defaults = Settings::default();
+    assert!(defaults.osd_brightness_enabled);
+    assert!(!defaults.osd_volume_enabled);
+    assert!(defaults.validate().is_ok());
+}
+
+#[test]
+fn osd_settings_missing_from_old_files_load_with_the_defaults() {
+    let old =
+        Settings::from_json(br#"{"schema_version":1,"presence_protection_enabled":true}"#).unwrap();
+    assert!(old.osd_brightness_enabled);
+    assert!(!old.osd_volume_enabled);
+    // A non-default value from the file survives, so the file was read and not replaced.
+    assert!(old.presence_protection_enabled);
+    // The same through the settings file load path.
+    let root = std::env::temp_dir().join(format!("telaviva-osd-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::create_dir_all(&root);
+    let path = root.join("settings.json");
+    std::fs::write(
+        &path,
+        br#"{"schema_version":1,"presence_protection_enabled":true}"#,
+    )
+    .unwrap();
+    let core = Core::new(CoreOptions {
+        config_path: Some(path.clone()),
+        ..CoreOptions::default()
+    })
+    .unwrap();
+    let loaded = core.settings().unwrap();
+    assert!(loaded.osd_brightness_enabled);
+    assert!(!loaded.osd_volume_enabled);
+    // The default is false, so this proves the file was read as written.
+    assert!(loaded.presence_protection_enabled);
+    // A rejected file is renamed to settings.json.corrupt and replaced by defaults.
+    assert!(!root.join("settings.json.corrupt").exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn osd_settings_are_persisted_and_reloaded() {
+    let root = std::env::temp_dir().join(format!("telaviva-osd-persist-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&root);
+    let path = root.join("settings.json");
+    let mut core = Core::new(CoreOptions {
+        config_path: Some(path.clone()),
+        ..CoreOptions::default()
+    })
+    .unwrap();
+    assert!(core
+        .submit_json(br#"{"type":"update_settings","settings":{"osd_brightness_enabled":false,"osd_volume_enabled":true}}"#)
+        .is_ok());
+    assert!(!core.settings().unwrap().osd_brightness_enabled);
+    assert!(core.settings().unwrap().osd_volume_enabled);
+    let persisted: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(persisted["osd_brightness_enabled"], false);
+    assert_eq!(persisted["osd_volume_enabled"], true);
+    let reloaded = Core::new(CoreOptions {
+        config_path: Some(path.clone()),
+        ..CoreOptions::default()
+    })
+    .unwrap();
+    assert!(!reloaded.settings().unwrap().osd_brightness_enabled);
+    assert!(reloaded.settings().unwrap().osd_volume_enabled);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn osd_settings_reject_non_boolean_values() {
+    let mut core = Core::new(CoreOptions::default()).unwrap();
+    for event in [
+        br#"{"type":"update_settings","settings":{"osd_brightness_enabled":"yes"}}"#.as_slice(),
+        br#"{"type":"update_settings","settings":{"osd_brightness_enabled":1}}"#.as_slice(),
+        br#"{"type":"update_settings","settings":{"osd_volume_enabled":"yes"}}"#.as_slice(),
+        br#"{"type":"update_settings","settings":{"osd_volume_enabled":1}}"#.as_slice(),
+    ] {
+        assert_eq!(
+            core.submit_json(event).unwrap_err(),
+            "setting must be boolean"
+        );
+    }
+    let settings = core.settings().unwrap();
+    assert!(settings.osd_brightness_enabled);
+    assert!(!settings.osd_volume_enabled);
+    assert!(Settings::from_json(br#"{"schema_version":1,"osd_volume_enabled":"yes"}"#).is_err());
+}
+
+#[test]
+fn osd_setting_toggles_do_not_bump_the_camera_generation() {
+    let mut core = Core::new(CoreOptions::default()).unwrap();
+    let base = send(
+        &mut core,
+        json!({"type": "update_settings", "settings": {"presence_protection_enabled": true}}),
+    );
+    let generation = base["camera"]["generation"].clone();
+    let brightness_off = send(
+        &mut core,
+        json!({"type": "update_settings", "settings": {"osd_brightness_enabled": false}}),
+    );
+    assert_eq!(brightness_off["settings"]["osd_brightness_enabled"], false);
+    assert_eq!(brightness_off["camera"]["generation"], generation);
+    let volume_on = send(
+        &mut core,
+        json!({"type": "update_settings", "settings": {"osd_volume_enabled": true}}),
+    );
+    assert_eq!(volume_on["settings"]["osd_volume_enabled"], true);
+    assert_eq!(volume_on["camera"]["generation"], generation);
+    // A camera setting still bumps the generation, so the exclusion is specific to these keys.
+    let camera_change = send(
+        &mut core,
+        json!({"type": "update_settings", "settings": {"presence_min_brightness_percent": 30}}),
+    );
+    assert_ne!(camera_change["camera"]["generation"], generation);
+}
+
+#[test]
 fn key_step_settings_are_optional_default_five_persisted_and_range_checked() {
     let root = std::env::temp_dir().join(format!("telaviva-key-steps-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&root);

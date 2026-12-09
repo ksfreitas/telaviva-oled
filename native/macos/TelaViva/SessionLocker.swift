@@ -23,21 +23,38 @@ final class SessionLocker: SessionLocking {
     private let isLocked: () -> Bool?
     private let confirmWithin: TimeInterval
     private let pollInterval: TimeInterval
+    private let now: () -> TimeInterval
 
+    /// `now` is a monotonic clock in seconds (not the wall clock), so a clock step cannot end the window early.
+    /// Tests inject it to drive the window without sleeping.
     init(loadSymbol: @escaping () -> (@convention(c) () -> Void)? = SessionLocker.loadLoginSymbol,
          isLocked: @escaping () -> Bool?,
          confirmWithin: TimeInterval = 3,
-         pollInterval: TimeInterval = 0.1) {
+         pollInterval: TimeInterval = 0.1,
+         now: @escaping () -> TimeInterval = SessionLocker.monotonicNow) {
         self.loadSymbol = loadSymbol
         self.isLocked = isLocked
         self.confirmWithin = confirmWithin
         self.pollInterval = pollInterval
+        self.now = now
     }
+
+    /// Seconds since boot from the monotonic clock; unaffected by wall-clock changes.
+    static func monotonicNow() -> TimeInterval {
+        TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+    }
+
+    private static var loggedLoadFailure = false
 
     /// Resolves the private login entry point, or returns nil when the framework or symbol is absent.
     /// The handle lives for the whole process, so it is intentionally never closed.
     static func loadLoginSymbol() -> (@convention(c) () -> Void)? {
         guard let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY) else {
+            if !loggedLoadFailure {
+                loggedLoadFailure = true
+                let reason = dlerror().map { String(cString: $0) } ?? "unknown"
+                DiagnosticLog.session("lock_framework_unavailable reason=\(reason)")
+            }
             return nil
         }
         guard let symbol = dlsym(handle, "SACLockScreenImmediate") else { return nil }
@@ -50,7 +67,8 @@ final class SessionLocker: SessionLocking {
             return
         }
         lockScreen()
-        let confirmation = LockConfirmation(startedAt: Date(),
+        let confirmation = LockConfirmation(startedAt: now(),
+                                            now: now,
                                             confirmWithin: confirmWithin,
                                             pollInterval: pollInterval,
                                             isLocked: isLocked,
@@ -63,18 +81,21 @@ final class SessionLocker: SessionLocking {
 /// Polls the lock state on the main queue until it reports locked or the confirmation window ends.
 /// Completes exactly once: every path either returns or delivers the outcome.
 private final class LockConfirmation {
-    private let startedAt: Date
+    private let startedAt: TimeInterval
+    private let now: () -> TimeInterval
     private let confirmWithin: TimeInterval
     private let pollInterval: TimeInterval
     private let isLocked: () -> Bool?
     private let completion: (LockOutcome) -> Void
 
-    init(startedAt: Date,
+    init(startedAt: TimeInterval,
+         now: @escaping () -> TimeInterval,
          confirmWithin: TimeInterval,
          pollInterval: TimeInterval,
          isLocked: @escaping () -> Bool?,
          completion: @escaping (LockOutcome) -> Void) {
         self.startedAt = startedAt
+        self.now = now
         self.confirmWithin = confirmWithin
         self.pollInterval = pollInterval
         self.isLocked = isLocked
@@ -84,7 +105,7 @@ private final class LockConfirmation {
     func poll() {
         if isLocked() == true {
             completion(.locked)
-        } else if Date().timeIntervalSince(startedAt) >= confirmWithin {
+        } else if now() - startedAt >= confirmWithin {
             completion(.notConfirmed)
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) { self.poll() }

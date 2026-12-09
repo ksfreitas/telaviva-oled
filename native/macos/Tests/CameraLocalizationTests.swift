@@ -40,6 +40,7 @@ enum CameraLocalizationTests {
         expectMonitorControlHelpKeys()
         expectMatchingMessageKeys()
         expectKeepAwakeStrings()
+        expectOsdKeys()
     }
 
     private static func expectMonitorControlHelpKeys() {
@@ -104,6 +105,35 @@ enum CameraLocalizationTests {
         guard en == pt else {
             fputs("Keep-awake localization keys differ between en-US and pt-BR\n", stderr)
             exit(1)
+        }
+    }
+
+    private static func expectOsdKeys() {
+        let expected = [
+            "osd.title", "osd.brightness.toggle", "osd.brightness.help", "osd.volume.toggle", "osd.volume.help",
+            "osd.footer", "osd.label.brightness", "osd.label.volume", "osd.announce.brightness",
+            "osd.announce.volume", "osd.announce.muted"
+        ]
+        // Brightness and volume announcements take {0} and {1}; the muted announcement takes {0} only.
+        let announcePlaceholders: [(key: String, tokens: [String])] = [
+            ("osd.announce.brightness", ["{0}", "{1}"]),
+            ("osd.announce.volume", ["{0}", "{1}"]),
+            ("osd.announce.muted", ["{0}"])
+        ]
+        for locale in ["en-US", "pt-BR"] {
+            for key in expected {
+                guard let value = AppText.translations[locale]?[key], !value.isEmpty else {
+                    fputs("Missing OSD string `\(key)` in \(locale)\n", stderr)
+                    exit(1)
+                }
+            }
+            for (key, tokens) in announcePlaceholders {
+                let value = AppText.translations[locale]?[key] ?? ""
+                for token in tokens where !value.contains(token) {
+                    fputs("OSD announce string `\(key)` in \(locale) lacks the placeholder \(token)\n", stderr)
+                    exit(1)
+                }
+            }
         }
     }
 

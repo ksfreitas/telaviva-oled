@@ -1,9 +1,10 @@
-# ADR 0044: Presence brightness threshold floor of one percent
+# ADR 0052: Presence brightness threshold floor of one percent
 
 - Status: Accepted
 - Date: 2026-10-30 (decision made 2026-10-29)
 - Feature: masked-face-detection-and-lock-on-absence
 - Spec: [Archived spec](../specs/archived/masked-face-detection-and-lock-on-absence/spec.md); the design source is Decision 7 of the [archived architecture](../specs/archived/masked-face-detection-and-lock-on-absence/architecture.md), and the settings rules are in the [archived contracts](../specs/archived/masked-face-detection-and-lock-on-absence/contracts.md).
+- Note: numbered 0044 until 2026-12-08, renumbered to 0052 when the branch with its own ADR 0044 was merged.
 
 ## Context
 

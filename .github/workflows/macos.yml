@@ -45,6 +45,12 @@ jobs:
         run: tools/tests/test-popup-layout.sh
       - name: Test settings window layout
         run: tools/tests/test-settings-window-layout.sh
+      - name: Test settings navigation
+        run: tools/tests/test-settings-navigation.sh
+      - name: Test theme helpers
+        run: tools/tests/test-theme.sh
+      - name: Test capsule slider
+        run: tools/tests/test-capsule-slider.sh
       - name: Test presence keep-awake lease and guards
         run: tools/tests/test-keep-awake.sh
       - name: Test session lock
@@ -53,6 +59,12 @@ jobs:
         run: tools/tests/test-protection-brightness-draft.sh
       - name: Test update checker
         run: tools/tests/test-update-checker.sh
+      - name: Test automatic update scheduler
+        run: tools/tests/test-auto-update.sh
+      - name: Test on-screen indicator logic
+        run: tools/tests/test-osd.sh
+      - name: Test third-party notices
+        run: tools/tests/test-third-party-notices.sh
       - name: Test built-in brightness monitor
         run: tools/tests/test-builtin-brightness-monitor.sh
       - name: Test ambient calibration
@@ -63,6 +75,8 @@ jobs:
         run: tools/tests/test-builtin-auto-brightness-owner.sh
       - name: Test DDC transactions
         run: tools/tests/test-ddc-transaction.sh
+      - name: Test brightness recovery policy
+        run: tools/tests/test-brightness-recovery.sh
       - name: Test hardware-key routing
         run: tools/tests/test-hardware-key-router.sh
       - name: Test default audio output monitor
@@ -79,6 +93,8 @@ jobs:
         run: tools/tests/test-branding-assets.sh
       - name: Test diagnostic log
         run: tools/tests/test-diagnostic-log.sh
+      - name: Test monitor identity
+        run: tools/tests/test-monitor-identity.sh
       - name: Install Rust tools and arm64 target
         run: |
           rustup toolchain install stable --profile minimal
@@ -93,6 +109,10 @@ jobs:
         run: tools/tests/test-controls-bridge.sh
       - name: Fetch pinned Apple Silicon ONNX Runtime
         run: tools/inference/fetch-macos-runtime.sh
+      - name: Test RetinaFace occlusion fixtures
+        env:
+          TELAVIVA_REQUIRE_RUNTIME: "1"
+        run: cargo +stable test -p telaviva-inference --features bench --test occlusion_fixtures --locked
       - name: Package native macOS app
         run: |
           TELAVIVA_CORE_LIB="$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release/libtelaviva_core.a" \

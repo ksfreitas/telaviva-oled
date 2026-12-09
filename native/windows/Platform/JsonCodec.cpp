@@ -292,16 +292,6 @@ uint64_t unsignedOr(const Object& object, std::string_view key)
     return toUnsigned(numberOr(object, key, 0.0));
 }
 
-// Only a whole, non-negative JSON number inside the uint64 range is read; anything else is absent.
-std::optional<uint64_t> wholeUnsignedField(const Object& object, std::string_view key)
-{
-    const std::optional<double> value = numberField(object, key);
-    if (!value || !(*value >= 0.0) || *value >= 18446744073709551616.0 || std::trunc(*value) != *value) {
-        return std::nullopt;
-    }
-    return static_cast<uint64_t>(*value);
-}
-
 // Keys are kept as written; non-number values are skipped rather than failing the snapshot.
 std::map<std::string, double> numberMapField(const Object& object, std::string_view key)
 {
@@ -607,6 +597,14 @@ void applyControlsValue(const json::IJsonValue& value, ControlsResult& result)
             throwControls("has a non-boolean 'consume'");
         }
         result.consume = *consume;
+        // Optional: false when the core consumed an autorepeat it cancelled (nothing written).
+        if (hasField(*object, "acted")) {
+            const std::optional<bool> acted = boolField(*object, "acted");
+            if (!acted) {
+                throwControls("has a non-boolean 'acted'");
+            }
+            result.acted = *acted;
+        }
     } else {
         result.draft = parseDraftValue(*object);
     }
@@ -680,16 +678,6 @@ std::string buildKeepAwakeSession(bool active)
     return message.finish();
 }
 
-std::string buildLockResult(uint64_t token, bool ok, const std::string& error)
-{
-    ObjectWriter message;
-    message.addString("type", "lock_result").addUnsigned("token", token).addBool("ok", ok);
-    if (!error.empty()) {
-        message.addString("error", error);
-    }
-    return message.finish();
-}
-
 std::string buildPresenceObservation(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration,
                                      const std::optional<std::string>& cameraStatus)
 {
@@ -759,6 +747,16 @@ std::string buildHardwareResult(uint64_t actionId, uint64_t generation, bool ok,
     if (value) {
         message.addNumber("value", *value);
     }
+    if (error) {
+        message.addString("error", *error);
+    }
+    return message.finish();
+}
+
+std::string buildLockResult(uint64_t token, bool ok, const std::optional<std::string>& error)
+{
+    ObjectWriter message;
+    message.addString("type", "lock_result").addUnsigned("token", token).addBool("ok", ok);
     if (error) {
         message.addString("error", *error);
     }
@@ -931,6 +929,8 @@ Snapshot parseSnapshot(const std::string& text)
     if (const auto settings = objectField(root, "settings")) {
         snapshot.settings.presence_protection_enabled = boolOr(*settings, "presence_protection_enabled", false);
         snapshot.settings.hardware_keys_enabled = boolOr(*settings, "hardware_keys_enabled", false);
+        snapshot.settings.osd_brightness_enabled = boolOr(*settings, "osd_brightness_enabled", true);
+        snapshot.settings.osd_volume_enabled = boolOr(*settings, "osd_volume_enabled", false);
         snapshot.settings.ambient_follow_enabled = boolOr(*settings, "ambient_follow_enabled", false);
         snapshot.settings.locale = stringOr(*settings, "locale", "");
         snapshot.settings.presence_sampling_interval_s = numberOr(*settings, "presence_sampling_interval_s", 0.0);
@@ -942,8 +942,6 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.settings.always_on_camera = boolOr(*settings, "always_on_camera", true);
         snapshot.settings.screensaver_protection_enabled = boolOr(*settings, "screensaver_protection_enabled", false);
         snapshot.settings.keep_awake_with_presence = boolOr(*settings, "keep_awake_with_presence", false);
-        snapshot.settings.lock_on_absence = boolOr(*settings, "lock_on_absence", false);
-        snapshot.settings.lock_delay_s = numberOr(*settings, "lock_delay_s", 5.0);
         snapshot.settings.launch_at_login = boolOr(*settings, "launch_at_login", false);
         snapshot.settings.brightness_key_step = intOr(*settings, "brightness_key_step", 5);
         snapshot.settings.screensaver_targets = numberMapField(*settings, "screensaver_targets");
@@ -956,6 +954,9 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.settings.camera_history = stringVectorField(*settings, "camera_history");
         snapshot.settings.presence_min_brightness_by_display =
             numberMapField(*settings, "presence_min_brightness_by_display");
+        snapshot.settings.lock_on_absence = boolOr(*settings, "lock_on_absence", false);
+        // The core clamps the stored delay to 1 to 60 on load; the draft clamps it again before a save.
+        snapshot.settings.lock_delay_s = numberOr(*settings, "lock_delay_s", 5.0);
     }
 
     if (const auto monitored = objectField(root, "monitored_display")) {
@@ -1029,7 +1030,12 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.lock.enabled = boolOr(*lock, "enabled", false);
         snapshot.lock.stage = stringOr(*lock, "stage", "idle");
         snapshot.lock.requested = boolOr(*lock, "requested", false);
-        snapshot.lock.token = wholeUnsignedField(*lock, "token");
+        // A negative or non-finite token is not a token; the shell then has no token to answer.
+        if (const auto token = numberField(*lock, "token")) {
+            if (std::isfinite(*token) && *token >= 0.0) {
+                snapshot.lock.token = toUnsigned(*token);
+            }
+        }
     }
 
     return snapshot;

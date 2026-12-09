@@ -9,7 +9,8 @@ app in Settings > Apps for the current user. Running it again upgrades the files
 
 It writes only these: the install folder, the Start menu shortcut, the HKCU uninstall key
 and, with -LaunchAtLogin, the HKCU Run value. It stops only a TelaViva.exe that runs from
-the install folder. It never touches the settings and logs folder.
+the install folder. It deletes only a leftover YuNet model in the install folder, which earlier
+builds installed. It never touches the settings and logs folder.
 
 .PARAMETER InstallDir
 Install folder. Default: %LOCALAPPDATA%\Programs\TelaVivaOLED.
@@ -144,6 +145,15 @@ try {
         }
         catch {
             Fail "Could not copy the files to $installFull ($($_.Exception.Message)). Quit $appName and run the installer again."
+        }
+    }
+
+    # Earlier builds installed the YuNet model, which the app no longer loads. Copy-Tree does not clear
+    # the folder, so a leftover copy stays until it is removed here.
+    $leftoverModel = Join-Path $installFull 'models\face_detection_yunet_2023mar.onnx'
+    if (Test-Path -LiteralPath $leftoverModel -PathType Leaf) {
+        if ($PSCmdlet.ShouldProcess($leftoverModel, 'Remove leftover YuNet model')) {
+            Remove-Item -LiteralPath $leftoverModel -Force
         }
     }
 

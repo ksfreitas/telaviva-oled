@@ -19,6 +19,7 @@ private struct CoreBridgeTests {
         presenceThresholdByDisplayJSON()
         coreSettingsInferenceDeviceJSON()
         keepAwakeSettingMigrationAndJSON()
+        osdSettingsDecodeAndJSON()
         keepAwakeSnapshotDecodes()
         keepAwakeSessionReconcilesOffToOnThroughTheCore()
         cameraHistoryDecodesAndStaysOutOfSaves()
@@ -230,6 +231,25 @@ private struct CoreBridgeTests {
                "full settings payload round-trips the enabled value")
         expect(enabled.json["suspend_presence_on_battery"] as? Bool == true,
                "keep-awake settings serialization retains the battery preference")
+    }
+
+    /// The on-screen indicator settings decode when present and emit their defaults when absent; both keys are
+    /// always in the payload so an unrelated save never drops them.
+    private static func osdSettingsDecodeAndJSON() {
+        let withIndicators = decodeSettings(["osd_brightness_enabled": false, "osd_volume_enabled": true])
+        expect(withIndicators.osd_brightness_enabled == false && withIndicators.osd_volume_enabled == true,
+               "on-screen indicator settings decode from a snapshot that carries them")
+        expect(withIndicators.json["osd_brightness_enabled"] as? Bool == false
+               && withIndicators.json["osd_volume_enabled"] as? Bool == true,
+               "on-screen indicator settings are emitted as the stored values when set")
+
+        let absent = decodeSettings([:])
+        expect(absent.osd_brightness_enabled == nil && absent.osd_volume_enabled == nil,
+               "absent on-screen indicator settings decode as nil")
+        expect(absent.json["osd_brightness_enabled"] as? Bool == true && absent.json["osd_volume_enabled"] as? Bool == false,
+               "absent on-screen indicator settings are emitted as the defaults: brightness on, volume off")
+        expect(absent.json["osd_brightness_enabled"] != nil && absent.json["osd_volume_enabled"] != nil,
+               "the payload always carries both on-screen indicator keys")
     }
 
     private static func keepAwakeSnapshotDecodes() {
@@ -823,10 +843,19 @@ private struct CoreBridgeTests {
         let command = CoreBridge.lockResultCommand(token: 3, ok: false, error: "not_confirmed")
         let text = String(data: try! JSONSerialization.data(withJSONObject: command), encoding: .utf8)!
         expect(bridge.submitJSON(text), "a lock result is accepted by the core")
+        expect(bridge.submitLockResult(token: 3, ok: true, error: nil),
+               "submitLockResult reports the core's acceptance")
+        // No request is pending, so the results change nothing; neither a failed nor a locked stage appears.
+        let settled = waitUntil { bridge.snapshot.lock == nil || bridge.snapshot.lock?.stage == "idle" }
+        expect(settled, "a lock result without a pending request leaves the lock stage idle")
+        expect(bridge.snapshot.lock?.requested != true && bridge.snapshot.lock?.token == nil,
+               "a lock result without a pending request does not open a request")
 
         var shutdownFinished = false
         bridge.beginShutdown { shutdownFinished = true }
         expect(waitUntil { shutdownFinished }, "shutdown completes before the temporary directory is removed")
+        expect(!bridge.submitLockResult(token: 3, ok: true, error: nil),
+               "a lock result after shutdown is rejected and reported to the caller")
     }
 
     private static func updateCheckerUsesRealCore() {

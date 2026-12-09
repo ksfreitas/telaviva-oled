@@ -234,15 +234,19 @@ pub unsafe extern "C" fn tv_inference_create_with_provider_device(
         if !runtime.is_file() || !model.is_file() {
             return UNAVAILABLE;
         }
-        let digest = match sha256_file(&model) {
-            Ok(value) => value,
+        // The file is opened and read once. The digest is computed over these exact bytes and
+        // the session is built from the same buffer, so the file cannot change between the
+        // check and the load.
+        let model_bytes = match read_model_file(&model) {
+            Ok(bytes) => bytes,
             Err(()) => return MODEL_ERROR,
         };
+        let digest = sha256(&model_bytes);
         let spec = match known_model(&digest) {
             Some(spec) => spec,
             None => return MODEL_ERROR,
         };
-        match create_with_spec(&runtime, &model, requested, device_index, spec) {
+        match create_with_bytes(&runtime, &model_bytes, requested, device_index, spec) {
             Ok(handle) => {
                 *out_handle = handle;
                 SUCCESS
@@ -253,12 +257,27 @@ pub unsafe extern "C" fn tv_inference_create_with_provider_device(
     .unwrap_or(PANIC_ERROR)
 }
 
-/// Builds the session for `spec` from already-validated paths and boxes the handle. Returns the
-/// status code on failure. The digest check is the caller's job, so benchmark-only callers can
-/// reach this with a spec that was not looked up by digest.
+/// Reads the model file and builds the session for `spec`. For benchmark-only callers, which
+/// pass a spec that was not looked up by digest; the production path hashes the bytes itself
+/// and calls `create_with_bytes` directly.
+#[cfg_attr(not(feature = "bench"), allow(dead_code))]
 fn create_with_spec(
     runtime: &Path,
     model: &Path,
+    requested: ProviderKind,
+    device_index: u32,
+    spec: &'static ModelSpec,
+) -> Result<*mut TvInferenceHandle, i32> {
+    let model_bytes = read_model_file(model).map_err(|()| MODEL_ERROR)?;
+    create_with_bytes(runtime, &model_bytes, requested, device_index, spec)
+}
+
+/// Builds the session for `spec` from in-memory model bytes and boxes the handle. Returns the
+/// status code on failure. The digest check is the caller's job and must cover these same
+/// bytes.
+fn create_with_bytes(
+    runtime: &Path,
+    model: &[u8],
     requested: ProviderKind,
     device_index: u32,
     spec: &'static ModelSpec,
@@ -319,7 +338,7 @@ fn create_with_spec(
 /// other kind builds the CPU session. An error from attaching the accelerator makes the caller
 /// retry on CPU. `device_index` is used only when the accelerator is DirectML.
 fn create_session(
-    model: &Path,
+    model: &[u8],
     accelerator: Option<ProviderKind>,
     device_index: u32,
 ) -> ort::Result<Session> {
@@ -333,7 +352,7 @@ fn create_session(
         None => builder,
         Some(kind) => attach_accelerator(builder, kind, device_index)?,
     };
-    builder.commit_from_file(model)
+    builder.commit_from_memory(model)
 }
 
 fn attach_accelerator(
@@ -993,7 +1012,8 @@ fn iou(a: Box2d, b: Box2d) -> f32 {
     intersection / (a.w * a.h + b.w * b.h - intersection).max(f32::EPSILON)
 }
 
-fn sha256_file(path: &Path) -> Result<String, ()> {
+/// Reads the whole model file in one open, up to 16 MiB. Callers hash and load these bytes.
+fn read_model_file(path: &Path) -> Result<Vec<u8>, ()> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|_| ())?;
     let size = file.metadata().map_err(|_| ())?.len();
@@ -1005,7 +1025,7 @@ fn sha256_file(path: &Path) -> Result<String, ()> {
     if data.len() as u64 != size {
         return Err(());
     }
-    Ok(sha256(&data))
+    Ok(data)
 }
 
 fn sha256(input: &[u8]) -> String {
@@ -1111,6 +1131,81 @@ mod tests {
         assert!((red_plane[()] - 30.0).abs() < 1e-6);
         assert!((blue_plane[()] - 10.0).abs() < 1e-6);
         assert_eq!(tensor[[0, 0, 0, 0]], 0.0);
+    }
+
+    #[test]
+    fn production_mean_padding_and_subtraction_leave_the_padding_at_zero() {
+        // Same path as inference: pad with the model mean, then subtract the mean.
+        let mean = known_model("f4c83825f41dba8e17b522377f77cb7e2b69ec4df75168d4cb1b18dcaf03b54c")
+            .expect("pinned RetinaFace digest must be known")
+            .mean_bgr;
+        assert_eq!(mean, [104.0, 117.0, 123.0]);
+        let pixels = [10_u8, 20, 30, 255, 10, 20, 30, 255];
+        let mut tensor = preprocess_bgra_with_pad(&pixels, 2, 1, 8, mean).unwrap();
+        // Before the subtraction the padding holds the mean and the frame holds the pixels.
+        assert_eq!(tensor[[0, 0, 0, 0]], 104.0);
+        assert_eq!(tensor[[0, 1, 0, 0]], 117.0);
+        assert_eq!(tensor[[0, 2, 0, 0]], 123.0);
+        assert_eq!(tensor[[0, 0, 160, 100]], 10.0);
+        subtract_mean(&mut tensor, mean);
+        // Padding corners and rows outside the letterboxed frame are exactly zero.
+        for channel in 0..3 {
+            assert_eq!(tensor[[0, channel, 0, 0]], 0.0);
+            assert_eq!(tensor[[0, channel, 639, 639]], 0.0);
+            assert_eq!(tensor[[0, channel, 100, 100]], 0.0);
+        }
+        // Frame pixels become pixel minus mean, per BGR channel.
+        assert_eq!(tensor[[0, 0, 160, 100]], 10.0 - 104.0);
+        assert_eq!(tensor[[0, 1, 160, 100]], 20.0 - 117.0);
+        assert_eq!(tensor[[0, 2, 160, 100]], 30.0 - 123.0);
+    }
+
+    #[test]
+    fn non_maximum_suppression_keeps_at_most_5000_highest_scored_boxes() {
+        // 5100 disjoint boxes with strictly decreasing scores; none suppresses another.
+        let boxes: Vec<Box2d> = (0..5100)
+            .map(|index| Box2d {
+                x: (index % 100) as f32 * 2.0,
+                y: (index / 100) as f32 * 2.0,
+                w: 1.0,
+                h: 1.0,
+                score: 1.0 - index as f32 * 1e-4,
+            })
+            .collect();
+        let lowest_kept = boxes[4999].score;
+        let highest_dropped = boxes[5000].score;
+        let kept = non_maximum_suppression_with_threshold(boxes, 0.4);
+        assert_eq!(kept.len(), 5000);
+        assert_eq!(kept[0].score, 1.0);
+        assert_eq!(kept[4999].score, lowest_kept);
+        assert!(kept
+            .iter()
+            .all(|detection| detection.score > highest_dropped));
+    }
+
+    #[test]
+    fn read_model_file_returns_the_bytes_that_were_hashed() {
+        let path = std::env::temp_dir().join(format!("tv-model-read-{}.bin", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let bytes = read_model_file(&path);
+        let _ = std::fs::remove_file(&path);
+        let bytes = bytes.expect("a small file is read");
+        assert_eq!(bytes, b"abc");
+        assert_eq!(
+            sha256(&bytes),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn read_model_file_rejects_missing_and_empty_files() {
+        let missing = std::env::temp_dir().join("tv-model-read-does-not-exist.bin");
+        assert!(read_model_file(&missing).is_err());
+        let empty = std::env::temp_dir().join(format!("tv-model-empty-{}.bin", std::process::id()));
+        std::fs::write(&empty, b"").unwrap();
+        let result = read_model_file(&empty);
+        let _ = std::fs::remove_file(&empty);
+        assert!(result.is_err());
     }
 
     /// Verbatim copy of the pre-optimization per-pixel letterbox, used as the oracle.

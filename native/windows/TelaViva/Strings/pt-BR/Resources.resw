@@ -112,6 +112,18 @@
   <data name="flyout.volume" xml:space="preserve">
     <value>Volume</value>
   </data>
+  <data name="flyout.protect" xml:space="preserve">
+    <value>Proteger</value>
+  </data>
+  <data name="flyout.followsLaptop" xml:space="preserve">
+    <value>Segue a tela do notebook</value>
+  </data>
+  <data name="flyout.lowLight.title" xml:space="preserve">
+    <value>Pouca iluminação</value>
+  </data>
+  <data name="flyout.lowLight.text" xml:space="preserve">
+    <value>A câmera não enxerga o suficiente para confirmar presença. A proteção espera a luz voltar.</value>
+  </data>
   <data name="flyout.button.settings" xml:space="preserve">
     <value>Configurações</value>
   </data>
@@ -169,6 +181,9 @@
   <data name="launch" xml:space="preserve">
     <value>Iniciar ao entrar no Windows</value>
   </data>
+  <data name="launchHelp" xml:space="preserve">
+    <value>O TelaViva abre na bandeja quando você entra no Windows.</value>
+  </data>
   <data name="protection.title" xml:space="preserve">
     <value>Proteção OLED</value>
   </data>
@@ -178,17 +193,26 @@
   <data name="presenceHelp" xml:space="preserve">
     <value>A detecção facial só é ativada quando o detector local está disponível.</value>
   </data>
+  <data name="presenceCheck.title" xml:space="preserve">
+    <value>Verificação de presença</value>
+  </data>
   <data name="presenceMinBrightness" xml:space="preserve">
     <value>Verificar presença só acima do brilho</value>
   </data>
   <data name="presenceMinBrightnessHelp" xml:space="preserve">
     <value>A câmera fica desligada enquanto a tela monitorada estiver com brilho igual ou inferior a este valor.</value>
   </data>
+  <data name="keepAwake.title" xml:space="preserve">
+    <value>Manter ativo</value>
+  </data>
   <data name="keepAwake.toggle" xml:space="preserve">
     <value>Manter ativo enquanto um rosto for detectado</value>
   </data>
   <data name="keepAwake.help" xml:space="preserve">
     <value>Mantém o monitoramento ativo na bateria e em qualquer nível de brilho. A câmera e a detecção facial local consomem energia enquanto esta opção estiver ligada. As políticas do Windows e ações manuais de bloqueio, protetor de tela ou suspensão continuam prevalecendo.</value>
+  </data>
+  <data name="keepAwake.monitoringTitle" xml:space="preserve">
+    <value>Monitoramento de presença</value>
   </data>
   <data name="keepAwake.monitoring" xml:space="preserve">
     <value>O monitoramento de presença funciona independentemente da proteção OLED e do ajuste de bateria salvo.</value>
@@ -211,32 +235,32 @@
   <data name="keepAwake.status.suspended" xml:space="preserve">
     <value>Pausado enquanto a sessão ou a tela estiver indisponível.</value>
   </data>
-  <data name="lockOnAbsence.toggle" xml:space="preserve">
-    <value>Bloquear a tela após ausência confirmada</value>
-  </data>
-  <data name="lockOnAbsence.delay" xml:space="preserve">
-    <value>Espera antes de bloquear</value>
-  </data>
-  <data name="lockOnAbsence.help" xml:space="preserve">
-    <value>Depois que o brilho diminui porque ninguém está diante da tela, o app espera esse tempo e confere de novo. Se ainda não ver ninguém e a luz for suficiente, bloqueia a sessão. Nunca desbloqueia a sessão nem acorda o computador.</value>
-  </data>
   <data name="alwaysOnCamera" xml:space="preserve">
     <value>Manter a câmera ligada</value>
   </data>
   <data name="alwaysOnCameraHelp" xml:space="preserve">
     <value>Mantém a câmera ligada entre as verificações, respeitando as pausas por bateria e tela desligada.</value>
   </data>
+  <data name="alwaysOnCameraWarningTitle" xml:space="preserve">
+    <value>Se desligar esta opção</value>
+  </data>
   <data name="alwaysOnCameraWarning" xml:space="preserve">
-    <value>Desmarcar esta opção pode causar problemas de detecção, dependendo da câmera, e gerar eventos de "pouca iluminação", porque a câmera passa a ser aberta só a cada verificação.</value>
+    <value>Algumas câmeras passam a ter problemas de detecção e eventos de "pouca iluminação", porque a câmera é aberta só a cada verificação.</value>
   </data>
   <data name="saver" xml:space="preserve">
     <value>Reduzir durante o protetor de tela</value>
+  </data>
+  <data name="saverHelp" xml:space="preserve">
+    <value>Escurece as telas protegidas enquanto o protetor de tela estiver ativo.</value>
   </data>
   <data name="protectionBrightness" xml:space="preserve">
     <value>Brilho na proteção</value>
   </data>
   <data name="protection.monitor.toggle" xml:space="preserve">
     <value>Proteger este monitor</value>
+  </data>
+  <data name="protection.monitor.subtitle" xml:space="preserve">
+    <value>Monitor externo · DDC/CI</value>
   </data>
   <data name="protection.monitors.title" xml:space="preserve">
     <value>Monitores na proteção</value>
@@ -245,16 +269,25 @@
     <value>Nenhum monitor conectado</value>
   </data>
   <data name="protection.monitors.help" xml:space="preserve">
-    <value>Monitores desativados nunca são escurecidos pela proteção por presença ou protetor de tela.</value>
+    <value>Monitores desativados nunca são escurecidos pela proteção por presença ou protetor de tela. O suporte depende do monitor, cabo, dock, hub, adaptador e caminho de conexão.</value>
   </data>
   <data name="battery" xml:space="preserve">
     <value>Suspender verificações na bateria</value>
   </data>
+  <data name="batteryHelp" xml:space="preserve">
+    <value>Pausa a câmera enquanto o notebook estiver fora da tomada.</value>
+  </data>
   <data name="check" xml:space="preserve">
     <value>Intervalo de verificação</value>
   </data>
+  <data name="checkHelp" xml:space="preserve">
+    <value>Tempo entre verificações enquanto alguém está diante da tela.</value>
+  </data>
   <data name="return" xml:space="preserve">
     <value>Intervalo para retorno</value>
+  </data>
+  <data name="returnHelp" xml:space="preserve">
+    <value>Tempo entre verificações enquanto a tela está escurecida, para restaurar o brilho rápido.</value>
   </data>
   <data name="availability" xml:space="preserve">
     <value>Disponibilidade</value>
@@ -266,7 +299,7 @@
     <value>Usar câmera padrão</value>
   </data>
   <data name="cameraHelp" xml:space="preserve">
-    <value>A câmera só será solicitada quando houver um detector local validado e a proteção estiver ativa.</value>
+    <value>Só é solicitada quando houver um detector local validado e a proteção estiver ativa.</value>
   </data>
   <data name="monitoredDisplay" xml:space="preserve">
     <value>Tela monitorada</value>
@@ -300,6 +333,30 @@
   </data>
   <data name="hardwareKeys.status.listenerUnavailable" xml:space="preserve">
     <value>O controle pelo teclado está indisponível; o Windows continua tratando as teclas.</value>
+  </data>
+  <data name="osd.title" xml:space="preserve">
+    <value>Indicador na tela</value>
+  </data>
+  <data name="osd.volume.toggle" xml:space="preserve">
+    <value>Mostrar ao mudar o volume</value>
+  </data>
+  <data name="osd.volume.help" xml:space="preserve">
+    <value>Deixe desligado se o monitor já mostra o volume na própria tela.</value>
+  </data>
+  <data name="osd.footer" xml:space="preserve">
+    <value>Aparece no centro, acima da barra de tarefas, no monitor ajustado. A tela do notebook continua com o indicador do Windows.</value>
+  </data>
+  <data name="osd.label.volume" xml:space="preserve">
+    <value>Volume</value>
+  </data>
+  <data name="osd.caption" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="osd.announce.volume" xml:space="preserve">
+    <value>Volume do {0}: {1}%</value>
+  </data>
+  <data name="osd.announce.muted" xml:space="preserve">
+    <value>Volume do {0}: mudo</value>
   </data>
   <data name="settings.tab.general" xml:space="preserve">
     <value>Geral</value>
@@ -343,6 +400,9 @@
   <data name="inference.inUse" xml:space="preserve">
     <value>Em uso: {0}</value>
   </data>
+  <data name="inference.inUseTitle" xml:space="preserve">
+    <value>Em uso</value>
+  </data>
   <data name="inference.notDecided" xml:space="preserve">
     <value>O dispositivo é escolhido quando a detecção começa.</value>
   </data>
@@ -355,17 +415,8 @@
   <data name="about.version" xml:space="preserve">
     <value>Versão</value>
   </data>
-  <data name="about.project" xml:space="preserve">
-    <value>Projeto</value>
-  </data>
-  <data name="about.credits.architect" xml:space="preserve">
-    <value>Arquitetado por</value>
-  </data>
-  <data name="about.credits.coder" xml:space="preserve">
-    <value>Codificado por</value>
-  </data>
-  <data name="about.credits.coders" xml:space="preserve">
-    <value>Claude e Codex</value>
+  <data name="about.versionLicense" xml:space="preserve">
+    <value>Versão {0} · Licença MIT</value>
   </data>
   <data name="about.update.title" xml:space="preserve">
     <value>Atualizações</value>
@@ -389,10 +440,103 @@
     <value>Não foi possível verificar atualizações</value>
   </data>
   <data name="about.update.checkNow" xml:space="preserve">
-    <value>Verificar agora</value>
+    <value>Verificar atualizações</value>
   </data>
   <data name="about.update.openRelease" xml:space="preserve">
     <value>Abrir página da versão</value>
+  </data>
+  <data name="about.copyright" xml:space="preserve">
+    <value>© 2026 Cássio de Freitas e Silva</value>
+  </data>
+  <data name="about.update.lastChecked" xml:space="preserve">
+    <value>Última verificação: {0}</value>
+  </data>
+  <data name="about.update.auto" xml:space="preserve">
+    <value>Verificar atualização automaticamente</value>
+  </data>
+  <data name="about.update.autoHelp" xml:space="preserve">
+    <value>Procura uma versão nova no máximo a cada 6 horas e avisa aqui. Nunca instala nada.</value>
+  </data>
+  <data name="about.trayHint.title" xml:space="preserve">
+    <value>Mantenha o TelaViva visível</value>
+  </data>
+  <data name="about.trayHint.body" xml:space="preserve">
+    <value>O Windows 11 pode esconder ícones novos no menu de ícones ocultos. Ative o TelaViva em Outros ícones da bandeja do sistema.</value>
+  </data>
+  <data name="about.trayHint.open" xml:space="preserve">
+    <value>Abrir configurações da barra de tarefas</value>
+  </data>
+  <data name="about.section.title" xml:space="preserve">
+    <value>Sobre</value>
+  </data>
+  <data name="about.project.title" xml:space="preserve">
+    <value>Projeto</value>
+  </data>
+  <data name="about.site.title" xml:space="preserve">
+    <value>Site do projeto</value>
+  </data>
+  <data name="about.site.open" xml:space="preserve">
+    <value>Abrir</value>
+  </data>
+  <data name="about.licenses.title" xml:space="preserve">
+    <value>Licenças</value>
+  </data>
+  <data name="about.thirdParty.title" xml:space="preserve">
+    <value>Componentes de terceiros</value>
+  </data>
+  <data name="about.thirdParty.detail" xml:space="preserve">
+    <value>ONNX Runtime e modelo RetinaFace</value>
+  </data>
+  <data name="about.thirdParty.licenses" xml:space="preserve">
+    <value>Licenças…</value>
+  </data>
+  <data name="about.thirdParty.intro" xml:space="preserve">
+    <value>O TelaViva OLED é distribuído sob a licença MIT. Seguem os avisos dos componentes de código aberto dentro do aplicativo.</value>
+  </data>
+  <data name="about.thirdParty.hint" xml:space="preserve">
+    <value>Mostra os avisos de licença dos componentes.</value>
+  </data>
+  <data name="about.thirdParty.close" xml:space="preserve">
+    <value>Fechar</value>
+  </data>
+  <data name="about.thirdParty.missing" xml:space="preserve">
+    <value>Os arquivos de avisos não estão nesta versão.</value>
+  </data>
+  <data name="about.thirdParty.loading" xml:space="preserve">
+    <value>Carregando…</value>
+  </data>
+  <data name="about.thirdParty.find" xml:space="preserve">
+    <value>Localizar</value>
+  </data>
+  <data name="about.thirdParty.findPrevious" xml:space="preserve">
+    <value>Anterior</value>
+  </data>
+  <data name="about.thirdParty.findNext" xml:space="preserve">
+    <value>Próxima</value>
+  </data>
+  <data name="about.thirdParty.noMatch" xml:space="preserve">
+    <value>Nenhum resultado</value>
+  </data>
+  <data name="about.thirdParty.findPlaceholder" xml:space="preserve">
+    <value>Localizar nos avisos</value>
+  </data>
+  <data name="lock.title" xml:space="preserve">
+    <value>Bloqueio</value>
+  </data>
+  <data name="lock.toggle" xml:space="preserve">
+    <value>Bloquear a tela após ausência confirmada</value>
+  </data>
+  <data name="lock.help" xml:space="preserve">
+    <value>Depois que o brilho diminui porque ninguém está diante da tela, o app espera esse tempo e confere de novo. Se ainda não ver ninguém e a luz for suficiente, bloqueia a sessão. Nunca desbloqueia.</value>
+  </data>
+  <data name="lock.delay" xml:space="preserve">
+    <value>Espera antes de bloquear</value>
+  </data>
+  <data name="lock.delayHelp" xml:space="preserve">
+    <value>Entre 1 e 60 segundos (por exemplo, 5 s).</value>
+  </data>
+  <data name="hardwareKeys.step.help" xml:space="preserve">
+    <value>De 1 a 15 pontos por toque. Com Shift: 1 ponto.</value>
   </data>
   <data name="ambient.toggle" xml:space="preserve">
     <value>Seguir o brilho da tela do notebook</value>
@@ -500,13 +644,13 @@
     <value>Tela do Notebook</value>
   </data>
   <data name="builtin.protection.toggle.help" xml:space="preserve">
-    <value>Escurece a tela do notebook enquanto a proteção por presença ou por protetor de tela estiver ativa.</value>
+    <value>Escurece a tela do notebook enquanto a proteção estiver ativa.</value>
   </data>
   <data name="builtin.protection.option.title" xml:space="preserve">
-    <value>Desativar a configuração do Windows "Alterar o brilho automaticamente quando a iluminação for alterada" durante a proteção</value>
+    <value>Desativar o brilho automático do Windows durante a proteção</value>
   </data>
   <data name="builtin.protection.option.help" xml:space="preserve">
-    <value>O TelaViva desativa essa configuração do Windows enquanto escurece a tela do notebook e a reativa depois. Não é a página Brilho automático do TelaViva.</value>
+    <value>Desliga "Alterar o brilho automaticamente quando a iluminação for alterada" enquanto escurece a tela do notebook e religa depois.</value>
   </data>
   <data name="builtin.notice.autoBrightnessUnknown" xml:space="preserve">
     <value>O TelaViva não conseguiu verificar a configuração do Windows "Alterar o brilho automaticamente quando a iluminação for alterada". A tela do notebook pode mudar de brilho enquanto estiver escurecida.</value>

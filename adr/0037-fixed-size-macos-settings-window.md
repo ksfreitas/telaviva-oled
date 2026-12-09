@@ -1,6 +1,6 @@
 # ADR-0037: Give the macOS Settings window one fixed size
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0047](0047-resizable-macos-settings-window.md)
 **Date:** 2026-10-23
 **Feature:** lock-macos-settings-window-size
 **Spec:** [Chore plan](../specs/archived/lock-macos-settings-window-size/plan.md)

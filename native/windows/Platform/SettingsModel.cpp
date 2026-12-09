@@ -15,6 +15,10 @@ constexpr double kPresenceIntervalMin = 5.0;
 constexpr double kPresenceIntervalMax = 300.0;
 constexpr double kReturnIntervalMin = 0.25;
 constexpr double kReturnIntervalMax = 5.0;
+constexpr double kMinBrightnessMin = 1.0;
+constexpr double kMinBrightnessMax = 90.0;
+constexpr double kLockDelayMin = 1.0;
+constexpr double kLockDelayMax = 60.0;
 constexpr int kKeyStepMin = 1;
 constexpr int kKeyStepMax = 15;
 constexpr double kTargetMin = 0.0;
@@ -185,9 +189,9 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings)
     draft.alwaysOnCamera = settings.always_on_camera;
     draft.screensaverProtectionEnabled = settings.screensaver_protection_enabled;
     draft.keepAwakeWithPresence = settings.keep_awake_with_presence;
-    draft.lockOnAbsence = settings.lock_on_absence;
-    draft.lockDelayS = settings.lock_delay_s;
     draft.hardwareKeysEnabled = settings.hardware_keys_enabled;
+    draft.osdBrightnessEnabled = settings.osd_brightness_enabled;
+    draft.osdVolumeEnabled = settings.osd_volume_enabled;
     draft.brightnessKeyStep = settings.brightness_key_step;
     draft.volumeKeyStep = settings.volume_key_step;
     draft.ambientFollowEnabled = settings.ambient_follow_enabled;
@@ -196,6 +200,8 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings)
     draft.presenceMinBrightnessByDisplay = settings.presence_min_brightness_by_display;
     draft.protectionDisabled = settings.protection_disabled;
     draft.inferenceDevice = settings.inference_device;
+    draft.lockOnAbsence = settings.lock_on_absence;
+    draft.lockDelayS = settings.lock_delay_s;
     return draft;
 }
 
@@ -208,11 +214,12 @@ SettingsDraft clampToCoreRanges(SettingsDraft draft)
         clampNumber(draft.presenceSamplingIntervalS, kPresenceIntervalMin, kPresenceIntervalMax, 10.0);
     draft.returnSamplingIntervalS =
         clampNumber(draft.returnSamplingIntervalS, kReturnIntervalMin, kReturnIntervalMax, 0.5);
-    draft.presenceMinBrightnessPercent = clampNumber(
-        draft.presenceMinBrightnessPercent, kPresenceMinBrightnessMin, kPresenceMinBrightnessMax, 20.0);
-    draft.lockDelayS = clampNumber(draft.lockDelayS, kLockDelayMin, kLockDelayMax, kLockDelayDefault);
+    draft.presenceMinBrightnessPercent =
+        clampNumber(draft.presenceMinBrightnessPercent, kMinBrightnessMin, kMinBrightnessMax, 20.0);
     draft.brightnessKeyStep = clampStep(draft.brightnessKeyStep);
     draft.volumeKeyStep = clampStep(draft.volumeKeyStep);
+    // Whole seconds: round first, then clamp, so 0.4 becomes 1 and 2.5 becomes 3. NaN still becomes 5.
+    draft.lockDelayS = clampNumber(std::round(draft.lockDelayS), kLockDelayMin, kLockDelayMax, 5.0);
 
     std::map<std::string, double> targets;
     for (const auto& [id, value] : draft.screensaverTargets) {
@@ -225,7 +232,7 @@ SettingsDraft clampToCoreRanges(SettingsDraft draft)
     std::map<std::string, double> presenceByDisplay;
     for (const auto& [id, value] : draft.presenceMinBrightnessByDisplay) {
         if (validId(id)) {
-            presenceByDisplay[id] = clampNumber(value, kPresenceMinBrightnessMin, kPresenceMinBrightnessMax, 20.0);
+            presenceByDisplay[id] = clampNumber(value, kMinBrightnessMin, kMinBrightnessMax, 20.0);
         }
     }
     draft.presenceMinBrightnessByDisplay = std::move(presenceByDisplay);
@@ -273,10 +280,10 @@ std::string buildSettingsPayload(const SettingsDraft& input)
     settings.add("always_on_camera", boolText(draft.alwaysOnCamera));
     settings.add("screensaver_protection_enabled", boolText(draft.screensaverProtectionEnabled));
     settings.add("keep_awake_with_presence", boolText(draft.keepAwakeWithPresence));
-    settings.add("lock_on_absence", boolText(draft.lockOnAbsence));
-    settings.add("lock_delay_s", numberText(draft.lockDelayS));
     settings.add("launch_at_login", boolText(draft.launchAtLogin));
     settings.add("hardware_keys_enabled", boolText(draft.hardwareKeysEnabled));
+    settings.add("osd_brightness_enabled", boolText(draft.osdBrightnessEnabled));
+    settings.add("osd_volume_enabled", boolText(draft.osdVolumeEnabled));
     settings.add("brightness_key_step", std::to_string(draft.brightnessKeyStep));
     settings.add("volume_key_step", std::to_string(draft.volumeKeyStep));
     settings.add("inference_device", jsonQuote(draft.inferenceDevice));
@@ -285,6 +292,8 @@ std::string buildSettingsPayload(const SettingsDraft& input)
     settings.add("protection_disabled", disabled);
     settings.add("builtin_auto_brightness_off_on_protection", boolText(draft.builtinAutoBrightnessOffOnProtection));
     settings.add("presence_min_brightness_by_display", presenceByDisplay);
+    settings.add("lock_on_absence", boolText(draft.lockOnAbsence));
+    settings.add("lock_delay_s", numberText(draft.lockDelayS));
 
     return buildUpdateSettings(settings.finish());
 }

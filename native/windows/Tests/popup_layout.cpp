@@ -1,6 +1,6 @@
 // Tests for the flyout size rules in native/windows/Platform/PopupLayout.h.
-// Expected values follow the default metrics: chrome 68 (12 padding + 56 footer),
-// cards 132 / 132 / 88, spacing 8, maxHeight 640.
+// Expected values follow the default metrics: chrome 120 (8 card-area padding + 64 header
+// + 48 footer), cards 132 / 132 / 88, spacing 8, maxHeight 640.
 #include "TestHarness.h"
 
 #include "../Platform/PopupLayout.h"
@@ -23,13 +23,20 @@ bool nearlyEqual(double a, double b)
     return std::fabs(a - b) < kTolerance;
 }
 
+// Chrome of the default metrics: card-area padding, header and footer.
+double defaultChrome()
+{
+    const PopupMetrics metrics;
+    return metrics.outerPadding + metrics.headerHeight + metrics.footerHeight;
+}
+
 }  // namespace
 
 TEST(popupLayout_zeroCardsGiveEmptyStateSize)
 {
     const PopupSize size = telaviva::computePopupSize(std::span<const CardKind>{});
-    // 12 padding + 0 header + 96 empty state + 56 footer.
-    CHECK(nearlyEqual(size.height, 164.0));
+    // Chrome plus the 96 empty state.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 96.0));
     CHECK(nearlyEqual(size.width, 360.0));
     CHECK(!size.scrolls);
     CHECK_EQ(size.visibleCards, 0);
@@ -39,17 +46,19 @@ TEST(popupLayout_emptyStateNeverSmallerThanFooterAndPadding)
 {
     PopupMetrics metrics;
     metrics.emptyStateHeight = 0;
+    // Header 0 as before: the chrome then equals the floor (footer and padding).
+    metrics.headerHeight = 0;
     const PopupSize size = telaviva::computePopupSize(std::span<const CardKind>{}, metrics);
-    // Footer 56 + padding 12.
-    CHECK(nearlyEqual(size.height, 68.0));
+    // Footer plus card-area padding.
+    CHECK(nearlyEqual(size.height, metrics.footerHeight + metrics.outerPadding));
 }
 
 TEST(popupLayout_oneCardHasNoSpacing)
 {
     const CardKind cards[] = {CardKind::BrightnessAndVolume};
     const PopupSize size = telaviva::computePopupSize(cards);
-    // 68 chrome + 132 card.
-    CHECK(nearlyEqual(size.height, 200.0));
+    // Chrome plus one 132 card.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 132.0));
     CHECK(!size.scrolls);
     CHECK_EQ(size.visibleCards, 1);
 }
@@ -58,8 +67,8 @@ TEST(popupLayout_twoMixedCardsAddOneSpacing)
 {
     const CardKind cards[] = {CardKind::BrightnessAndVolume, CardKind::Followed};
     const PopupSize size = telaviva::computePopupSize(cards);
-    // 68 chrome + 132 + 88 + 8 spacing.
-    CHECK(nearlyEqual(size.height, 296.0));
+    // Chrome plus 132 + 88 and one 8 spacing.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 132.0 + 88.0 + 8.0));
     CHECK(!size.scrolls);
     CHECK_EQ(size.visibleCards, 2);
 }
@@ -69,8 +78,8 @@ TEST(popupLayout_threeMixedCardsAddTwoSpacings)
     const CardKind cards[] = {CardKind::BrightnessAndVolume, CardKind::FollowedWithProtection,
                               CardKind::Followed};
     const PopupSize size = telaviva::computePopupSize(cards);
-    // 68 chrome + 132 + 132 + 88 + 16 spacing.
-    CHECK(nearlyEqual(size.height, 436.0));
+    // Chrome plus 132 + 132 + 88 and two 8 spacings.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 132.0 + 132.0 + 88.0 + 2 * 8.0));
     CHECK(!size.scrolls);
     CHECK_EQ(size.visibleCards, 3);
 }
@@ -84,7 +93,7 @@ TEST(popupLayout_fourCardsUseThreeCardPrefix)
     const PopupSize size4 = telaviva::computePopupSize(cards4);
     const PopupSize size3 = telaviva::computePopupSize(cards3);
     CHECK(nearlyEqual(size4.height, size3.height));
-    CHECK(nearlyEqual(size4.height, 436.0));
+    CHECK(nearlyEqual(size4.height, defaultChrome() + 132.0 + 132.0 + 88.0 + 2 * 8.0));
     CHECK(size4.scrolls);
     CHECK_EQ(size4.visibleCards, 3);
 }
@@ -97,8 +106,8 @@ TEST(popupLayout_tenCardsScrollAfterThreeVisible)
                               CardKind::BrightnessAndVolume, CardKind::BrightnessAndVolume,
                               CardKind::BrightnessAndVolume, CardKind::BrightnessAndVolume};
     const PopupSize size = telaviva::computePopupSize(cards);
-    // 68 chrome + 3 * 132 + 2 * 8 spacing.
-    CHECK(nearlyEqual(size.height, 480.0));
+    // Chrome plus three 132 cards and two 8 spacings.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 3 * 132.0 + 2 * 8.0));
     CHECK(size.scrolls);
     CHECK_EQ(size.visibleCards, 3);
 }
@@ -116,8 +125,8 @@ TEST(popupLayout_onlyFirstThreeHeightsCount)
     const CardKind cards[] = {CardKind::Followed, CardKind::FollowedWithProtection,
                               CardKind::Followed, CardKind::BrightnessAndVolume};
     const PopupSize size = telaviva::computePopupSize(cards, metrics);
-    // 12 + 56 chrome + (10 + 20 + 10) + 2 * 4 spacing.
-    CHECK(nearlyEqual(size.height, 116.0));
+    // Chrome plus (10 + 20 + 10) and two 4 spacings.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 10.0 + 20.0 + 10.0 + 2 * 4.0));
     CHECK(size.scrolls);
     CHECK_EQ(size.visibleCards, 3);
 }
@@ -129,8 +138,8 @@ TEST(popupLayout_maxHeightReducesVisibleCards)
     const CardKind cards[] = {CardKind::BrightnessAndVolume, CardKind::BrightnessAndVolume,
                               CardKind::BrightnessAndVolume};
     const PopupSize size = telaviva::computePopupSize(cards, metrics);
-    // Three cards need 480, so two cards (68 + 264 + 8 = 340) are used.
-    CHECK(nearlyEqual(size.height, 340.0));
+    // Three cards do not fit under 400, so two cards (chrome + 264 + 8) are used.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 264.0 + 8.0));
     CHECK(size.scrolls);
     CHECK_EQ(size.visibleCards, 2);
 }
@@ -167,8 +176,8 @@ TEST(popupLayout_followedCardsUseSmallerHeight)
 
     const CardKind cards[] = {CardKind::Followed};
     const PopupSize size = telaviva::computePopupSize(cards, metrics);
-    // 68 chrome + 88 card.
-    CHECK(nearlyEqual(size.height, 156.0));
+    // Chrome plus one 88 card.
+    CHECK(nearlyEqual(size.height, defaultChrome() + 88.0));
 }
 
 TEST(popupLayout_widthPassesThrough)

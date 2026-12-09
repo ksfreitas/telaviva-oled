@@ -42,6 +42,8 @@ using AmbientCurvesSnapshot = std::map<std::string, std::vector<AmbientCurvePoin
 struct SettingsSnapshot {
     bool presence_protection_enabled = false;
     bool hardware_keys_enabled = false;
+    bool osd_brightness_enabled = true;
+    bool osd_volume_enabled = false;
     bool ambient_follow_enabled = false;
     std::string locale;
     double presence_sampling_interval_s = 0.0;
@@ -54,8 +56,6 @@ struct SettingsSnapshot {
     bool always_on_camera = true;
     bool screensaver_protection_enabled = false;
     bool keep_awake_with_presence = false;
-    bool lock_on_absence = false;
-    double lock_delay_s = 5.0;
     bool launch_at_login = false;
     int brightness_key_step = 5;
     std::map<std::string, double> screensaver_targets;
@@ -69,6 +69,9 @@ struct SettingsSnapshot {
     std::vector<std::string> camera_history;
     // Keyed by display id (a monitor id or "builtin"), as screensaver_targets is.
     std::map<std::string, double> presence_min_brightness_by_display;
+    // Lock on absence. The defaults match the core for a snapshot that omits them.
+    bool lock_on_absence = false;
+    double lock_delay_s = 5.0;
 };
 
 struct ChannelSnapshot {
@@ -159,12 +162,15 @@ struct KeepAwakeSnapshot {
     std::string reason;
 };
 
-// The snapshot object lock. Defaults are the idle state for a snapshot that omits it.
+// The snapshot object lock. Defaults are the inert state for a snapshot that omits it.
 struct LockSnapshot {
+    // Mirrors settings.lock_on_absence.
     bool enabled = false;
+    // idle, armed, requested, locked or failed; idle when the option is off.
     std::string stage = "idle";
+    // True only in stage requested: the shell must lock the session now.
     bool requested = false;
-    // Set only when the core sent a whole, non-negative number; nullopt otherwise.
+    // Unique per request. Null outside the stages requested, locked and failed, and for a negative or non-finite value.
     std::optional<uint64_t> token;
 };
 
@@ -195,8 +201,6 @@ std::string buildMonitorDisplayState(const std::string& monitorId, uint64_t gene
 std::string buildPower(std::optional<bool> onBattery);
 std::string buildScreensaver(const std::string& state);
 std::string buildKeepAwakeSession(bool active);
-// error is omitted when empty.
-std::string buildLockResult(uint64_t token, bool ok, const std::string& error);
 std::string buildPresenceObservation(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration,
                                      const std::optional<std::string>& cameraStatus);
 std::string buildCameraStatus(const std::string& status, std::optional<uint64_t> generation);
@@ -208,6 +212,8 @@ std::string buildSetBrightness(const std::string& monitorId, double value,
 std::string buildSetVolume(const std::string& monitorId, double value, std::optional<uint64_t> connectionGeneration);
 std::string buildHardwareResult(uint64_t actionId, uint64_t generation, bool ok, std::optional<double> value,
                                 const std::optional<std::string>& error);
+// The error code is sent only when set; the shell sets it only on failure.
+std::string buildLockResult(uint64_t token, bool ok, const std::optional<std::string>& error);
 // settingsJson must already be a JSON object; it is embedded unchanged.
 std::string buildUpdateSettings(const std::string& settingsJson);
 

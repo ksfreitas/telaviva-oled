@@ -73,6 +73,7 @@
         ],
         "next_deadline": 1.02,
         "value": {
+          "acted": true,
           "consume": true
         }
       }
@@ -100,6 +101,7 @@
         ],
         "next_deadline": 1.02,
         "value": {
+          "acted": true,
           "consume": true
         }
       }
@@ -127,6 +129,7 @@
         ],
         "next_deadline": 1.02,
         "value": {
+          "acted": true,
           "consume": true
         }
       }
@@ -148,6 +151,7 @@
         "effects": [],
         "next_deadline": 1.02,
         "value": {
+          "acted": true,
           "consume": true
         }
       }

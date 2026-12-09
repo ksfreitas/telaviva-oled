@@ -33,6 +33,8 @@ final class UpdateChecker: ObservableObject {
     private static let failureLifetime: TimeInterval = 30
 
     @Published private(set) var state: UpdateState = .idle
+    /// Time of the last settled upToDate, updateAvailable or noRelease check; failed and rate-limited checks keep it.
+    @Published private(set) var lastCheckedAt: Date?
 
     private let installedVersion: String
     private let fetcher: UpdateFetching
@@ -57,7 +59,7 @@ final class UpdateChecker: ObservableObject {
         startCheck()
     }
 
-    /// Called by the "Check now" button. Ignored while a check runs or within 30 s of the last attempt.
+    /// Called by the "Check now" button and by the automatic check. It ignores a settled result, but not a running check or an attempt less than 30 s old.
     func checkNow() {
         guard state != .checking else { return }
         if let lastAttempt, now().timeIntervalSince(lastAttempt) < Self.failureLifetime { return }
@@ -115,6 +117,12 @@ final class UpdateChecker: ObservableObject {
     private func settle(_ result: UpdateState) {
         state = result
         settledAt = now()
+        switch result {
+        case .upToDate, .updateAvailable, .noRelease:
+            lastCheckedAt = settledAt
+        default:
+            break
+        }
     }
 
     private static func makeRequest(installedVersion: String) -> URLRequest {

@@ -28,13 +28,6 @@ namespace winrt::TelaViva::implementation
         void SetOnLanguageChanged(std::function<void()> callback);
 
     private:
-        // One screensaver target: its slider and readout, updated in place by the poll.
-        struct TargetRow {
-            std::string monitorId;
-            winrt::Microsoft::UI::Xaml::Controls::Slider slider{ nullptr };
-            winrt::Microsoft::UI::Xaml::Controls::TextBlock readout{ nullptr };
-        };
-
         // Loads the settings once, when the host is set and the page is shown.
         void tryLoad();
         void notifyLanguageChanged();
@@ -49,9 +42,6 @@ namespace winrt::TelaViva::implementation
         void fillCameraBox(const std::optional<std::string>& selected);
         void updateCameraStatus(const telaviva::Snapshot& snapshot);
         void buildMonitorRows(const telaviva::Snapshot& snapshot);
-        // Adds one protection brightness row, named after its display; the caller looks up the stored value.
-        void addTargetRow(const std::string& id, const winrt::hstring& name, double stored, bool brightnessSupported);
-        void updateTargets(const telaviva::Snapshot& snapshot);
         // Rebuilds the monitored display picker when its choices change, and keeps its selection and the threshold in step.
         void fillMonitoredBox(const telaviva::Snapshot& snapshot);
         void syncMonitoredDisplay(const telaviva::Snapshot& snapshot);
@@ -78,7 +68,6 @@ namespace winrt::TelaViva::implementation
         std::string monitorSignature_;
         // Selectable cameras in the picker, in the same order as its items after the default.
         std::vector<telaviva::CameraInfo> cameras_;
-        std::vector<TargetRow> targets_;
         // Choices of the monitored display picker, in the same order as its items.
         std::vector<telaviva::MonitoredDisplayItem> monitoredItems_;
         // Picker choices the picker was built for: built-in visibility and each monitor's id, name and usability.
@@ -90,16 +79,15 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Controls::ComboBox cameraBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox monitoredBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox thresholdBox_{ nullptr };
-        // Lock on confirmed absence: its switch, and the wait before the lock; both follow presence protection.
-        winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch lockSwitch_{ nullptr };
+        // Wait before the lock check, editable only while lock on absence is on.
         winrt::Microsoft::UI::Xaml::Controls::NumberBox lockDelayBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel monitorsPanel_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::StackPanel targetsPanel_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock cameraStatusText_{ nullptr };
+        // Camera status line, a status line built by MakeStatusLine and updated in place by the poll.
+        winrt::Microsoft::UI::Xaml::FrameworkElement cameraStatus_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar cameraInfoBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::HyperlinkButton cameraLink_{ nullptr };
-        // Keep-awake status under its switch, and the timer that refreshes it while the switch is on.
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock keepAwakeStatus_{ nullptr };
+        // Keep-awake status line under its switch, and the timer that refreshes it while the switch is on.
+        winrt::Microsoft::UI::Xaml::FrameworkElement keepAwakeStatus_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer keepAwakeTimer_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer poll_{ nullptr };
     };

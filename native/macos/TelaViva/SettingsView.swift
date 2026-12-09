@@ -9,6 +9,8 @@ struct SettingsView: View {
     /// Tab selection shared with the menus; menus set it before showing the window.
     @ObservedObject var navigation: SettingsNavigation
     let updateChecker: UpdateChecker
+    /// The automatic check's schedule and switch state; the About page shows the switch.
+    let autoUpdate: AutoUpdateScheduler
     let installedVersion: String
     var requestHardwareKeyPermission: () -> Void = {
         (NSApp.delegate as? MenuBarController)?.requestHardwareKeyPermission()
@@ -32,6 +34,8 @@ struct SettingsView: View {
     @State private var battery = true
     @State private var login = false
     @State private var hardwareKeys = false
+    @State private var osdBrightness = true
+    @State private var osdVolume = false
     @State private var brightnessKeyStep = 5.0
     @State private var volumeKeyStep = 5.0
     /// The threshold the slider shows: the monitored display's own value, synced from the snapshot, never the global draft.
@@ -70,24 +74,41 @@ struct SettingsView: View {
         cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external], mediaType: .video, position: .unspecified).devices
     }
 
+    /// The sidebar's selection. The list writes nil when the selected row is clicked again; the page stays as it is.
+    private var sidebarSelection: Binding<SettingsTab?> {
+        Binding(get: { navigation.tab }, set: { if let tab = $0 { navigation.tab = tab } })
+    }
+
+    /// A System Settings style split view: the page list in a sidebar the user can resize, the selected page beside it.
     private var settingsTabs: some View {
-        // Tabs read and write the drafts owned here; save() and load() stay in this view.
-        TabView(selection: $navigation.tab) {
-            generalTab
-                .tabItem { Text(AppText.string("settings.tab.general", locale: locale)) }
-                .tag(SettingsTab.general)
-            keyboardTab
-                .tabItem { Text(AppText.string("settings.tab.keyboard", locale: locale)) }
-                .tag(SettingsTab.keyboard)
-            AmbientBrightnessView(core: core, availability: ambientAvailability, calibration: calibration)
-                .tabItem { Text(AppText.string("settings.tab.ambient", locale: locale)) }
-                .tag(SettingsTab.ambient)
-            advancedTab
-                .tabItem { Text(AppText.string("settings.tab.advanced", locale: locale)) }
-                .tag(SettingsTab.advanced)
-            AboutView(installedVersion: installedVersion, locale: locale, checker: updateChecker)
-                .tabItem { Text(AppText.string("settings.tab.about", locale: locale)) }
-                .tag(SettingsTab.about)
+        // Pages read and write the drafts owned here; save() and load() stay in this view.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            List(SettingsTab.allCases, id: \.self, selection: sidebarSelection) { tab in
+                Label {
+                    Text(AppText.string(tab.titleKey, locale: locale))
+                } icon: {
+                    SettingsSidebarTile(tab: tab)
+                }
+            }
+            .listStyle(.sidebar)
+            // Keep the toolbar removal before the column width: applied after it, the width is ignored and the
+            // sidebar falls back to about 144 pt, truncating page titles such as "Automatic brightness".
+            .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(min: SettingsWindowLayout.sidebarMinimumWidth, ideal: SettingsWindowLayout.sidebarWidth, max: SettingsWindowLayout.sidebarMaximumWidth)
+        } detail: {
+            tabContent(navigation.tab)
+                .navigationTitle(AppText.string(navigation.tab.titleKey, locale: locale))
+        }
+    }
+
+    @ViewBuilder private func tabContent(_ tab: SettingsTab) -> some View {
+        switch tab {
+        case .general: generalTab
+        case .protection: protectionTab
+        case .keyboard: keyboardTab
+        case .ambient: AmbientBrightnessView(core: core, availability: ambientAvailability, calibration: calibration)
+        case .advanced: advancedTab
+        case .about: AboutView(installedVersion: installedVersion, locale: locale, checker: updateChecker, autoUpdate: autoUpdate)
         }
     }
 
@@ -105,6 +126,8 @@ struct SettingsView: View {
         .onChange(of: locale) { _, _ in save() }
         .onChange(of: presence) { _, _ in save() }
         .onChange(of: hardwareKeys) { _, _ in save() }
+        .onChange(of: osdBrightness) { _, _ in save() }
+        .onChange(of: osdVolume) { _, _ in save() }
         .onChange(of: alwaysOnCamera) { _, _ in save() }
         .onChange(of: screensaver) { _, _ in save() }
         .onChange(of: keepAwakeWithPresence) { _, _ in save() }
@@ -127,7 +150,7 @@ struct SettingsView: View {
         }
     }
 
-    /// General tab: language and login, OLED protection, and camera availability.
+    /// General tab: language and launch at login.
     private var generalTab: some View {
         Form {
             Section(AppText.string("general", locale: locale)) {
@@ -150,35 +173,35 @@ struct SettingsView: View {
                         }
                     }
             }
-            Section(AppText.string("protection", locale: locale)) {
-                Toggle(AppText.string("presence", locale: locale), isOn: $presence)
-                    .help(AppText.string("presenceHelp", locale: locale))
-                Toggle(AppText.string("keepAwake.toggle", locale: locale), isOn: $keepAwakeWithPresence)
-                    .help(AppText.string("keepAwake.help", locale: locale))
-                Text(AppText.string("keepAwake.monitoring", locale: locale))
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(AppText.string(core.keepAwakeStatusKey, locale: locale))
-                    .font(.caption).foregroundStyle(.secondary)
-                if core.keepAwakeStatusKey == "keepAwake.status.permission" {
-                    HStack {
-                        Button(AppText.string("keepAwake.requestPermission", locale: locale), action: requestKeepAwakePermission)
-                        Button(AppText.string("keepAwake.openPrivacy", locale: locale)) {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                    }
-                    .controlSize(.small)
+        }
+        .formStyle(.grouped)
+    }
+
+    /// Keep-awake status dot: cyan only while the feature is in use, neutral for every other state.
+    private var keepAwakeStatusKind: StatusKind {
+        core.keepAwakeStatusKey == "keepAwake.status.active" ? .ok : .neutral
+    }
+
+    /// Keyboard-routing status dot: cyan only while routing is active, neutral for every other state.
+    private var hardwareKeyStatusKind: StatusKind {
+        core.hardwareKeyStatusKey == "hardwareKeys.status.enabled" ? .ok : .neutral
+    }
+
+    /// Protection tab: what dims the screens, the presence checks, keep awake, locking after absence, and which
+    /// monitors are protected.
+    private var protectionTab: some View {
+        Form {
+            Section {
+                Toggle(isOn: $presence) {
+                    Text(AppText.string("presence", locale: locale))
+                    Text(AppText.string("presenceHelp", locale: locale))
                 }
-                // Locking the session after confirmed absence; only meaningful while presence protection is on.
-                Toggle(AppText.string("lockOnAbsence.toggle", locale: locale), isOn: $lockOnAbsence)
-                    .disabled(!presence)
-                LabeledContent(AppText.string("lockOnAbsence.delay", locale: locale)) {
-                    HStack { Slider(value: $lockDelay, in: 1...60, step: 1); Text("\(Int(lockDelay)) s").monospacedDigit() }
-                }
-                .disabled(!lockOnAbsence || !presence)
-                Text(AppText.string("lockOnAbsence.help", locale: locale))
-                    .font(.caption).foregroundStyle(.secondary)
+                .help(AppText.string("presenceHelp", locale: locale))
+                Toggle(AppText.string("saver", locale: locale), isOn: $screensaver)
+            } header: {
+                Text(AppText.string("protection.section.oled", locale: locale))
+            }
+            Section {
                 // Threshold below which the camera stays off; editable only while presence protection is on.
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent(AppText.string("presenceMinBrightness", locale: locale)) {
@@ -189,8 +212,6 @@ struct SettingsView: View {
                             .replacingOccurrences(of: "{0}", with: name))
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(AppText.string("presenceMinBrightnessHelp", locale: locale))
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .disabled(!presence)
                 Picker(AppText.string("monitored.title", locale: locale), selection: monitoredDisplaySelection) {
@@ -202,7 +223,6 @@ struct SettingsView: View {
                 }
                 Text(AppText.string("monitored.help", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle(AppText.string("saver", locale: locale), isOn: $screensaver)
                 Toggle(AppText.string("battery", locale: locale), isOn: $battery)
                 LabeledContent(AppText.string("check", locale: locale)) {
                     HStack { Slider(value: $presentInterval, in: 5...300, step: 1); Text("\(Int(presentInterval)) s").monospacedDigit() }
@@ -210,12 +230,47 @@ struct SettingsView: View {
                 LabeledContent(AppText.string("return", locale: locale)) {
                     HStack { Slider(value: $returnInterval, in: 0.25...5, step: 0.25); Text(String(format: "%.2g s", returnInterval)).monospacedDigit() }
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(AppText.string("protection.monitors.title", locale: locale))
-                        .font(.subheadline.weight(.semibold))
-                    Text(AppText.string("protection.monitors.help", locale: locale))
-                        .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text(AppText.string("protection.section.presence", locale: locale))
+            } footer: {
+                Text(AppText.string("presenceMinBrightnessHelp", locale: locale))
+            }
+            Section {
+                Toggle(AppText.string("keepAwake.toggle", locale: locale), isOn: $keepAwakeWithPresence)
+                    .help(AppText.string("keepAwake.help", locale: locale))
+                Text(AppText.string("keepAwake.monitoring", locale: locale))
+                    .font(.caption).foregroundStyle(.secondary)
+                // The dot follows keepAwakeStatusKind: cyan only while keep-awake is in use; every other state is neutral.
+                StatusLabel(kind: keepAwakeStatusKind,
+                            text: AppText.string(core.keepAwakeStatusKey, locale: locale))
+                    .font(.caption)
+                if core.keepAwakeStatusKey == "keepAwake.status.permission" {
+                    HStack {
+                        Button(AppText.string("keepAwake.requestPermission", locale: locale), action: requestKeepAwakePermission)
+                        Button(AppText.string("keepAwake.openPrivacy", locale: locale)) {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                    .controlSize(.small)
                 }
+            } header: {
+                Text(AppText.string("protection.section.keepAwake", locale: locale))
+            }
+            Section {
+                // Locking the session after confirmed absence; only meaningful while presence protection is on.
+                Toggle(AppText.string("lockOnAbsence.toggle", locale: locale), isOn: $lockOnAbsence)
+                    .disabled(!presence)
+                StepperRow(title: AppText.string("lockOnAbsence.delay", locale: locale), value: $lockDelay,
+                           range: 1...60, unit: "s")
+                    .disabled(!lockOnAbsence || !presence)
+            } header: {
+                Text(AppText.string("protection.section.lock", locale: locale))
+            } footer: {
+                Text(AppText.string("lockOnAbsence.help", locale: locale))
+            }
+            Section {
                 if connectedMonitors.isEmpty && !showsBuiltInProtection {
                     Text(AppText.string("protection.monitors.none", locale: locale))
                         .foregroundStyle(.secondary)
@@ -244,43 +299,46 @@ struct SettingsView: View {
                         BuiltInNoticeLabel(protection: builtIn.protection, locale: locale)
                     }
                 }
+            } header: {
+                Text(AppText.string("protection.monitors.title", locale: locale))
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AppText.string("protection.monitors.help", locale: locale))
+                    Text(AppText.string("displayHelp", locale: locale))
+                }
             }
-            Section(AppText.string("availability", locale: locale)) {
+        }
+        .formStyle(.grouped)
+    }
+
+    /// Advanced tab: the camera (which one, its state, keeping it on between checks), then the CoreML compute-unit
+    /// preference and the current inference route.
+    private var advancedTab: some View {
+        Form {
+            Section(AppText.string("camera", locale: locale)) {
                 Picker(AppText.string("camera", locale: locale), selection: cameraSelection) {
                     Text(AppText.string("cameraPicker", locale: locale)).tag(String?.none)
                     ForEach(cameras, id: \.uniqueID) { device in Text(device.localizedName).tag(Optional(device.uniqueID)) }
                 }
-                Label(AppText.cameraInlineStatus(core.snapshot, locale: locale), systemImage: "camera")
-                Text(AppText.string("cameraHelp", locale: locale))
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(AppText.string("displayHelp", locale: locale))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .padding(20)
-    }
-
-    /// Advanced tab: the camera option (keeping the camera on between checks, with its warning), then the CoreML
-    /// compute-unit preference and the current inference route.
-    private var advancedTab: some View {
-        Form {
-            Section(AppText.string("camera", locale: locale)) {
+                // The dot is cyan only while the camera reports a face (AppText.cameraReportsFace); the text is unchanged.
+                StatusLabel(kind: AppText.cameraReportsFace(core.snapshot) ? .ok : .neutral,
+                            text: AppText.cameraInlineStatus(core.snapshot, locale: locale))
                 Toggle(AppText.string("alwaysOnCamera", locale: locale), isOn: $alwaysOnCamera)
                     .help(AppText.string("alwaysOnCameraHelp", locale: locale))
                 Text(AppText.string("alwaysOnCameraWarning", locale: locale))
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(AppText.string("cameraHelp", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
             }
             InferenceSettingsView(selection: $inferenceDevice, report: inferenceReport, locale: locale)
         }
         .formStyle(.grouped)
-        .padding(20)
     }
 
     /// Keyboard tab: hardware keys, step sizes, and the permissions they need.
     private var keyboardTab: some View {
         Form {
-            Section(AppText.string("hardwareKeys.title", locale: locale)) {
+            Section {
                 Toggle(AppText.string("hardwareKeys.toggle", locale: locale), isOn: Binding(
                     get: { hardwareKeys },
                     set: { enabled in
@@ -289,58 +347,85 @@ struct SettingsView: View {
                     }
                 ))
                     .help(AppText.string("hardwareKeys.help", locale: locale))
-                Text(AppText.string(core.hardwareKeyStatusKey, locale: locale))
-                    .font(.caption).foregroundStyle(.secondary)
-                LabeledContent(AppText.string("hardwareKeys.brightnessStep", locale: locale)) {
-                    HStack { Slider(value: $brightnessKeyStep, in: 1...15, step: 1); Text("\(Int(brightnessKeyStep)) pt").monospacedDigit() }
+                // The dot follows hardwareKeyStatusKind: cyan only while keyboard routing is active; every other state is neutral.
+                StatusLabel(kind: hardwareKeyStatusKind,
+                            text: AppText.string(core.hardwareKeyStatusKey, locale: locale))
+                    .font(.caption)
+                StepperRow(title: AppText.string("hardwareKeys.brightnessStep", locale: locale),
+                           value: $brightnessKeyStep, range: 1...15, unit: "pt")
+                    .disabled(!hardwareKeys)
+                StepperRow(title: AppText.string("hardwareKeys.volumeStep", locale: locale),
+                           value: $volumeKeyStep, range: 1...15, unit: "pt")
+                    .disabled(!hardwareKeys)
+            } header: {
+                Text(AppText.string("hardwareKeys.title", locale: locale))
+            } footer: {
+                Text(AppText.string("hardwareKeys.stepHelp", locale: locale))
+            }
+            // On-screen indicator for external monitors: after the keyboard controls, before the permissions.
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $osdBrightness) {
+                        Label(AppText.string("osd.brightness.toggle", locale: locale), systemImage: "sun.max")
+                    }
+                    .disabled(!hardwareKeys)
+                    Text(AppText.string("osd.brightness.help", locale: locale))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .disabled(!hardwareKeys)
-                LabeledContent(AppText.string("hardwareKeys.volumeStep", locale: locale)) {
-                    HStack { Slider(value: $volumeKeyStep, in: 1...15, step: 1); Text("\(Int(volumeKeyStep)) pt").monospacedDigit() }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $osdVolume) {
+                        Label(AppText.string("osd.volume.toggle", locale: locale), systemImage: "speaker.wave.2")
+                    }
+                    .disabled(!hardwareKeys)
+                    Text(AppText.string("osd.volume.help", locale: locale))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .disabled(!hardwareKeys)
-                if hardwareKeys {
+            } header: {
+                Text(AppText.string("osd.title", locale: locale))
+            } footer: {
+                Text(AppText.string("osd.footer", locale: locale))
+            }
+            if hardwareKeys {
+                Section {
                     permissionRow(
                         title: AppText.string("hardwareKeys.accessibility", locale: locale),
                         granted: core.hardwareKeyPermissions.accessibility,
                         requestKey: "hardwareKeys.requestPermission",
                         request: { (NSApp.delegate as? MenuBarController)?.requestAccessibilityPermission() },
-                        openKey: "hardwareKeys.openAccessibility",
                         openURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
                     permissionRow(
                         title: AppText.string("hardwareKeys.inputMonitoring", locale: locale),
                         granted: core.hardwareKeyPermissions.inputMonitoring,
                         requestKey: "hardwareKeys.requestInputMonitoring",
                         request: { (NSApp.delegate as? MenuBarController)?.requestInputMonitoringPermission() },
-                        openKey: "hardwareKeys.openInputMonitoring",
                         openURL: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
+                } header: {
+                    Text(AppText.string("settings.permissions.title", locale: locale))
+                } footer: {
+                    Text(AppText.string("hardwareKeys.permissionsHelp", locale: locale))
                 }
             }
         }
         .formStyle(.grouped)
-        .padding(20)
     }
 
-    /// One permission row: the state on top, and request and open-settings buttons disabled once granted.
+    /// One permission row: a status line, then the request button, which appears only until the permission is
+    /// granted, and the open-settings button, disabled once granted.
     private func permissionRow(title: String, granted: Bool, requestKey: String, request: @escaping () -> Void,
-                               openKey: String, openURL: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Label(title, systemImage: granted ? "checkmark.circle.fill" : "xmark.circle")
-                    .foregroundStyle(granted ? Color.green : Color.secondary)
-                Text(AppText.string(granted ? "hardwareKeys.granted" : "hardwareKeys.notGranted", locale: locale))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            HStack {
+                               openURL: String) -> some View {
+        HStack {
+            StatusLabel(kind: granted ? .ok : .neutral,
+                        text: title + ": " + AppText.string(granted ? "hardwareKeys.granted" : "hardwareKeys.notGranted", locale: locale))
+            Spacer()
+            if !granted {
                 Button(AppText.string(requestKey, locale: locale), action: request)
-                    .disabled(granted)
-                Button(AppText.string(openKey, locale: locale)) {
-                    if let url = URL(string: openURL) { NSWorkspace.shared.open(url) }
-                }
-                .disabled(granted)
             }
-            .controlSize(.small)
+            Button(AppText.string("hardwareKeys.openSettings", locale: locale)) {
+                if let url = URL(string: openURL) { NSWorkspace.shared.open(url) }
+            }
+            .disabled(granted)
         }
+        .controlSize(.small)
     }
 
     private func load() {
@@ -355,6 +440,8 @@ struct SettingsView: View {
         lockDelay = min(max(value.lock_delay_s ?? 5.0, 1), 60)
         login = value.launch_at_login; presentInterval = Double(value.presence_sampling_interval_s)
         hardwareKeys = value.hardware_keys_enabled ?? false
+        osdBrightness = value.osd_brightness_enabled ?? true
+        osdVolume = value.osd_volume_enabled ?? false
         brightnessKeyStep = Double(value.brightness_key_step ?? 5)
         volumeKeyStep = Double(value.volume_key_step ?? 5)
         presenceMinBrightness = storedPresenceMinBrightness(value)
@@ -375,6 +462,8 @@ struct SettingsView: View {
         settings.hardware_keys_enabled = hardwareKeys
         settings.brightness_key_step = Int(brightnessKeyStep.rounded())
         settings.volume_key_step = Int(volumeKeyStep.rounded())
+        settings.osd_brightness_enabled = osdBrightness
+        settings.osd_volume_enabled = osdVolume
         // The presence threshold is not saved here: the shown value may belong to the monitored display, so
         // writePresenceMinBrightness sends it. save() keeps the stored threshold from the latest snapshot.
         settings.inference_device = inferenceDevice
@@ -443,6 +532,23 @@ struct SettingsView: View {
     }
 }
 
+/// A page's sidebar icon, drawn like the System Settings tiles: a white symbol on a rounded, colored square.
+private struct SettingsSidebarTile: View {
+    let tab: SettingsTab
+
+    var body: some View {
+        let rgb = tab.tileColor
+        Image(systemName: tab.symbolName)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(
+                Color(hex: rgb).gradient,
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 private struct InferenceSettingsView: View {
     @Binding var selection: String
     @ObservedObject var report: InferenceDeviceSelection.Report
@@ -467,10 +573,11 @@ private struct InferenceSettingsView: View {
             if report.decided {
                 let active = AppText.inferenceActiveLabel(id: report.value.activeId,
                                                          fallback: report.value.activeLabel, locale: locale)
-                Text(AppText.string("inference.inUse", locale: locale)
+                // Warning while the notice below reports a fallback; otherwise positive.
+                StatusLabel(kind: inferenceNoticeKey != nil ? .warning : .ok, text: AppText.string("inference.inUse", locale: locale)
                     .replacingOccurrences(of: "{0}", with: active))
             } else {
-                Text(AppText.string("inference.notDecided", locale: locale))
+                StatusLabel(kind: .neutral, text: AppText.string("inference.notDecided", locale: locale))
             }
             if let noticeKey = inferenceNoticeKey {
                 Label(AppText.string(noticeKey, locale: locale), systemImage: "exclamationmark.triangle")

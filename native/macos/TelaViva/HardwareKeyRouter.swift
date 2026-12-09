@@ -177,10 +177,27 @@ enum HardwareKeyPolicy {
 /// The monitor a key event was resolved to, and the connection generation it was resolved against.
 struct HardwareKeyOwner: Equatable { let monitorID: String; let generation: UInt64 }
 
+/// A key the core consumed for an external monitor, as passed to HardwareKeyRouter.onKeyHandled.
+struct HardwareKeyHandled: Equatable { let monitorID: String; let displayID: CGDirectDisplayID; let feature: HardwareKeyFeature; let isMute: Bool }
+
+/// The core's answer to one key event: whether to swallow it, and whether the core acted on it. A held key's repeat
+/// that the core cancels is swallowed without acting.
+struct HardwareKeyAnswer: Equatable { let consume: Bool; let acted: Bool }
+
 /// The core's key machine as the router sees it. Called synchronously from the event tap.
 protocol HardwareKeyControlling: AnyObject {
     /// Returns true when the key event must be swallowed.
     func key(_ key: String, down: Bool, isRepeat: Bool, fine: Bool, owner: HardwareKeyOwner?) -> Bool
+    /// Returns the swallow decision and whether the core acted on the key event.
+    func keyAnswer(_ key: String, down: Bool, isRepeat: Bool, fine: Bool, owner: HardwareKeyOwner?) -> HardwareKeyAnswer
+}
+
+extension HardwareKeyControlling {
+    /// Default for a conformer that only implements `key`: the core is taken to have acted whenever it consumed the key.
+    func keyAnswer(_ key: String, down: Bool, isRepeat: Bool, fine: Bool, owner: HardwareKeyOwner?) -> HardwareKeyAnswer {
+        let consume = self.key(key, down: down, isRepeat: isRepeat, fine: fine, owner: owner)
+        return HardwareKeyAnswer(consume: consume, acted: consume)
+    }
 }
 
 /// Resolves the owner of each key event and keeps the owner latched for the held key until its release.
@@ -247,6 +264,10 @@ final class HardwareKeyRouter: ObservableObject {
 
     @Published private(set) var status: HardwareKeyRouterStatus = .disabled
     var onStatusChange: ((HardwareKeyRouterStatus) -> Void)?
+    /// Invoked on the thread that runs the event tap callback (the main run loop) after the core consumed and acted on a
+    /// key-down (including autorepeat) for an external monitor. Never invoked for a key-up, a declined key, a cancelled
+    /// key that the core swallowed without acting, a key without an owner or the built-in screen.
+    var onKeyHandled: ((HardwareKeyHandled) -> Void)?
     /// Always invoked on the main queue, once on the first evaluation and then only when the value changes.
     var onPermissionsChange: ((HardwareKeyPermissions) -> Void)?
 
@@ -522,12 +543,23 @@ final class HardwareKeyRouter: ObservableObject {
         let owner = resolver.owner(for: event, pointer: pointer, enabled: enabled, defaultOutputUID: defaultOutputUID,
                                    displays: displays, followedBrightness: followedBrightnessDisplays)
         stateLock.unlock()
-        let consume = controls.key(event.controlsKey, down: event.phase == .down, isRepeat: event.isRepeat,
-                                   fine: event.isFineStep, owner: owner)
+        let answer = controls.keyAnswer(event.controlsKey, down: event.phase == .down, isRepeat: event.isRepeat,
+                                        fine: event.isFineStep, owner: owner)
         stateLock.lock()
-        resolver.record(event, owner: owner, consumed: consume)
+        resolver.record(event, owner: owner, consumed: answer.consume)
         stateLock.unlock()
-        return consume
+        // A cancelled repeat is swallowed but acted on by nothing, so it is not reported again.
+        if answer.consume && answer.acted && event.phase == .down, let owner {
+            // The display is read under stateLock; the callback runs after the lock is released.
+            stateLock.lock()
+            let target = displays.first(where: { $0.monitorID == owner.monitorID && !$0.isBuiltin })
+            stateLock.unlock()
+            if let target {
+                onKeyHandled?(HardwareKeyHandled(monitorID: owner.monitorID, displayID: target.displayID,
+                                                 feature: event.feature, isMute: event.controlsKey == "mute"))
+            }
+        }
+        return answer.consume
     }
 
     private static let eventTapCallback: CGEventTapCallBack = { _, type, event, userInfo in

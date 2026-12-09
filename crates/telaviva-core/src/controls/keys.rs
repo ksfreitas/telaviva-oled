@@ -131,6 +131,10 @@ pub(crate) struct Keys {
     intent_revision: u64,
     /// Action ids already reported by `report_accepted_actions`.
     reported: BTreeSet<u64>,
+    /// Whether the last `handle_key` acted on its event: consumed, and not cancelled by it.
+    acted: bool,
+    /// Set when the last `handle_key` cancelled a press or released a cancelled one. Reset on every call.
+    cancelled_now: bool,
 }
 
 impl Keys {
@@ -152,6 +156,8 @@ impl Keys {
             ready: Vec::new(),
             intent_revision: 0,
             reported: BTreeSet::new(),
+            acted: false,
+            cancelled_now: false,
         }
     }
 
@@ -200,11 +206,22 @@ impl Keys {
         owner: Option<&KeyOwner>,
         d: &dyn Displays,
     ) -> bool {
+        self.acted = false;
+        self.cancelled_now = false;
         if self.stopped {
             return false;
         }
         self.observe(now, d);
-        self.process(ev, owner, d)
+        let consumed = self.process(ev, owner, d);
+        self.acted = consumed && !self.cancelled_now;
+        consumed
+    }
+
+    /// Whether the last `handle_key` acted on its event. A consumed key that the core cancelled
+    /// (a held key whose owner is no longer live, or whose level is unknown) is swallowed but
+    /// acts on nothing, so the shells show no indicator for it.
+    pub(crate) fn acted(&self) -> bool {
+        self.acted
     }
 
     /// Intents to submit now, in the order they were produced. Each one must be reported through
@@ -408,6 +425,17 @@ impl Keys {
         let index = kind_index(ev.key);
         if ev.phase == KeyPhase::Up {
             let held = self.latches[index].take();
+            // The release of a press the core cancelled acts on nothing, as its repeats do.
+            self.cancelled_now = matches!(
+                held,
+                Some(Latch::Handled {
+                    cancelled: true,
+                    ..
+                }) | Some(Latch::Mute {
+                    cancelled: true,
+                    ..
+                })
+            );
             return matches!(held, Some(Latch::Handled { .. }) | Some(Latch::Mute { .. }));
         }
         if !ev.is_repeat {
@@ -439,6 +467,7 @@ impl Keys {
                     return true;
                 }
                 *cancelled = true;
+                self.cancelled_now = true;
                 true
             }
             Latch::Handled {
@@ -459,6 +488,7 @@ impl Keys {
                     }
                 }
                 *cancelled = true;
+                self.cancelled_now = true;
                 true
             }
         }

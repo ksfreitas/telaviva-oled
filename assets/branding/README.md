@@ -57,6 +57,8 @@ the results whenever the artwork changes.
 | Stand grey | `#E9E9EF` |
 | White | `#FFFFFF` |
 
+The interface palette (surfaces, text, accent and status colors) is defined in the [styleguide](../../docs/styleguide.md). Its surface, text and accent values are design targets: the macOS app uses the system colors for them, and draws its few explicit colors (status, capsule and popup fills) as listed in the palette.
+
 ## Menu-bar glyph states
 
 The menu-bar glyphs are template images: black on transparent, on an 18x18 pt

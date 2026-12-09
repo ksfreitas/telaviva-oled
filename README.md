@@ -26,7 +26,7 @@
 - **Battery aware.** Brightness protection pauses on battery by default. With Keep awake while present enabled, on macOS or Windows, the camera's battery and brightness gates are overridden while it is enabled.
 - **Follow your laptop (optional).** On a MacBook or a Windows laptop, external monitors can follow the built-in panel's brightness, including its automatic brightness, through calibration points you manage.
 - **Protect the laptop screen.** The built-in screen of a MacBook or a Windows laptop dims like an external monitor when you step away or the screensaver starts, and is restored afterwards. An optional setting turns off the system's automatic brightness while the screen is protected. A **Monitored display** choice (Automatic by default, remembered by priority like the camera) decides when the camera runs, and the built-in camera is ignored while the lid is closed.
-- **Hardware keys (optional).** Volume, mute and (on macOS) brightness keys can drive the external monitor.
+- **Hardware keys (optional).** Volume, mute and (on macOS) brightness keys can drive the external monitor. An on-screen indicator, like the system one, shows the new volume (and on macOS the new brightness) on the monitor that changed; each can be turned off. The Windows side is built and unit-tested. Its hand, UI and hardware checks were not run. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 - **Selectable inference device.** Automatic uses a validated integrated GPU on Windows or validated CoreML on Apple Silicon, with CPU fallback on both platforms. Neural Engine and GPU selections on macOS are preferences; CoreML may run unsupported operations on the CPU.
 - **Private by design.** Everything runs on your device, with no telemetry and no stored camera images. See [Privacy](#privacy).
 - **English and Portuguese.** The interface is available in English (US) and Portuguese (Brazil).
@@ -42,11 +42,11 @@
 | Laptop follow | MacBook | Laptop (called Notebook in Portuguese) |
 | Built-in screen protection | MacBook | Laptop (called Notebook in Portuguese) |
 
-Both apps are native shells over one shared Rust core, with face detection by the RetinaFace MobileNet0.25 model (MIT code, ONNX export by Axelera) through ONNX Runtime. The design is recorded in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the [architecture decision records](adr/).
+Both apps are native shells over one shared Rust core, with face detection through ONNX Runtime. Both use the RetinaFace MobileNet0.25 model (MIT code, ONNX export by Axelera) ([ADR 0042](adr/0042-occlusion-robust-face-detection.md)); Windows hardware checks are pending. The design is recorded in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the [architecture decision records](adr/).
 
 ## Status
 
-This checkout reports application version 0.1.5 and remains under active development. The CI badges above show workflow status; hardware validation is still partial on both platforms:
+This checkout reports application version 0.1.6 and remains under active development. The CI badges above show workflow status; hardware validation is still partial on both platforms:
 
 - DDC support depends on the monitor, the port, the cable, any adapter or dock, and the graphics hardware. It is not uniform, and a passing check on one setup says nothing about another.
 - Only a small number of monitors and computers have been used for physical checks. Many checks are still pending, among them camera sharing with video calls, multi-monitor and dock setups, monitor sleep and wake, Laptop follow on real laptops, and keyboard routing on other keyboards.
@@ -70,7 +70,7 @@ The Windows release is a per-user zip. Neither building nor installing needs adm
 
 3. Start TelaViva OLED from the Start menu. Windows 11 may hide a new tray icon in the overflow area: open Settings > Personalization > Taskbar > Other system tray icons and turn it on.
 
-The app installs to `%LOCALAPPDATA%\Programs\TelaVivaOLED`. Because the build is unsigned, SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**, and only for a zip you downloaded from this project and checked. To uninstall, use Settings > Apps, or run `Uninstall-TelaVivaOLED.ps1` from the install folder; your settings stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you pass `-RemoveUserData`. All options are in the [Windows packaging guide](packaging/windows/README.md).
+The app installs to `%LOCALAPPDATA%\Programs\TelaVivaOLED`. Because the build is unsigned, SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**, and only for a zip you downloaded from this project and checked. To uninstall, use Settings > Apps, or run `Uninstall-TelaVivaOLED.ps1` from the install folder; your settings stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you pass `-RemoveUserData`, which also deletes the `HKCU\Software\TelaVivaOLED` registry key. All options are in the [Windows packaging guide](packaging/windows/README.md).
 
 ### macOS
 
@@ -105,7 +105,7 @@ The [user guide](docs/user-guide.md) covers presence timing, protection reasons,
 - Camera frames are processed in memory and are never stored, transmitted or logged. Device identifiers are not logged.
 - Diagnostic logs show a monitor only as a short hashed id, never by its serial number, name or connection path.
 - Presence means detecting any face. The app does not identify people or enroll faces.
-- The only network request is an anonymous HTTPS GET to the GitHub releases API (`ksfreitas/telaviva-oled`) that looks for a newer version. It is made only when the About page is open or **Check now** is pressed, sends nothing but the app version in the `User-Agent` header, and downloads nothing.
+- The only network request is an anonymous HTTPS GET to the GitHub releases API (`ksfreitas/telaviva-oled`) that looks for a newer version. It is made when the About page is open, when **Check now** is pressed and, on macOS and Windows, automatically at launch if a check is due and then at most once every 6 hours while the app runs. The automatic check is on by default and can be turned off in **Settings > About**. As with any request, GitHub sees your IP address; the automatic check makes at most one request every 6 hours. The request sends nothing but the app version in the `User-Agent` header, and it downloads nothing.
 
 ## Build from source
 
@@ -156,6 +156,7 @@ After fetching the runtime, run `cargo test --workspace --all-targets --locked` 
 ## Documentation
 
 - [User guide](docs/user-guide.md): how each feature behaves.
+- [Styleguide](docs/styleguide.md): the visual language of both apps: palette, type, controls, status, and the popup and Settings anatomy.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`api.md`](api.md): the design and the native C ABI.
 - [`adr/`](adr/): architecture decision records.
 - [`specs/`](specs/): archived requirements, plans and validation evidence.

@@ -36,10 +36,12 @@ struct BuiltInCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(AppText.string("builtin.name", locale: locale)).font(.subheadline.weight(.semibold))
+                PopupCardIcon(symbol: "laptopcomputer")
+                Text(AppText.string("builtin.name", locale: locale))
+                    .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if core.snapshot.settings?.presence_protection_enabled == true || core.snapshot.settings?.screensaver_protection_enabled == true {
-                    protectionToggle
+                    PopupProtectControl(title: AppText.string("popup.protect", locale: locale), toggle: protectionToggle)
                 }
             }
             brightnessControl
@@ -53,26 +55,30 @@ struct BuiltInCardView: View {
         .onChange(of: core.snapshot.ambient?.builtinPercent) { _, value in
             if !editing, let value { level = value }
         }
-        .padding(12).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        .popupCardSurface()
     }
 
     private var brightnessControl: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                controlIcon("sun.max", help: AppText.string("control.brightness.help", locale: locale))
-                Slider(value: Binding(get: {
+                CapsuleSlider(value: Binding(get: {
                     level
                 }, set: { value in
                     level = value
                     _ = builtIn.writeLevel(value)
-                }), in: 0...100, onEditingChanged: { editing = $0 })
-                .disabled(sliderLocked)
-                .accessibilityLabel("\(AppText.string("brightness", locale: locale)), \(AppText.string("builtin.name", locale: locale))")
-                .accessibilityHint(AppText.string("control.brightness.help", locale: locale))
-                Text("\(Int(level.rounded()))%").monospacedDigit().frame(width: 42, alignment: .trailing).font(.caption)
+                }), range: 0...100,
+                symbol: "sun.max",
+                isLocked: sliderLocked,
+                label: "\(AppText.string("brightness", locale: locale)), \(AppText.string("builtin.name", locale: locale))",
+                hint: AppText.string("control.brightness.help", locale: locale),
+                onEditingChanged: { editing = $0 })
+                Text("\(Int(level.rounded()))%")
+                    .monospacedDigit()
+                    .font(.system(size: 12))
+                    .frame(width: 36, alignment: .trailing)
             }
             if sliderLocked {
-                Text(AppText.string("builtin.slider.disabledWhileProtected", locale: locale))
+                Label(AppText.string("builtin.slider.disabledWhileProtected", locale: locale), systemImage: "lock")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -104,8 +110,17 @@ struct BuiltInCardView: View {
     /// Fixed 1...50 range, clamped like the monitor rows: protection brightness does not depend on the screen's current level.
     private var protectionBrightness: some View {
         let target = protectionBrightnessDraft.displayed(snapshotValue: core.snapshot.settings?.screensaver_targets[BuiltInProtectionController.displayID])
-        return HStack(spacing: 8) {
-            controlIcon("shield", help: AppText.string("control.protectionBrightness.help", locale: locale))
+        return VStack(alignment: .leading, spacing: 4) {
+            // The caption above the slider says what it sets. VoiceOver reads the slider's label instead.
+            HStack {
+                Text(AppText.string("protectionBrightness", locale: locale))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Spacer()
+                Text("\(Int(target.rounded()))%")
+                    .monospacedDigit()
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Slider(value: Binding(get: {
                 protectionBrightnessDraft.displayed(snapshotValue: core.snapshot.settings?.screensaver_targets[BuiltInProtectionController.displayID])
             }, set: { value in
@@ -118,21 +133,14 @@ struct BuiltInCardView: View {
                     protectionBrightnessDraft.endEditing()
                 }
             })
+            .controlSize(.small)
             .accessibilityLabel("\(AppText.string("protectionBrightness", locale: locale)), \(AppText.string("builtin.name", locale: locale))")
             .accessibilityHint(AppText.string("control.protectionBrightness.help", locale: locale))
-            Text("\(Int(target.rounded()))%").monospacedDigit().frame(width: 42, alignment: .trailing).font(.caption)
+            .help(AppText.string("control.protectionBrightness.help", locale: locale))
         }
         .onChange(of: core.snapshot.settings?.screensaver_targets[BuiltInProtectionController.displayID]) { _, value in
             protectionBrightnessDraft.receive(snapshotValue: value)
         }
-    }
-
-    private func controlIcon(_ symbol: String, help: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14))
-            .frame(width: 24)
-            .help(help)
-            .accessibilityHidden(true)
     }
 }
 

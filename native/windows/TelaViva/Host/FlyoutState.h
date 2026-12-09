@@ -19,6 +19,8 @@ struct MonitorCardState {
     std::string id;
     std::wstring name;
     std::wstring status;  // localized short status
+    // Line under the name: the follow caption, or the status when it is not ready; empty otherwise.
+    std::wstring subtitle;
     bool controllable = false;
     // The ambient sensor drives this monitor: follow is on, the Laptop is available and the curve is complete.
     bool followed = false;
@@ -53,6 +55,8 @@ struct FlyoutState {
     // Footer line, "Camera: <status>".
     std::wstring cameraText;
     CameraNotice cameraNotice;
+    // Low light: the flyout shows its banner; cameraNotice keeps its own rule.
+    bool cameraLowLight = false;
     // False when the core is not open; the flyout then shows a notice instead of monitors.
     bool coreAvailable = true;
 };

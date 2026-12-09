@@ -55,6 +55,11 @@ pub struct Settings {
     pub launch_at_login: bool,
     #[serde(default)]
     pub hardware_keys_enabled: bool,
+    // Indicator switches: the core only stores them; the native shells draw the indicator.
+    #[serde(default = "yes")]
+    pub osd_brightness_enabled: bool,
+    #[serde(default)]
+    pub osd_volume_enabled: bool,
     #[serde(default = "default_key_step")]
     pub brightness_key_step: u8,
     #[serde(default = "default_key_step")]
@@ -276,6 +281,8 @@ impl Default for Settings {
             screensaver_protection_enabled: false,
             launch_at_login: false,
             hardware_keys_enabled: false,
+            osd_brightness_enabled: true,
+            osd_volume_enabled: false,
             brightness_key_step: 5,
             volume_key_step: 5,
             inference_device: "auto".into(),

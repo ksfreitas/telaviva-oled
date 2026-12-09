@@ -69,7 +69,7 @@ Conventions for every task: comments in English; user-visible strings in en-US a
 
 ### Baseline and gate G1
 
-- [x] T022 [US1] Run the benchmark on `face_detection_yunet_2023mar.onnx` and save the report to `specs/masked-face-detection-and-lock-on-absence/validation/benchmark-yunet.md` with the occluded-set size and the rule results for lower thresholds. — done
+- [x] T022 [US1] Run the benchmark on `face_detection_yunet_2023mar.onnx` and save the report to `specs/archived/masked-face-detection-and-lock-on-absence/validation/benchmark-yunet.md` with the occluded-set size and the rule results for lower thresholds. — done
 - [x] T023 [US1] Gate G1: if some YuNet threshold passes rules 1 to 5, take outcome O1 (T024 then T031 to T036 minus the packaging tasks); otherwise continue with O2. If the occluded set has fewer than 30 images, ask the owner to confirm before adopting. — done; G1 failed, so O2 was taken.
 - [x] T024 [US1] (O1 only) Set the adopted `confidence` of the YuNet row in `KNOWN_MODELS` to the operating threshold, update the expectations in the smoke tests, and skip T025 to T030. — not taken: G1 failed (O1 gave +5.3 points at the operating threshold, below the 10-point rule).
 
@@ -126,7 +126,7 @@ Conventions for every task: comments in English; user-visible strings in en-US a
 
 ### Hardware and acceptance
 
-- [x] T054 [US4] Write the hardware checklist `specs/masked-face-detection-and-lock-on-absence/validation/lock-hardware-checklist.md`: lock after absence with good light on each platform; no lock with insufficient light; return before the delay (default and a changed value); failed lock path (symbol missing simulated on macOS); unlock resumes the camera and restores brightness; the packaged and signed macOS build can `dlopen` the login framework; macOS 26 lock-state signals; Windows policy and Dynamic Lock; interplay with keep-awake. — checklist written in `validation/hardware-checklist.md`; the owner marked every row as passed on 2026-10-31, with no values recorded.
+- [x] T054 [US4] Write the hardware checklist `specs/archived/masked-face-detection-and-lock-on-absence/validation/lock-hardware-checklist.md`: lock after absence with good light on each platform; no lock with insufficient light; return before the delay (default and a changed value); failed lock path (symbol missing simulated on macOS); unlock resumes the camera and restores brightness; the packaged and signed macOS build can `dlopen` the login framework; macOS 26 lock-state signals; Windows policy and Dynamic Lock; interplay with keep-awake. Running it needs the hardware. — checklist written in `validation/hardware-checklist.md`; results not run.
 
 **Checkpoint**: ✋ Core, macOS and Windows tests pass; the checklist is written and its results recorded when run
 

@@ -12,6 +12,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     @MainActor lazy var updateChecker: UpdateChecker = UpdateChecker(installedVersion: installedVersion,
                                                                      fetcher: URLSessionUpdateFetcher(),
                                                                      evaluate: MenuBarController.updateEvaluator)
+    /// Schedules the automatic update check; it calls the same shared checker as the About page.
+    @MainActor lazy var autoUpdateScheduler: AutoUpdateScheduler = AutoUpdateScheduler(
+        preferences: UserDefaultsUpdatePreferences(),
+        // checkNow, not checkIfNeeded: a due attempt must not be served from a result that settled under 6 h ago.
+        // The scheduler's 6 h starts when the attempt starts, the reuse window when the request settled.
+        // checkNow still skips while a check runs and within 30 s of the last attempt.
+        performCheck: { [checker = self.updateChecker] in checker.checkNow() })
     /// The Rust controls core: manual sliders, hardware keys and the DDC attempts it asks for.
     private lazy var controls = ControlsDriver(stepper: ControlsBridge(), submit: { [weak self] json in
         self?.core.submitJSON(json) ?? false
@@ -98,6 +105,34 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                                             autoBrightness: autoBrightnessOwner.handle(for: .calibration), hooks: hooks)
     }()
     private var hardwareKeyDisplays: [HardwareKeyDisplay] = []
+    /// The on-screen indicator for hardware keys and manual changes. It is created at launch, on the main thread,
+    /// in applicationDidFinishLaunching, so the controls callback (onDraftChanged) never creates it off the main thread.
+    private lazy var osd = OsdController(OsdDependencies(
+        settings: { [weak self] in
+            // Without a controller there is nothing to show, so the indicator stays off.
+            guard let self else { return (brightness: false, volume: false) }
+            let settings = self.core.snapshot.settings
+            return (brightness: settings?.osd_brightness_enabled ?? true, volume: settings?.osd_volume_enabled ?? false)
+        },
+        draft: { [weak self] monitorID, kind in
+            guard let self else { return ControlsDraft(hasDraft: false, draft: 0, status: .ready) }
+            let feature: HardwareKeyFeature = kind == .brightness ? .brightness : .volume
+            return self.controls.queryDraft(monitorID: monitorID, feature: feature)
+        },
+        // The confirmed reading the monitor reported, not the desired value; nil when there is no usable reading.
+        confirmed: { [weak self] monitorID, kind in
+            guard let self, let monitor = self.core.snapshot.monitors?.first(where: { $0.id == monitorID }) else { return nil }
+            let channel = kind == .brightness ? monitor.brightness : monitor.volume
+            guard let channel, channel.supported, let value = channel.value, value.isFinite else { return nil }
+            return min(max(value, 0), 100)
+        },
+        // The same name the popup card shows for the monitor.
+        monitorName: { [weak self] monitorID in
+            self?.core.snapshot.monitors?.first(where: { $0.id == monitorID })?.name ?? monitorID
+        },
+        // The same localized lookup as the rest of the app, in the locale of the snapshot settings.
+        text: { [weak self] key in AppText.string(key, locale: self?.core.snapshot.settings?.locale) }
+    ))
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private var settingsWindow: NSWindow?
@@ -205,6 +240,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.sessionReportWanted = sessionWanted
             // Before the terminating guard, so snapshots keep reaching the core during shutdown restoration.
             self.controls.observe(snapshot)
+            self.osd.snapshotChanged()
             self.ddc.process(snapshot)
             guard !self.terminating else { return }
             self.lockCoordinator.observe(requested: snapshot.lock?.requested ?? false, token: snapshot.lock?.token)
@@ -246,6 +282,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             core?.hardwareKeyStatusKey = key
         }
         hardwareKeyRouter.onPermissionsChange = { [weak core = self.core] permissions in core?.hardwareKeyPermissions = permissions }
+        // Created here on the main thread, so onDraftChanged never initializes the lazy indicator off main.
+        _ = osd
+        // Keys the core consumed for an external monitor feed the on-screen indicator.
+        // Hops off the event tap callback, so the indicator work does not delay the tap's consume decision.
+        hardwareKeyRouter.onKeyHandled = { [weak self] action in
+            DispatchQueue.main.async { self?.osd.keyHandled(action) }
+        }
         // Permissions are re-read on activation and after the Accessibility trust state changes; no polling.
         activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.hardwareKeyRouter.refreshPermissions()
@@ -263,7 +306,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.syncControlsConfiguration()
         }
         ddc.controls = controls
-        controls.onDraftChanged = { [weak self] _, _ in self?.manualControls.draftChanged() }
+        controls.onDraftChanged = { [weak self] monitorID, _ in
+            self?.manualControls.draftChanged()
+            self?.osd.draftChanged(monitorID: monitorID)
+        }
         ddc.start()
         // Before protection, which may hold automatic brightness again once its own record is recovered.
         autoBrightnessOwner.recoverIfNeeded()
@@ -325,6 +371,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         powerSource = IOPSNotificationCreateRunLoopSource(powerSourceChanged, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
         if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .defaultMode) }
         reportPower()
+        // Arms the automatic update check; the scheduler does nothing while the preference is off.
+        autoUpdateScheduler.start()
     }
 
     func requestHardwareKeyPermission() {
@@ -482,18 +530,29 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         } else {
             // Share the camera's live report with the native Settings scene and menu-bar Settings window.
             let settingsView = SettingsView(core: core, navigation: settingsNavigation, updateChecker: updateChecker,
+                                            autoUpdate: autoUpdateScheduler,
                                             installedVersion: installedVersion, requestHardwareKeyPermission: { [weak self] in
                 self?.requestHardwareKeyPermission()
             }, ambientAvailability: ambientAvailability, inferenceReport: camera.inferenceReport, calibration: calibration,
                                             builtIn: builtInControls)
-                .fixedSettingsWindowSize()
-            let created = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowLayout.contentSize),
+                .settingsWindowFrame()
+            let created = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowLayout.defaultSize),
                                    styleMask: SettingsWindowLayout.styleMask,
                                    backing: .buffered, defer: false)
-            created.contentMinSize = SettingsWindowLayout.contentSize
-            created.contentMaxSize = SettingsWindowLayout.contentSize
+            created.contentMinSize = SettingsWindowLayout.minimumSize
             created.title = "TelaViva OLED"
-            created.contentViewController = NSHostingController(rootView: settingsView)
+            // The split view's sidebar runs under a unified toolbar, and the selected page's title becomes the
+            // window title, as in System Settings.
+            created.toolbar = NSToolbar(identifier: "TelaVivaSettings")
+            created.toolbarStyle = .unified
+            let hosting = NSHostingController(rootView: settingsView)
+            // The window owns its initial size and has no maximum; only the SwiftUI minimum (SettingsWindowLayout.minimumSize) is passed on as the window minimum.
+            hosting.sizingOptions = [.minSize]
+            hosting.sceneBridgingOptions = [.title, .toolbars]
+            created.contentViewController = hosting
+            // Assigning the controller resets the size and the minimum, so apply them again.
+            created.contentMinSize = SettingsWindowLayout.minimumSize
+            created.setContentSize(SettingsWindowLayout.defaultSize)
             created.isReleasedWhenClosed = false
             settingsCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: created, queue: .main) { [weak self] _ in
                 self?.calibration.end(.windowClosed)

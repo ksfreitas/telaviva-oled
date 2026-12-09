@@ -53,6 +53,12 @@ void notifyChanged(const std::function<void()>& onChanged)
     }
 }
 
+// Wall-clock Unix seconds from the injected clock. Never the steady reading.
+std::int64_t unixSeconds(const IClock& clock)
+{
+    return static_cast<std::int64_t>(clock.epochMillis() / std::uint64_t{1000});
+}
+
 }  // namespace
 
 struct UpdateChecker::Impl {
@@ -67,6 +73,7 @@ struct UpdateChecker::Impl {
     bool inFlight = false;
     double lastAttemptSteady = kNeverAttempted;
     double settledAtSteady = 0.0;
+    std::optional<std::int64_t> settledAtUnixSeconds;
     std::function<void()> onChanged;
 };
 
@@ -84,6 +91,12 @@ UpdateState UpdateChecker::state() const
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->state;
+}
+
+std::optional<std::int64_t> UpdateChecker::lastSettledUnixSeconds() const
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->settledAtUnixSeconds;
 }
 
 void UpdateChecker::checkIfNeeded()
@@ -137,7 +150,27 @@ void UpdateChecker::start(std::unique_lock<std::mutex>& lock)
     notifyChanged(onChanged);
     // The job owns the shared state, so it stays valid if this checker is destroyed first.
     std::shared_ptr<Impl> impl = impl_;
-    runner_([impl] { runJob(impl); });
+    try {
+        runner_([impl] { runJob(impl); });
+    } catch (...) {
+        // The runner did not start the job, so nothing else will settle this check: settle it here as Failed.
+        // The exception is not rethrown; the About page shows the failure and the retry gate applies as usual.
+        settle(impl, failedState());
+    }
+}
+
+void UpdateChecker::settle(const std::shared_ptr<Impl>& impl, const UpdateState& next)
+{
+    std::function<void()> onChanged;
+    {
+        std::lock_guard<std::mutex> lock(impl->mutex);
+        impl->state = next;
+        impl->settledAtSteady = impl->clock->steadySeconds();
+        impl->settledAtUnixSeconds = unixSeconds(*impl->clock);
+        impl->inFlight = false;
+        onChanged = impl->onChanged;
+    }
+    notifyChanged(onChanged);
 }
 
 void UpdateChecker::runJob(const std::shared_ptr<Impl>& impl)
@@ -157,16 +190,7 @@ void UpdateChecker::runJob(const std::shared_ptr<Impl>& impl)
     } catch (...) {
         next = failedState();
     }
-
-    std::function<void()> onChanged;
-    {
-        std::lock_guard<std::mutex> lock(impl->mutex);
-        impl->state = next;
-        impl->settledAtSteady = impl->clock->steadySeconds();
-        impl->inFlight = false;
-        onChanged = impl->onChanged;
-    }
-    notifyChanged(onChanged);
+    settle(impl, next);
 }
 
 void UpdateChecker::setOnChanged(std::function<void()> onChanged)

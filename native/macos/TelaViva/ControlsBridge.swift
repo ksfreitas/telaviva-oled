@@ -36,6 +36,9 @@ struct ControlsResult: Equatable {
     var draft: ControlsDraft?
     /// The answer to a key event.
     var consume: Bool?
+    /// Whether the core acted on the key event. False when it consumed a held key's repeat but cancelled it, so nothing
+    /// was written. Nil when the reply has no `acted`.
+    var acted: Bool?
 
     static let empty = ControlsResult()
 
@@ -50,6 +53,7 @@ struct ControlsResult: Equatable {
         var result = ControlsResult(effects: effects, nextDeadline: wire.nextDeadline)
         if let value = wire.value {
             result.consume = value.consume
+            result.acted = value.acted
             if let draft = value.draft {
                 guard let status = value.status.flatMap(ControlsDraftStatus.init(rawValue:)) else { return nil }
                 result.draft = ControlsDraft(hasDraft: value.hasDraft ?? true, draft: draft, status: status)
@@ -145,18 +149,21 @@ private struct WireResult: Decodable {
     }
 }
 
-/// The `value` member: null, a draft (`draft`, `status` and optionally `has_draft`) or a key answer (`consume`).
+/// The `value` member: null, a draft (`draft`, `status` and optionally `has_draft`) or a key answer (`consume` and
+/// optionally `acted`). A non-boolean `consume` or `acted` makes the whole reply undecodable.
 private struct WireValue: Decodable {
     let draft: Double?
     let status: String?
     let hasDraft: Bool?
     let consume: Bool?
+    let acted: Bool?
 
     enum CodingKeys: String, CodingKey {
         case draft
         case status
         case hasDraft = "has_draft"
         case consume
+        case acted
     }
 }
 

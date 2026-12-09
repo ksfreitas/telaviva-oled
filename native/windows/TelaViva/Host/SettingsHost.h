@@ -80,6 +80,13 @@ struct ISettingsHost {
     // The installed version from the core. Safe from any thread.
     virtual const std::string& appVersion() const = 0;
 
+    // Automatic update check switch, for the About page. The defaults keep existing implementations compiling.
+    // The read is for the UI thread. The setter returns true when the value was stored, so the switch keeps its
+    // position; false means the write failed and the About page reverts the switch. The setter runs its work on the
+    // UI thread and queues it when called elsewhere, where true then means queued.
+    virtual bool autoUpdateCheckEnabled() const { return true; }
+    virtual bool setAutoUpdateCheckEnabled(bool) { return true; }
+
     // Inference device, for the Advanced page. Defaults keep existing implementations compiling.
     // inferenceDevices builds the option list from the live adapter catalog, without creating a device.
     virtual std::vector<DeviceOption> inferenceDevices() { return {}; }

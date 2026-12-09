@@ -4,10 +4,10 @@ import SwiftUI
 enum PopupLayout {
     /// The popup shows at most this many monitor cards before the list scrolls.
     static let maxVisibleCards = 3
-    /// Header, divider, footer and paddings. Approximate; only used for the safety cap.
-    static let chromeHeight: CGFloat = 150
+    /// Header, dividers, footer rows and paddings of the redesigned popup. Approximate; only used for the safety cap.
+    static let chromeHeight: CGFloat = 170
     /// Card height assumed until a card has been measured.
-    static let estimatedCardHeight: CGFloat = 140
+    static let estimatedCardHeight: CGFloat = 150
 
     /// Height of the card list: the first `maxVisibleCards` heights plus the spacing between them,
     /// clamped to `screenCap` when one is given.

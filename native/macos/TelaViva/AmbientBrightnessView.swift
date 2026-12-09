@@ -55,8 +55,7 @@ struct AmbientBrightnessView: View {
                     HStack {
                         Text(monitor.name)
                         Spacer()
-                        Text(AppText.string(statusKey(monitor.follow), locale: locale))
-                            .foregroundStyle(.secondary)
+                        StatusLabel(kind: statusKind(monitor.follow), text: AppText.string(statusKey(monitor.follow), locale: locale))
                     }
                     if let calibration, isAvailable, monitor.follow != "unsupported", monitor.follow != "unstable" {
                         CalibrationPanel(calibration: calibration, core: core, monitor: monitor, locale: locale)
@@ -68,7 +67,6 @@ struct AmbientBrightnessView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(20)
         .onDisappear { calibration?.end(.leftTab) }
     }
 
@@ -79,6 +77,16 @@ struct AmbientBrightnessView: View {
         case "unsupported": return "ambient.status.unsupported"
         case "unstable": return "ambient.status.unstable"
         default: return "ambient.status.uncalibrated"
+        }
+    }
+
+    /// The status dot for a monitor's follow state: cyan when eligible, orange when unstable, neutral otherwise.
+    /// Unsupported, uncalibrated and unknown values are neutral.
+    private func statusKind(_ follow: String?) -> StatusKind {
+        switch follow ?? "uncalibrated" {
+        case "eligible": return .ok
+        case "unstable": return .warning
+        default: return .neutral
         }
     }
 }
@@ -106,6 +114,7 @@ private struct CalibrationPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(AppText.string("calibration.points.title", locale: locale))
                 .font(.caption).foregroundStyle(.secondary)
+                .fontWeight(.semibold)
             ForEach(points, id: \.monitor) { point in
                 pointRow(point)
             }
@@ -115,6 +124,8 @@ private struct CalibrationPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+        // The points block sits under the monitor row it belongs to.
+        .padding(.leading, 32)
         .onAppear { addPercent = defaultAddPercent() }
         .onChange(of: points.count) { _, _ in
             // A saved point can take the value the add row shows; move to the next free default.
@@ -176,6 +187,7 @@ private struct CalibrationPanel: View {
         let removeTitle = AppText.string("calibration.remove", locale: locale)
         return HStack {
             Text(rowText)
+                .monospacedDigit()
                 .foregroundStyle(selected ? Color.accentColor : Color.primary)
                 .accessibilityLabel(rowText)
             Spacer()
@@ -192,22 +204,30 @@ private struct CalibrationPanel: View {
         .tint(selected ? Color.accentColor : nil)
     }
 
-    /// The add row: a stepper for the monitor percent and the Add button.
+    /// The add row: a stepper row for the monitor percent and the Add button.
     private var addRow: some View {
         let addTitle = AppText.string("calibration.add.button", locale: locale)
         return HStack {
-            Stepper(value: $addPercent, in: 1...100) {
-                Text(AppText.string("calibration.add.label", locale: locale))
-            }
-            Text("\(addPercent)%")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+            StepperRow(
+                title: AppText.string("calibration.add.label", locale: locale),
+                value: addPercentBinding,
+                range: 1...100,
+                unit: "%"
+            )
             Button(addTitle) {
                 calibration.begin(monitorID: monitor.id, point: addPercent)
             }
             .disabled(!canAddPoint)
             .accessibilityLabel("\(addTitle) \(addPercent)%")
         }
+    }
+
+    /// `addPercent` as the Double that `StepperRow` reads and writes; writes round to a whole percent.
+    private var addPercentBinding: Binding<Double> {
+        Binding(
+            get: { Double(addPercent) },
+            set: { addPercent = Int($0.rounded()) }
+        )
     }
 
     /// The first of 25, 50, 75 and 100 not saved yet, else the first whole percent not saved.

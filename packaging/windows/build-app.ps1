@@ -160,10 +160,31 @@ if (-not (Test-Path -LiteralPath (Join-Path $OutDir 'Assets') -PathType Containe
     Write-Warning 'Assets folder not found in the build output; check the WinUI content items.'
 }
 
-# Step 6: Model and manifest. The model is the pinned RetinaFace MobileNet0.25 file; the manifest records its hashes.
+# Step 6: Model and manifest. The model is the pinned RetinaFace file; the manifest records its hashes.
 $modelsDir = Join-Path $OutDir 'models'
 Copy-RequiredFile -Source (Join-Path $repoRoot 'assets\model\face_detection_retinaface_mb025.onnx') -Destination (Join-Path $modelsDir 'face_detection_retinaface_mb025.onnx')
 Copy-RequiredFile -Source (Join-Path $repoRoot 'assets\model\manifest.toml') -Destination (Join-Path $modelsDir 'manifest.toml')
+
+# The copied model must match the SHA-256 pinned for [model_retinaface] in assets\model\manifest.toml, the same
+# kind of digest check tools\inference\prepare.py makes on macOS. Only that section is read, because the other sections pin other files.
+$manifestSource = Join-Path $repoRoot 'assets\model\manifest.toml'
+$pinnedSha256 = ''
+$inRetinaFaceSection = $false
+foreach ($line in Get-Content -LiteralPath $manifestSource) {
+    if ($line -match '^\s*\[([^\]]+)\]') {
+        $inRetinaFaceSection = ($Matches[1] -eq 'model_retinaface')
+    }
+    elseif ($inRetinaFaceSection -and $line -match '^\s*sha256\s*=\s*"([0-9a-fA-F]{64})"\s*(#.*)?$') {
+        $pinnedSha256 = $Matches[1].ToLowerInvariant()
+        break
+    }
+}
+if ([string]::IsNullOrEmpty($pinnedSha256)) { Fail "No sha256 is pinned for [model_retinaface] in $manifestSource." }
+$packagedModel = Join-Path $modelsDir 'face_detection_retinaface_mb025.onnx'
+$packagedSha256 = (Get-FileHash -LiteralPath $packagedModel -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($packagedSha256 -ne $pinnedSha256) {
+    Fail "SHA-256 mismatch for the packaged model $packagedModel. Expected $pinnedSha256, got $packagedSha256."
+}
 
 # Step 6b: DirectML self-test frame, generated on demand from the CC0 fixture.
 # It sits next to TelaViva.exe, where the app looks for it.
@@ -181,9 +202,6 @@ $licensesSource = Join-Path $repoRoot 'licenses'
 if (-not (Test-Path -LiteralPath $licensesSource -PathType Container)) { Fail "Licenses folder is missing: $licensesSource" }
 New-Item -ItemType Directory -Force -Path $licensesDir | Out-Null
 Copy-Item -LiteralPath (Join-Path $licensesSource '*') -Destination $licensesDir -Recurse -Force
-# The package ships RetinaFace only, so the YuNet license is removed from the package after the copy.
-$yunetLicense = Join-Path (Join-Path $licensesDir 'inference') 'YUNET-LICENSE'
-if (Test-Path -LiteralPath $yunetLicense -PathType Leaf) { Remove-Item -LiteralPath $yunetLicense -Force }
 
 # Step 8: ONNX Runtime. The package ships only the DirectML build of ONNX Runtime 1.20.1, the one pinned as
 # [runtime.windows-x64.directml] in assets\model\manifest.toml, copied under the name onnxruntime.dll.

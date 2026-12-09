@@ -2,7 +2,8 @@
 //! Checks the production RetinaFace model against the occlusion benchmark fixtures.
 //!
 //! The test runs only when the bundled macOS ONNX Runtime is present and otherwise
-//! prints a message and returns. The recorded results it guards are in
+//! prints a message and returns. Setting `TELAVIVA_REQUIRE_RUNTIME` to a non-empty
+//! value makes a missing runtime fail instead. The recorded results it guards are in
 //! `specs/archived/masked-face-detection-and-lock-on-absence/validation/benchmark-retinaface.md`.
 
 use std::{ffi::CString, path::PathBuf};
@@ -21,6 +22,14 @@ fn production_model_matches_the_recorded_fixture_results() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let runtime_path = root.join("tools/inference/runtime/macos-arm64/libonnxruntime.dylib");
     if !runtime_path.exists() {
+        // CI sets TELAVIVA_REQUIRE_RUNTIME so that a missing runtime fails instead of skipping.
+        if std::env::var_os("TELAVIVA_REQUIRE_RUNTIME").is_some_and(|value| !value.is_empty()) {
+            panic!(
+                "TELAVIVA_REQUIRE_RUNTIME is set but the ONNX Runtime is missing at {}; \
+                 run tools/inference/fetch-macos-runtime.sh first",
+                runtime_path.display()
+            );
+        }
         println!("skipped: {} does not exist", runtime_path.display());
         return;
     }

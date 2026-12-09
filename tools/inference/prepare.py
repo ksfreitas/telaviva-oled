@@ -46,6 +46,10 @@ def main() -> None:
         destination = destinations[role]
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
+        # Re-hash the copy: the source could change between the first check and the copy.
+        if digest(destination) != expected:
+            destination.unlink(missing_ok=True)
+            raise SystemExit(f"Refusing to package {role}: SHA-256 mismatch after copying to {destination}")
         print(f"Packaged {role}: {destination}")
 
 

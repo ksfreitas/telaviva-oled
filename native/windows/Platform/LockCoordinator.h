@@ -1,44 +1,46 @@
 #pragma once
-// Locks the Windows session when the core asks for a lock on absence, and reports the
-// outcome once per token. A lock is confirmed by a session lock event within a window.
-// The OS call goes through ISessionLocker, and timers through IScheduler. This header
-// does not depend on windows.h.
+// Turns a lock request from the snapshot into at most one session lock per token, and reports
+// each outcome as a lock_result command. The host forwards WTS_SESSION_LOCK to onSessionLocked;
+// a lock confirmed within the confirmation window (3 s by default) is ok:true, otherwise the timeout
+// reports ok:false with the error not_confirmed. The locker is behind ISessionLocker and the window
+// behind IScheduler, so this header does not depend on windows.h.
+#include "JsonCodec.h"
 #include "Scheduler.h"
 #include "SessionLocker.h"
 
 #include <chrono>
-#include <cstdint>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 
 namespace telaviva {
 
-// Thread-safe. Results are submitted outside the internal mutex, never from a locked section.
+// Receives each lock_result command as compact JSON, to be submitted to the core. It may run on
+// the UI thread or, for a timeout, on a scheduler thread, so the host must make it thread-safe.
+using LockResultSink = std::function<void(const std::string& commandJson)>;
+
 class LockCoordinator {
 public:
-    using SubmitResult = std::function<void(uint64_t token, bool ok, const std::string& error)>;
-    using LogLine = std::function<void(const std::string& line)>;
-
-    LockCoordinator(ISessionLocker& locker, IScheduler& scheduler, SubmitResult submit, LogLine log,
-                    std::chrono::milliseconds confirmWindow = std::chrono::milliseconds(3000));
-    // Calls shutdown(), so the timer is cancelled and no result is submitted afterwards.
+    // confirmWindow is how long the shell has to confirm a requested lock (contracts.md, lock on
+    // absence). The default is 3 s; tests pass a shorter window.
+    LockCoordinator(ISessionLocker& locker, IScheduler& scheduler, LockResultSink submit,
+                    std::chrono::milliseconds confirmWindow = std::chrono::milliseconds{3000});
+    // Cancels a pending confirmation timer and waits for a result that another thread is submitting,
+    // so no result follows destruction. Must not be called from inside the sink, and the sink must
+    // not wait for the thread that destroys the coordinator.
     ~LockCoordinator();
 
     LockCoordinator(const LockCoordinator&) = delete;
     LockCoordinator& operator=(const LockCoordinator&) = delete;
 
-    // Called from the core snapshot sink thread. Only a requested snapshot with a token
-    // that differs from the last handled one locks the session.
-    void observe(bool requested, std::optional<uint64_t> token);
+    // Locks only for stage "requested" with requested true and a token. A token already handled
+    // is ignored, so a repeated snapshot does not lock twice. A new token supersedes a request that
+    // still awaits its result, and the superseded token is reported as not_confirmed.
+    // Call with each snapshot's lock block.
+    void onSnapshotLock(const LockSnapshot& lock);
 
-    // Called from the UI thread on WTS_SESSION_LOCK and WTS_SESSION_UNLOCK. Only a lock
-    // event confirms a pending request.
-    void sessionLockChanged(bool locked);
-
-    // Idempotent. Cancels the timer and drops any pending request without submitting.
-    void shutdown();
+    // Called on WTS_SESSION_LOCK. Reports ok:true when a request is still waiting for confirmation.
+    void onSessionLocked();
 
 private:
     struct Impl;

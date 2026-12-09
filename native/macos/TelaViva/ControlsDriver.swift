@@ -154,12 +154,19 @@ final class ControlsDriver {
 
     /// Sends one decoded volume, mute or brightness key event. Returns whether the shell should swallow it.
     func key(_ key: String, down: Bool, isRepeat: Bool, fine: Bool, owner: HardwareKeyOwner?) -> Bool {
+        keyAnswer(key, down: down, isRepeat: isRepeat, fine: fine, owner: owner).consume
+    }
+
+    /// Sends one decoded key event and returns the core's answer. A reply without `acted` acts exactly when it consumes.
+    func keyAnswer(_ key: String, down: Bool, isRepeat: Bool, fine: Bool, owner: HardwareKeyOwner?) -> HardwareKeyAnswer {
         var ownerValue: Any = NSNull()
         if let owner {
             ownerValue = ["monitor_id": owner.monitorID, "generation": owner.generation] as [String: Any]
         }
-        return dispatch(["type": "key", "now": clock(), "key": key, "phase": down ? "down" : "up",
-                         "repeat": isRepeat, "fine": fine, "owner": ownerValue]).consume ?? false
+        let result = dispatch(["type": "key", "now": clock(), "key": key, "phase": down ? "down" : "up",
+                               "repeat": isRepeat, "fine": fine, "owner": ownerValue])
+        let consume = result.consume ?? false
+        return HardwareKeyAnswer(consume: consume, acted: result.acted ?? consume)
     }
 
     /// Returns the draft of a control for drawing. An unknown answer is an idle draft at 0.

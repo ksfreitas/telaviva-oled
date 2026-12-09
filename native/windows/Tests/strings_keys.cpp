@@ -1,6 +1,8 @@
 // Checks the Windows UI string tables. Both locales must define the same keys,
 // no value may be blank or use "Mac" wording, and keys must be plain identifiers.
 // Reads TelaViva/Strings/<locale>/Resources.resw; a missing file fails the tests that need it.
+// The source scan finds every literal key passed to loc(), Str() or wstr() in TelaViva\**\*.cpp
+// and checks it in both locales; it is skipped when TELAVIVA_TEST_FIXTURES is unset.
 #include <windows.h>
 
 #include "TestHarness.h"
@@ -13,9 +15,11 @@
 #include <fstream>
 #include <map>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -114,7 +118,157 @@ bool isBlank(const std::string& text)
                        [](unsigned char c) { return std::isspace(c) != 0; });
 }
 
+// Keys the code builds at run time: a literal ending in '.' is appended to a value. Each prefix
+// must have at least one key in both locales.
+const std::vector<std::string> kDynamicPrefixes = {
+    "keepAwake.status.",
+    "cameraStatus.",
+    "hardwareKeys.status.",
+    "inference.kind.",
+    "ambient.status.",
+    "ambient.unavailable.",
+};
+
+// Returns the value of TELAVIVA_TEST_FIXTURES, or an empty path when it is unset.
+fs::path fixturesOverride()
+{
+    char* override = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&override, &length, "TELAVIVA_TEST_FIXTURES") != 0 || override == nullptr) {
+        return {};
+    }
+    const fs::path dir(override);
+    std::free(override);
+    return dir;
+}
+
+// Records the literal keys passed to loc(), Str() or wstr() in one source file. A literal that
+// ends with '.' is a dynamic prefix. A match on a line whose first characters are "//" is skipped.
+void collectLookupKeys(const fs::path& file, std::set<std::string>& keys, std::set<std::string>& prefixes)
+{
+    std::ifstream in(file, std::ios::binary);
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    const std::string source = buffer.str();
+
+    static const std::regex lookup(R"re(\b(?:loc|Str|wstr)\s*\(\s*"([^"\\]*)")re");
+    for (std::sregex_iterator it(source.begin(), source.end(), lookup), end; it != end; ++it) {
+        const std::size_t pos = static_cast<std::size_t>(it->position(0));
+        std::size_t lineStart = source.rfind('\n', pos);
+        lineStart = (lineStart == std::string::npos) ? 0 : lineStart + 1;
+        std::size_t first = lineStart;
+        while (first < pos && (source[first] == ' ' || source[first] == '\t')) {
+            ++first;
+        }
+        if (source.compare(first, 2, "//") == 0) {
+            continue;
+        }
+        const std::string key = (*it)[1].str();
+        if (!key.empty() && key.back() == '.') {
+            prefixes.insert(key);
+        } else {
+            keys.insert(key);
+        }
+    }
+}
+
+// Lists the name attributes that occur more than once in one resw file.
+std::string duplicateNames(const fs::path& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    const std::string xml = text.str();
+
+    static const std::regex nameAttr(R"re(<data\s+name="([^"]*)")re");
+    std::map<std::string, int> counts;
+    for (std::sregex_iterator it(xml.begin(), xml.end(), nameAttr), end; it != end; ++it) {
+        ++counts[(*it)[1].str()];
+    }
+    std::string out;
+    for (const auto& [name, count] : counts) {
+        if (count > 1) {
+            if (!out.empty()) {
+                out += ", ";
+            }
+            out += name;
+        }
+    }
+    return out;
+}
+
 }  // namespace
+
+TEST(strings_keys_no_duplicate_names_in_a_resw_file)
+{
+    for (const char* locale : {"en-US", "pt-BR"}) {
+        const std::string duplicates = duplicateNames(reswPath(locale));
+        if (!duplicates.empty()) {
+            std::printf("duplicate names in %s: %s\n", locale, duplicates.c_str());
+        }
+        CHECK_EQ(duplicates, std::string());
+    }
+}
+
+// Every literal key the Windows code looks up must have a non-blank value in both locales.
+TEST(strings_keys_literals_exist_in_both_locales)
+{
+    const fs::path fixtures = fixturesOverride();
+    if (fixtures.empty()) {
+        std::printf("SKIPPED strings_keys_literals_exist_in_both_locales: TELAVIVA_TEST_FIXTURES is not set\n");
+        return;
+    }
+    // The fixtures folder is native\windows\Tests\fixtures, so four folders up is the repo root.
+    const fs::path sourceRoot = fixtures / ".." / ".." / ".." / ".." / "native" / "windows" / "TelaViva";
+    if (!fs::is_directory(sourceRoot)) {
+        std::printf("missing source folder: %s\n", sourceRoot.string().c_str());
+        CHECK(false);
+        return;
+    }
+
+    std::set<std::string> keys;
+    std::set<std::string> prefixes;
+    for (const auto& entry : fs::recursive_directory_iterator(sourceRoot)) {
+        if (entry.is_regular_file() && entry.path().extension().string() == ".cpp") {
+            collectLookupKeys(entry.path(), keys, prefixes);
+        }
+    }
+    // A scan that finds nothing would make the checks below pass for the wrong reason.
+    CHECK(!keys.empty());
+
+    std::string offenders;
+    for (const std::string& prefix : prefixes) {
+        if (std::find(kDynamicPrefixes.begin(), kDynamicPrefixes.end(), prefix) == kDynamicPrefixes.end()) {
+            if (!offenders.empty()) {
+                offenders += ", ";
+            }
+            offenders += "unlisted dynamic prefix " + prefix;
+        }
+    }
+    for (const char* locale : {"en-US", "pt-BR"}) {
+        const Entries entries = loadLocale(locale);
+        for (const std::string& key : keys) {
+            const auto found = entries.find(key);
+            if (found == entries.end() || isBlank(found->second)) {
+                if (!offenders.empty()) {
+                    offenders += ", ";
+                }
+                offenders += std::string(locale) + ":" + key;
+            }
+        }
+        for (const std::string& prefix : kDynamicPrefixes) {
+            const auto first = entries.lower_bound(prefix);
+            const bool present = first != entries.end() && first->first.compare(0, prefix.size(), prefix) == 0;
+            if (!present) {
+                if (!offenders.empty()) {
+                    offenders += ", ";
+                }
+                offenders += std::string(locale) + ":" + prefix + "*";
+            }
+        }
+    }
+    CHECK_EQ(offenders, std::string());
+}
 
 TEST(strings_keys_files_exist_and_have_entries)
 {
@@ -203,12 +357,18 @@ TEST(strings_keep_awake_keys_exist_in_both_locales)
     CHECK_EQ(offenders, std::string());
 }
 
-TEST(strings_lock_on_absence_keys_exist_in_both_locales)
+TEST(strings_osd_keys_exist_in_both_locales)
 {
+    // Keys of the Keyboard page on-screen indicator section. Windows has the volume row only.
     static const char* const required[] = {
-        "lockOnAbsence.toggle",
-        "lockOnAbsence.delay",
-        "lockOnAbsence.help",
+        "osd.title",
+        "osd.volume.toggle",
+        "osd.volume.help",
+        "osd.footer",
+        "osd.label.volume",
+        "osd.caption",
+        "osd.announce.volume",
+        "osd.announce.muted",
     };
     std::string offenders;
     for (const char* locale : {"en-US", "pt-BR"}) {
@@ -339,7 +499,7 @@ TEST(strings_no_key_is_also_a_scope)
 
 TEST(strings_pt_br_avoids_ajustes)
 {
-    // "Ajustes" is Apple wording; Windows pt-BR uses "Configurações".
+    // "Ajustes" is Apple wording; Windows pt-BR uses "Configura" plus the UTF-8 bytes for c-cedilla and o-tilde, then "es".
     std::string offenders;
     for (const auto& entry : loadLocale("pt-BR")) {
         if (entry.second.find("Ajustes") != std::string::npos) {
@@ -359,7 +519,7 @@ TEST(strings_windows_overrides)
         const char* en;
         const char* pt;
     };
-    // "Configurações" is split so the UTF-8 bytes do not depend on the source encoding.
+    // The pt-BR settings title is written as byte escapes so the UTF-8 bytes do not depend on the source encoding.
     static const Override overrides[] = {
         {"settings.title", "Settings", "Configura\xc3\xa7\xc3\xb5"
                                  "es"},

@@ -722,6 +722,12 @@ impl Core {
                 "hardware_keys_enabled" => {
                     next.hardware_keys_enabled = val.as_bool().ok_or("setting must be boolean")?
                 }
+                "osd_brightness_enabled" => {
+                    next.osd_brightness_enabled = val.as_bool().ok_or("setting must be boolean")?
+                }
+                "osd_volume_enabled" => {
+                    next.osd_volume_enabled = val.as_bool().ok_or("setting must be boolean")?
+                }
                 "brightness_key_step" => {
                     let n = val.as_u64().ok_or("key step must be integer")?;
                     next.brightness_key_step =
@@ -818,6 +824,9 @@ impl Core {
         let mut camera_next = next.clone();
         camera_next.monitored_display_id = self.settings.monitored_display_id.clone();
         camera_next.monitored_display_history = self.settings.monitored_display_history.clone();
+        // The on-screen indicator switches are read by the shells only, so they are left out too.
+        camera_next.osd_brightness_enabled = self.settings.osd_brightness_enabled;
+        camera_next.osd_volume_enabled = self.settings.osd_volume_enabled;
         let settings_changed = camera_next != self.settings;
         // Per-monitor protection: a monitor that becomes unprotected drops its dims (reconcile_all
         // restores it), and any change of its protection restarts the presence miss count.
@@ -1070,15 +1079,27 @@ impl Core {
             .get("ok")
             .and_then(Value::as_bool)
             .ok_or("ok must be boolean")?;
+        // The validated error code goes to the diagnostic as a short token without identifiers.
+        let mut code = String::new();
         if let Some(error) = v.get("error") {
             let error = error.as_str().ok_or("error must be string")?;
             if error.chars().count() > 64 {
                 return Err("error must be at most 64 characters".into());
             }
+            code = error
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .collect();
         }
         if self.lock.result(token, ok) {
-            self.diagnostics
-                .push(if ok { "lock_ok" } else { "lock_failed" }, None, "");
+            if ok {
+                self.diagnostics.push("lock_ok", None, "");
+            } else if code.is_empty() {
+                self.diagnostics.push("lock_failed", None, "");
+            } else {
+                self.diagnostics
+                    .push("lock_failed", None, &format!("error={code}"));
+            }
             self.reconcile_camera();
         }
         Ok(())
