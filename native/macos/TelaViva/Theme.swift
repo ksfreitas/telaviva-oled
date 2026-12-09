@@ -23,6 +23,8 @@ enum Theme {
     static let capsuleHeight: CGFloat = 28
     /// Diameter of the circular display icon in points.
     static let iconCircle: CGFloat = 26
+    /// Side of the app icon in the popup header, in points.
+    static let popupAppIcon: CGFloat = 36
 }
 
 /// The meaning of a status dot; the text next to it always says the same thing, so color is never the only signal.
