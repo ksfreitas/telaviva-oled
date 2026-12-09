@@ -45,7 +45,7 @@
 ### Fixed
 
 - Fix the brightness slider staying unavailable on macOS when a monitor was not answering DDC at discovery; the app retries for about two minutes. Windows: see Unreleased.
-- macOS: a monitor keeps its calibration and per-monitor settings after lock, wake and reconnect; the monitor id no longer contains the connector location or the EDID UUID. Calibrations and per-monitor settings saved before this change are not carried over and need one new calibration. Hardware checks are pending.
+- macOS: a monitor keeps its calibration and per-monitor settings after lock, wake and reconnect; the monitor id no longer contains the connector location or the EDID UUID. Calibrations and per-monitor settings saved before this change are not carried over and need one new calibration. The owner marked the hardware checks passed on 2026-12-09.
 - macOS: **Licenses…** in the About page opens a window with the license notices inside the app. It used to reveal the notices folder in Finder, which opened the parent folder with the folder only highlighted and looked empty. Windows: see Unreleased.
 
 ## 0.1.5 - 2026-10-29

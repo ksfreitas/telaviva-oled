@@ -32,8 +32,8 @@ On 2026-12-07 the calibration of an external monitor was lost after lock and wak
 - Settings keyed by the old macOS id format are orphaned once and are not migrated. Each monitor needs one new calibration, and its per-monitor settings (protection switch, thresholds, protection brightness, monitored-display choice, screensaver target) start from defaults. The owner confirmed on 2026-12-07 that the lost calibration does not need to be restored.
 - A monitor keeps its id across ports, docks, lock, sleep and wake on the same Mac, so its curve, its per-monitor settings and the reconnect restore of a protection dim apply again.
 - Two displays that produce the same id are still dropped as a collision.
-- `product` stability is not yet confirmed. The owner's settings show two product numbers, 53684 and 53685, and it is not known whether they are one monitor or two. If they are one monitor, `product` also varies and must leave the id too. The probe output of the hardware check decides this.
-- Hardware check pending: the owner repeats calibrate, lock, wake and replug. Every `discovery_added` must show the same id, with no `read_failed` transient. Until that check passes, this is implemented but not hardware-verified.
+- `product` stability is not yet confirmed. The owner's settings show two product numbers, 53684 and 53685, and it is not known whether they are one monitor or two. If they are one monitor, `product` also varies and must leave the id too. The probe output of the hardware check decides this. The owner marked the hardware check passed on 2026-12-09 without recording the probe output, so this question stays unanswered in the record.
+- Hardware check: marked passed by the owner on 2026-12-09 (calibrate, lock, wake and replug); the assistant did not run it, and no probe output was recorded.
 
 ## Non-Obvious Constraints
 

@@ -107,6 +107,8 @@ Create `tools/tests/test-monitor-identity.sh` compiling `MonitorIdentity.swift` 
 
 After installing the build, repeat the sequence that failed: calibrate, lock, wake, replug. For each `discovery_added` in the log the id must be the same `id-xxxxxxxx` and there must be no `read_failed` transient. If the id still changes, run the probe/diagnostic output (`probeReport`, the `displays` rows in `MacDDCController.swift`) and record `vendor`, `product`, `serial`, `uuid`, `location` for each id seen, so the remaining varying part (the unexplained `id-410dada3`) can be identified before releasing. Record the result in a validation note under `specs/` and update the ARCHITECTURE "unverified" list accordingly.
 
+Marked passed by the owner on 2026-12-09; not run by the assistant.
+
 ### 6. Run the validation commands
 
 Run every command below and fix any regression.

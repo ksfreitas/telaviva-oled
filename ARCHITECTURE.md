@@ -169,7 +169,7 @@ Nothing in this section is verified on hardware. The following remain unverified
 
 - the built-in brightness setter and the automatic-brightness setter on the private backend;
 - the brightness-change callback, which the polling design does not use;
-- monitor ID stability across ports, docks, lock and wake (implemented in [ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md), hardware check pending);
+- monitor ID stability across ports, docks, lock and wake (implemented in [ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md), hardware check marked passed by the owner on 2026-12-09);
 - NSPopover content sizing for the measured popup height;
 - behavior on a Mac without a built-in display;
 - lid-closed behavior;
@@ -282,7 +282,7 @@ Status: the Windows code is in the repository and covered by automated tests. Wi
 - [ADR-0042](adr/0042-occlusion-robust-face-detection.md): Occlusion-robust face detection model (Accepted for macOS and Windows; hardware checks marked passed by the owner on 2026-10-31)
 - [ADR-0043](adr/0043-windows-laptop-display-parity.md): Windows parity for the laptop display protection; the owner marked the hardware rows, with no observed values recorded (Accepted)
 - [ADR-0044](adr/0044-retry-failed-initial-brightness-read.md): Retry a failed initial brightness read of a monitor on a bounded schedule (2, 5, 10, 30 and 60 s) and resubmit the discovery when it succeeds; implemented on macOS and Windows, Windows hand check pending (Accepted)
-- [ADR-0045](adr/0045-macos-monitor-id-without-connector-path.md): macOS monitor identity without the connector location or the EDID UUID; implemented on macOS, hardware check pending (Accepted)
+- [ADR-0045](adr/0045-macos-monitor-id-without-connector-path.md): macOS monitor identity without the connector location or the EDID UUID; implemented on macOS, hardware check marked passed by the owner on 2026-12-09 (Accepted)
 - [ADR-0046](adr/0046-visual-language-and-styleguide.md): Visual language and styleguide (Accepted)
 - [ADR-0047](adr/0047-resizable-macos-settings-window.md): Make the macOS Settings window resizable again (Accepted)
 - [ADR-0048](adr/0048-automatic-update-check.md): Automatic update check, on by default; implemented on macOS and Windows. Not run: the Windows 11 hand check of the About page. Closed by the owner on 2026-12-08; the check was not run by the assistant. (Accepted)
@@ -431,7 +431,7 @@ When the app owns the brightness of an external monitor and the device holds a v
 
 The entries are runtime only and are never persisted. External monitors have no on-disk record, so a quit before the monitor returns loses the dim, and the next launch adopts the dimmed reading. Shutdown discards every entry, so quitting never restores a parked dim. At most 16 entries are kept; when a new entry would exceed the cap, the first id in key order is dropped, not the oldest. An entry lasts until a stable, supported discovery of its id, shutdown, or eviction. A resumed monitor starts with no presence reason, so if the user is still away it dims again after two absent checks. No line is logged when parking, and `monitor_discovered` logs the device reading as both raw and baseline before the resume.
 
-On macOS the monitor id is built from the vendor, product, serial and display UUID only, without the port's IORegistry location or the EDID UUID ([ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md)). So a monitor moved to another port or dock, or reconnected after lock or wake, keeps its id and is restored. The hardware check for this is pending. Windows ids are EDID based and do not include a port.
+On macOS the monitor id is built from the vendor, product, serial and display UUID only, without the port's IORegistry location or the EDID UUID ([ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md)). So a monitor moved to another port or dock, or reconnected after lock or wake, keeps its id and is restored. The owner marked the hardware check for this passed on 2026-12-09. Windows ids are EDID based and do not include a port.
 
 Manual brightness and volume values are stored as whole raw units. The slider percent is mapped to the device raw range, rounded to a whole unit and clamped, so the desired value and the baseline are whole numbers. Before this, a fractional baseline such as 45.1513 never matched the whole number that a DDC monitor reports, and the core re-read and re-wrote the monitor about every second (4753 cycles in three hours in the owner's log).
 
