@@ -9,7 +9,8 @@
     mc:Ignorable="d">
 
     <!-- Text, tooltips and automation names are set in code from Str(key) (ADR 0015). -->
-    <Grid x:Name="RootGrid" Padding="12">
+    <!-- Padding is 0: each section sets its own side margins, so nothing is inset twice. -->
+    <Grid x:Name="RootGrid" Padding="0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -18,23 +19,51 @@
         </Grid.RowDefinitions>
 
         <!-- Measured by the code-behind; the window height follows its desired height. -->
-        <Grid x:Name="HeaderRow" Grid.Row="0" MinHeight="44" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock x:Name="AppTitleText" Grid.Column="0" VerticalAlignment="Center"
-                       Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap"
-                       AutomationProperties.HeadingLevel="Level1" />
-            <Button x:Name="RefreshButton" Grid.Column="1" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" />
-            </Button>
+        <Grid x:Name="HeaderRow" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12"
+              Padding="16,16,12,12">
+            <!-- The app mark is drawn in code (MakeAppMark). -->
+            <Border x:Name="AppMarkHost" Grid.Column="0" Width="32" Height="32" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+            <StackPanel Grid.Column="1" Spacing="2">
+                <TextBlock x:Name="AppTitleText" Style="{StaticResource BodyStrongTextBlockStyle}"
+                           TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1" />
+                <!-- A grid, not a StackPanel, so the camera text gets the rest of the width and is cut with an ellipsis. -->
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <Ellipse x:Name="CameraDot" Grid.Column="0" Width="8" Height="8" VerticalAlignment="Center" />
+                    <TextBlock x:Name="CameraStatusText" Grid.Column="1" VerticalAlignment="Center"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" MaxLines="1" />
+                </Grid>
+            </StackPanel>
+            <Button x:Name="RefreshButton" Grid.Column="2" Width="32" Height="32" Padding="0"
+                    CornerRadius="4" Background="Transparent" BorderBrush="Transparent"
+                    VerticalAlignment="Center" />
         </Grid>
 
-        <!-- Camera warning, compact and not closable; hidden unless the camera needs attention. -->
-        <InfoBar x:Name="CameraInfoBar" Grid.Row="1" Severity="Warning" IsClosable="False" IsOpen="False"
-                 Margin="0,8,0,0" />
+        <!-- Camera warning, compact and not closable; hidden unless the camera needs attention or is in low light. -->
+        <!-- Custom banner instead of InfoBar, to match the board (title 14/600, message 12/16). -->
+        <Border x:Name="CameraBanner" Grid.Row="1" Visibility="Collapsed" Margin="12,0,12,0" Padding="12,8,12,8"
+                CornerRadius="4" BorderThickness="1"
+                Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <!-- The warning line icon is set in code (MakeLineIcon). -->
+                <Border x:Name="CameraBannerIcon" Grid.Column="0" Width="16" Height="16" VerticalAlignment="Top"
+                        Margin="0,2,0,0" AutomationProperties.AccessibilityView="Raw" />
+                <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock x:Name="CameraBannerTitle" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="CameraBannerMessage" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" Opacity="0.86" />
+                    <ContentPresenter x:Name="CameraBannerAction" />
+                </StackPanel>
+            </Grid>
+        </Border>
 
         <!-- The window height comes from the measured rows (PopupLayout), so the card list gets the rows left over. -->
-        <Grid Grid.Row="2">
+        <!-- The 8 px top gap is outside the scroll viewer, so its MaxHeight equals the viewport from PopupLayout. -->
+        <Grid Grid.Row="2" Margin="0,8,0,0">
             <ScrollViewer x:Name="CardsScroll" VerticalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="CardsPanel" Spacing="8" />
+                <StackPanel x:Name="CardsPanel" Spacing="8" Margin="12,0" />
             </ScrollViewer>
             <!-- Shown when no monitor is listed: the title, then why control is unavailable. -->
             <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" Spacing="4" Margin="12,0"
@@ -48,25 +77,29 @@
             <!-- Shown instead of the cards when the core is not open. -->
             <StackPanel x:Name="NoticePanel" Orientation="Horizontal" Spacing="8" Visibility="Collapsed"
                         HorizontalAlignment="Center" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE7BA;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" />
+                <Border x:Name="NoticeIcon" Width="16" Height="16" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center"
                            Style="{StaticResource BodyTextBlockStyle}" />
             </StackPanel>
         </Grid>
 
-        <StackPanel x:Name="FooterPanel" Grid.Row="3" Spacing="6" Padding="4,8,4,0">
-            <!-- One row: the camera line is cut with an ellipsis rather than wrapped. -->
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                <TextBlock x:Name="CameraStatusText" Grid.Column="0" VerticalAlignment="Center"
-                           Style="{StaticResource CaptionTextBlockStyle}"
-                           TextTrimming="CharacterEllipsis" MaxLines="1" />
-                <Button x:Name="SettingsButton" Grid.Column="1">
-                    <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" />
+        <!-- Settings and Quit on the footer brush from App.xaml; the top line separates it from the cards. -->
+        <!-- The board has 20 DIP between the last card and the footer; kCardMeasureSlack (4 DIP, PopupWindow.xaml.cpp) supplies part of it, so the margin is 16. -->
+        <Border x:Name="FooterPanel" Grid.Row="3" Height="48" Margin="0,16,0,0" Padding="12,0,8,0"
+                Background="{ThemeResource TelaVivaFlyoutFooterBrush}"
+                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto">
+                <Button x:Name="SettingsButton" Grid.Column="0" Height="32" Padding="10,0"
+                        Background="Transparent" BorderBrush="Transparent"
+                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border x:Name="SettingsIcon" Width="16" Height="16" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                        <TextBlock x:Name="SettingsButtonText" VerticalAlignment="Center" />
+                    </StackPanel>
                 </Button>
-                <Button x:Name="QuitButton" Grid.Column="2">
-                    <FontIcon Glyph="&#xE711;" FontFamily="Segoe Fluent Icons" />
-                </Button>
+                <Button x:Name="QuitButton" Grid.Column="1" Width="32" Height="32" Padding="0"
+                        Background="Transparent" BorderBrush="Transparent" VerticalAlignment="Center" />
             </Grid>
-        </StackPanel>
+        </Border>
     </Grid>
 </Window>

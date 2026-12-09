@@ -14,7 +14,7 @@ The board shows dark appearance only. Use these tokens, and add a row here befor
 
 | Token | Hex | Use |
 | --- | --- | --- |
-| Window | `#1E1E20` | Design target, not applied. The Settings pages use the system window background. |
+| Window | `#1E1E20` | Design target, not applied. The Settings pages use the system window background. On Windows, the board's `#272727` content area is also a design target, not applied: the NavigationView content keeps the system background. |
 | Sidebar | `#262629` | Design target, not applied. The sidebar uses the system sidebar style (`.listStyle(.sidebar)`). |
 | Card | `Color.primary.opacity(0.07)` | Fill of each popup card (`popupCardSurface()` in `MonitorPopup.swift`), with a 14 pt radius and no stroke. The board's grouped card, `rgba(255,255,255,.045)` with a 1 pt stroke of `rgba(255,255,255,.07)` and a 12 pt radius, is a design target, not applied: Settings groups use the system `Form` grouping. |
 | Divider | `rgba(255,255,255,.07)` | Design target, not applied. Dividers are the system `Divider()` and the `Form` separators. |
@@ -39,7 +39,11 @@ The board shows dark appearance only. Use these tokens, and add a row here befor
 | Sidebar tile, Automatic brightness | `#FFB224` | Tile fill (`SettingsTab.tileColor`) |
 | Sidebar tile, Advanced | `#7B3FF2` | Tile fill (`SettingsTab.tileColor`) |
 | Sidebar tile, About | `#636366` | Tile fill (`SettingsTab.tileColor`) |
-| Windows slider accent | `#4CC2FF` | Slider thumb in the Windows boards only; pending |
+| Windows slider accent | `#4CC2FF` | Design target, not applied on Windows. The Windows sliders, switches and the Add point button use the system accent resource, so the system accent and the high-contrast theme keep working. |
+| Windows setting row card | `CardBackgroundFillColorDefault` and `CardStrokeColorDefault` (board: `rgba(255,255,255,.0512)` fill and `rgba(255,255,255,.06)` 1 px stroke) | Fill and stroke of each Windows Settings row and attached row. The system brushes are used. Row descriptions use `TextFillColorSecondaryBrush`. |
+| Windows low-light status | `#F0B429` | Camera dot in the flyout header in low light. The text beside it always states the camera state. |
+| Windows flyout footer | `TelaVivaFlyoutFooterBrush`: `#1C1C1C` in dark, `#F3F3F3` in light; the system window color with high contrast | Fill of the flyout footer (`App.xaml`). |
+| Windows low-light banner | `#433519` | The flyout's low-light banner (`CameraBanner`) uses the system caution background; the board's value is not set in code. |
 
 The Automatic brightness tile keeps `#FFB224`, the app icon amber; the board shows `#E39A0B`. Light appearance and Increase Contrast are not in the board, and they keep today's behavior.
 
@@ -58,20 +62,22 @@ SF Pro, the system font. The board mock uses Inter, but the app keeps the system
 | About app name | 22 pt bold | Centered identity block |
 | About copyright line | System caption style (`.caption`) | Design target 11 pt, not applied |
 
+Windows (Settings and flyout) uses the board's sizes. Where the code uses a system text style, that style sets the size: page title 28 px semibold (`TitleTextBlockStyle`), row titles 14 px (`BodyTextBlockStyle`), row descriptions and status text 12 px. Section headings are 14 px semibold, and the flyout card names and header title are 14 px semibold. Sizes are not hand-checked.
+
 ## Spacing and radii
 
 | Element | Value |
 | --- | --- |
-| Settings window | macOS: 900 x 720 pt by default, resizable down to 760 x 560 pt (`SettingsWindowLayout`). Windows: 880 x 640 DIP by default, 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`) |
-| Settings sidebar | 240 pt wide by default, resizable 200 to 320 pt |
+| Settings window | macOS: 900 x 720 pt by default, resizable down to 760 x 560 pt (`SettingsWindowLayout`). Windows: 1100 x 800 DIP by default, clamped to the work area; 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`) |
+| Settings sidebar | 240 pt wide by default, resizable 200 to 320 pt. Windows: navigation pane 320 DIP (`OpenPaneLength`) |
 | Settings title bar | Design target, 52 pt high, not applied: the page title is in the unified toolbar |
 | Section heading indent | Design target, 12 pt, not applied: the `Form` sets the indent |
 | Settings grouped card | Design target, 12 pt radius, not applied: the `Form` grouping sets the shape |
-| Popup panel | 344 pt wide (`Theme.popupWidth`). The panel is an `NSPopover` and keeps the system popover shape; the board's 18 pt radius is a design target, not applied |
-| Popup card | 14 pt radius (`Theme.cardRadius`) |
+| Popup panel | 344 pt wide (`Theme.popupWidth`). Windows flyout: 360 DIP wide (see [Windows flyout](#windows-flyout)). The panel is an `NSPopover` and keeps the system popover shape; the board's 18 pt radius is a design target, not applied |
+| Popup card | 14 pt radius (`Theme.cardRadius`). Windows flyout card: 8 DIP radius |
 | Popup display icon | 26 pt circle (`Theme.iconCircle`) |
 | Popup refresh button | 28 pt circle |
-| Status dot | 8 pt |
+| Status dot | 8 pt. Windows: 8 DIP |
 | Hairline (card stroke and divider) | Design target, 1 pt (1 px on the board), not applied: the popup card has no stroke and the dividers are the system's |
 | Minimum hit target | Design target, 24 pt in both directions, not applied to the system mini switch. The custom controls are 28 pt high or more |
 
@@ -87,6 +93,11 @@ The table gives the board's sizes. Where macOS draws a standard control, the sys
 | Popup mini switch | System mini size (`.controlSize(.mini)`); the board's 26 x 15 pt is a design target, not applied | System `Toggle` with `.switch` style |
 | Secondary slider | System-set; the board shows a 4 pt track and a 22 x 14 pt thumb. Protection brightness uses `.controlSize(.small)` | System `Slider` |
 | Popup capsule slider | 28 pt high | `CapsuleSlider` (custom) |
+| Windows number box with unit | 120 x 32 DIP with one compact spin button; the unit is a 14 px label 8 DIP after the box (`%`, `s`, `pt`) | `MakeNumberBox` (`Host/SettingRow.cpp`), system `NumberBox` |
+| Windows switch | 40 x 20 DIP, the Fluent template size | System `ToggleSwitch`, right-aligned in the row |
+| Windows combo box | Minimum width 160 DIP, height 32 DIP | System `ComboBox` |
+| Windows button | 32 DIP high; the Add point button uses `AccentButtonStyle` | System `Button` |
+| Windows flyout slider row | 32 DIP high: 20 DIP icon column, slider, 36 DIP right-aligned value | System `Slider` in `MonitorCard.xaml` |
 
 Rules for the custom controls:
 
@@ -107,9 +118,11 @@ A status line is a dot followed by text, drawn by `StatusLabel`. The text is alw
 
 Positive replaces the green checkmark and `xmark` symbols used before. The camera dot in the popup header and on the Advanced page is positive only while the camera reports a face (`camera.presence` is `present`, through `AppText.cameraReportsFace`). Every other camera state is neutral, and the text beside the dot always shows the full camera state.
 
+On Windows, the flyout header's camera dot is `#5EC8F2` when a face is detected, `#F0B429` in low light, and secondary text otherwise; the text beside it always states the camera state. A status line in a Settings row sits 4 DIP below the row description, with an 8 DIP dot and 12 px text.
+
 ## Popup anatomy
 
-The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape and material. The board's 18 pt panel radius is a design target, not applied. From top to bottom:
+The macOS menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape and material. The board's 18 pt panel radius is a design target, not applied. From top to bottom:
 
 1. **Header.** The SF Symbol `display.2`, the title "TelaViva OLED", the camera state as a status line (`StatusLabel`, one accessibility element), and a 28 pt circular refresh button with its help text, "Refresh status".
 2. **One card per display.** The built-in screen's card is listed first, when it is protectable and available. Each card has a 14 pt radius and the card fill from the palette, with no stroke. The popup shows up to three cards and scrolls beyond that. Inside a card:
@@ -120,9 +133,20 @@ The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape 
    - Lines under a slider: a locked built-in slider is dimmed and followed by "Locked while the screen is protected." A monitor whose write was rejected shows "Could not apply; showing confirmed value" in red with its icon (the error kind). The built-in card shows its notice, with an orange triangle, at its foot.
 3. **Footer.** Two full-width menu-style rows: "TelaViva Settings…" with the ⌘, shortcut and the gear symbol, and "Quit TelaViva" with the ⌘Q shortcut and the power symbol.
 
+### Windows flyout
+
+The Windows flyout is 360 DIP wide (`PopupWindow.xaml`). Its placement, corner radius and backdrop are not changed by the Windows layout work, and the board's 16 DIP gap above the taskbar is not checked. From top to bottom, in DIP:
+
+- **Header.** Padding 16 12 12 16. A 32 DIP app icon, the title "TelaViva OLED" (14 px, semibold), and under it the camera line: an 8 DIP dot and "Camera: <status>" in 12 px. The dot is `#5EC8F2` when a face is detected, `#F0B429` in low light and secondary text otherwise. A 32 x 32 DIP refresh button is at the right. The camera line is in the header, not the footer.
+- **Low-light banner.** Under the header, with margin 0 12. It is a custom banner (`CameraBanner`) with the system caution background, a 16 DIP warning line icon, the title "Low light" (14 px, semibold) and the text "The camera cannot see enough to confirm presence. Protection waits for the light to return." (12 px). It shows while the camera is in low light. Other attention states keep the generic notice.
+- **Cards.** Margin 0 12 at the sides, 8 apart; radius 8; padding 12 16; 6 between the items inside. Row 1: a 20 DIP display icon (the laptop icon for the Laptop screen), the name (14 px, semibold), an optional 12 px subtitle, the "Protect" label (12 px) and the ToggleSwitch. The subtitle is "Follows the Laptop screen" when the monitor follows the Laptop screen, and otherwise the status text when that is not the ready state. Slider rows are 32 high: a 20 DIP column with a 16 DIP icon, the slider, and a 36 DIP right-aligned 14 px value (for example "41%"). Order: brightness (hidden while the monitor follows the Laptop screen), volume, the 12 px caption "Protection brightness" indented 32, then the protection slider with the shield icon. A locked protection slider (the Laptop screen while protection holds it) is dimmed to 50 %. Its note, "Laptop screen brightness is controlled by protection while it is active.", comes last, with a 14 DIP info icon and 12 px text.
+- **Footer.** 48 high, with padding 0 8 0 12 and 12 above it. Fill `TelaVivaFlyoutFooterBrush` (see [Palette](#palette)) with a 1 DIP top border in `ControlStrokeColorDefaultBrush`. At the left, a "Settings" text button with a gear icon (32 high, padding 0 10, 8 gap). At the right, a 32 x 32 DIP power button for Quit.
+
+Not hand-checked: the comparison with the board, the placement, and the rendering at 100, 150 and 200 % scaling in dark, light and high-contrast themes.
+
 ## Settings page anatomy
 
-- **Window.** macOS: 900 x 720 pt by default, resizable down to 760 x 560 pt. Windows: 880 x 640 DIP by default, with a 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`). On macOS, a sidebar on the left is 240 pt wide by default; the user can drag it between 200 and 320 pt. The window uses a unified toolbar, and the page title is the system navigation title in it, not the 52 pt title bar with 15 pt text of the board (a design target, not applied). Content that does not fit scrolls.
+- **Window.** macOS: 900 x 720 pt by default, resizable down to 760 x 560 pt. Windows: 1100 x 800 DIP by default, with a 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`); see [Windows Settings](#windows-settings). On macOS, a sidebar on the left is 240 pt wide by default; the user can drag it between 200 and 320 pt. The window uses a unified toolbar, and the page title is the system navigation title in it, not the 52 pt title bar with 15 pt text of the board (a design target, not applied). Content that does not fit scrolls.
 - **Sidebar.** Six tiles, in this order: General, Protection, Keyboard, Automatic brightness, Advanced, About. Each tile is a 20 pt rounded square filled with its tile color from the palette, with a white SF Symbol: `gearshape.fill`, `shield.fill`, `keyboard.fill`, `sun.max.fill`, `cpu.fill` and `info.circle.fill`.
 - **Page.** A grouped `Form` (`.formStyle(.grouped)`) with no outer padding, so the scroll view fills the detail pane edge to edge, the scrollbar sits on the window edge and content scrolls under the toolbar; the grouped style supplies the inset of the cards. Section headings and row titles use the system styles. Help that applies to a whole section goes in the section footer; help for one row is a caption under it or a tooltip.
 - **Rows.** A switch, a stepper row, a picker, a slider or a button, with a status line (`StatusLabel`) where a state is shown.
@@ -134,6 +158,24 @@ The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape 
   - Automatic brightness: the follow switch with its help and, when unavailable, the reason. "External monitors" lists each monitor with its follow status line (Calibrated, Not calibrated and so on). A monitor that can be calibrated also shows its calibration points, with Calibrate and Remove, and an add row with a stepper row in percent. Calibration runs in a sheet with a slider.
   - Advanced: "Camera" (the camera picker, the camera status line, the Keep camera on switch with its help and warning, and the camera help) and "Inference device" (the device picker, its help, the In use or not-decided line, and the notice when the chosen device is unavailable or failed).
   - About: a centered identity block (the 96 pt app icon, the name in 22 pt bold, the version and the copyright line); "Updates" (a switch, "Check for updates automatically", as its first row, with its help as a caption under it; then a status line, "Last checked: {0}", "Check now" and, when an update is available, "Open release page"); and "About" (the rows "Third-party components" with "Licenses…", which opens a sheet with the notices, and "Project site" with "Open").
+
+### Windows Settings
+
+Windows follows the board's Windows Settings boards. Values are in DIP. The controls are system controls; the code builds only the row chrome, the attached group, the number box with its unit, the note bar, the expander and the chevron row (`Host/SettingRow.cpp`).
+
+- **Window.** 1100 x 800 DIP by default, clamped to the work area, with a 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`). A 320 DIP navigation pane (`OpenPaneLength`), with its collapse button, and a 16 DIP app icon in the title bar. The board's 36 px navigation items, 3 px selection bar and `#272727` content area with an 8 DIP corner are design targets, not applied: the system NavigationView draws them.
+- **Page.** Scroll padding 36 DIP at the sides and the bottom, 28 at the top. Page title 28 px semibold (`TitleTextBlockStyle`) with 16 DIP below it. Section headings have 20 DIP above them (none above the first section) and 4 DIP below. Rows are 4 DIP apart (`RowsPanel`).
+- **Row.** Minimum height 68 DIP, padding 12 16, radius 4, the system card fill and a 1 DIP stroke. A 20 DIP icon column holds a decorative line icon (see Icons in [Platform mapping](#platform-mapping)), 20 DIP before the text. Title 14 px; description 12 px in secondary text; an optional status line 4 DIP below the description. The control sits at the right.
+- **Attached row.** No icon, 58 DIP left padding, joined to the row above. The first row of a group has corners 4 4 0 0, the middle rows 0, the last row 0 0 4 4, and the shared border is drawn once. A disabled attached row is dimmed to 45 %.
+- **Controls.** `ToggleSwitch` at the right, 40 x 20 DIP (template size). `ComboBox` with a minimum width of 160 DIP and a height of 32. Number boxes are 120 x 32 DIP with one compact spin button; the unit is a 14 px label 8 DIP after the box (`%`, `s`, `pt`). Buttons are 32 DIP high; the Add point button uses `AccentButtonStyle`.
+- **Note bar.** `MakeNoteBar`: a card (card fill and stroke, radius 4, padding 16 12) with a 16 DIP accent circle holding an "i", a 14 px semibold title, a 12 px description in secondary text and one action button at the right. On About, the note "Keep TelaViva visible" has the button "Open taskbar settings", which opens the local `ms-settings:taskbar` page and makes no network request.
+- **Expander.** `MakeSettingExpander`: on Automatic brightness, one per external monitor, with its display icon, name and status line in the header and a chevron at the right. Its children are the calibration rows. It starts expanded, and its expanded state is kept when the page is rebuilt.
+- **Chevron row.** `MakeChevronRow`: one full-width subtle button with a 12 DIP down chevron line icon (`chevron-down`) at the right, in place of a button. About uses it for "Third-party components".
+- **About.** Identity card: a 40 DIP app mark drawn as vector (`MakeAppMark`, `Host/LineIcon.{h,cpp}`), the name (20 px, bold), the version line (`about.versionLicense`) and the copyright line. Then the note bar; then the Updates section (the automatic-check switch first, then the status row with "Last checked", Check for updates and Open release), the Project section (Project site, Open) and the Licenses section (the chevron row).
+- **Per-monitor protection.** The Settings pages have no per-monitor protection brightness slider. That slider is only in the flyout (see [Windows flyout](#windows-flyout)).
+- **Not applied.** The board's Keyboard brightness switch and brightness indicator. See [On-screen indicator](#on-screen-indicator-anatomy).
+
+Implemented in code; not hand-checked. The comparison with the boards, Narrator, 100, 150 and 200 % scaling and the light and high-contrast themes are pending.
 
 ## On-screen indicator anatomy
 
@@ -151,7 +193,8 @@ The on-screen indicator shows the new brightness or volume of an external monito
   - Placement: top right, 12 pt from the right edge and 10 pt below the menu bar. On a screen with no menu bar, top center.
 - **Windows (volume only).** The window is meant to be click-through and never take focus, and is hidden from the taskbar and Alt+Tab; click-through, the acrylic fade and rendering of a never-activated window are hardware checks that are still open. It is 300 DIP wide, with DWM rounded corners (`DWMWCP_ROUND`; the app sets no radius of its own) and acrylic. Its margins are 10 DIP at the top, 16 DIP at the sides and 12 DIP at the bottom. It is centered on the work area of the monitor, 16 DIP above its bottom edge, and scaled to pixels by the monitor DPI. It fades out over 150 ms and has no fade in.
   - Row 1: a 12 DIP secondary caption, `<monitor> · Volume`.
-  - Row 2: an 18 DIP Segoe Fluent icon (`E767` speaker, or `E74F` slashed speaker when muted), a display-only slider with no segment bar, and the value in 14 DIP with no percent sign. The row's spacing is 12 DIP between the glyph, the slider and the value, and the caption sits 8 DIP above it.
+  - Row 2: an 18 DIP line icon (`speaker`, or `speaker-muted` when muted), a display-only slider with no segment bar, and the value as a bare number (no percent sign) in 14 DIP, in a 32 DIP wide right-aligned column. The row's spacing is 12 DIP between the icon, the slider and the value, and the caption sits 4 DIP above it. The board's 32 DIP value column and 4 DIP caption gap are applied; they are not hand-checked.
+  - Not applied: the board's brightness indicator and its Keyboard switch. ADR 0049 records that the Windows shell cannot tell a follow change from other brightness writes, so the Keyboard page has no brightness switch and no brightness indicator is built.
 
 ## Copy rules
 
@@ -189,7 +232,8 @@ Reference pairs:
 - Color is never the only signal. `StatusLabel` draws every status dot with its text, and VoiceOver reads the two as one element; the dot itself is hidden from accessibility.
 - Standard controls stay in use wherever SwiftUI or AppKit provides them. Custom drawing is the last resort.
 - Light appearance, Increase Contrast and Reduce Transparency are checked by hand on the running app. Until those checks are run and recorded, they stay pending.
-- The on-screen indicator speaks through one announcement that does not move focus: an `NSAccessibility` announcement on macOS and a UIA notification on Windows. On macOS the whole indicator is hidden from accessibility. On Windows only the glyph and the slider use the Raw accessibility view, so the caption and the value stay in the UIA tree. Its reduced motion, reduced transparency, transparency effect and high-contrast behavior is checked by hand, and that check is still pending.
+- The on-screen indicator speaks through one announcement that does not move focus: an `NSAccessibility` announcement on macOS and a UIA notification on Windows. On macOS the whole indicator is hidden from accessibility. On Windows only the icon and the slider use the Raw accessibility view, so the caption and the value stay in the UIA tree. Its reduced motion, reduced transparency, transparency effect and high-contrast behavior is checked by hand, and that check is still pending.
+- Windows: the decorative icons use the `Raw` accessibility view, and every status keeps its text beside the dot. Not hand-checked: the comparison of the Settings pages and the flyout with the Windows boards, Narrator, 100, 150 and 200 % scaling, and the light and high-contrast themes.
 
 ## Platform mapping
 
@@ -197,24 +241,24 @@ The macOS column names the Swift types. The Windows column names the WinUI 3 typ
 
 | Token or pattern | macOS implementation | Windows implementation |
 | --- | --- | --- |
-| Window, sidebar, card and divider | System `Form` grouping and sidebar style; popup card fill in `MonitorPopup` and `BuiltInCardView` | Partly implemented: each Settings row is a card with the system card brushes (`CardBackgroundFillColorDefaultBrush`, `CardStrokeColorDefaultBrush`, 4 px radius; `Host/SettingRow.cpp`); the sidebar and the dividers are pending |
+| Window, sidebar, card and divider | System `Form` grouping and sidebar style; popup card fill in `MonitorPopup` and `BuiltInCardView` | Implemented: each Settings row is a card with the system card brushes (`CardBackgroundFillColorDefaultBrush`, `CardStrokeColorDefaultBrush`, 4 px radius; `Host/SettingRow.cpp`), and attached rows share one border (`MakeSettingGroup`). The sidebar is the system NavigationView, 320 DIP wide; its 36 px items and 3 px selection bar are not applied |
 | Primary and secondary text | System label colors (`.primary`, `.secondary`) | Partly implemented: secondary text uses `TextFillColorSecondaryBrush` (`Host/SettingRow.cpp`); primary text uses the system default |
-| Accent | System accent on `Toggle` and `Slider`, and on the selected calibration point; the `CapsuleSlider` fill is near-white, not the accent | Partly implemented: `ToggleSwitch` and `Slider` use the system accent; the board's slider thumb `#4CC2FF` is pending |
+| Accent | System accent on `Toggle` and `Slider`, and on the selected calibration point; the `CapsuleSlider` fill is near-white, not the accent | Implemented with the system accent: `ToggleSwitch`, `Slider` and `AccentButtonStyle` use the system accent resource. The board's fixed `#4CC2FF` is a design target, not applied |
 | Positive status | `StatusDot` with `Theme.statusOK` (`#5EC8F2`), kind `StatusKind.ok` | Implemented: `StatusKind::Ok` in `MakeStatusLine` (`Host/SettingRow`), an 8 px dot in `#5EC8F2` |
-| Warning and error | `StatusKind.warning` (system orange) and `StatusKind.error` (system red) | Implemented: `SystemFillColorCautionBrush` for warning and `SystemFillColorCriticalBrush` for error, in the status dot (`statusDotBrush`, `Host/SettingRow.cpp`) and in the brightness failure line of `MonitorCard.xaml` |
+| Warning and error | `StatusKind.warning` (system orange) and `StatusKind.error` (system red) | Implemented: `SystemFillColorCautionBrush` for warning and `SystemFillColorCriticalBrush` for error, in the status dot (`statusDotBrush`, `Host/SettingRow.cpp`) and in the brightness failure line of `MonitorCard.xaml`. The low-light dot of the flyout header is the token `#F0B429` (see [Palette](#palette)) |
 | Status line | `StatusLabel(kind:text:)` | Implemented: `MakeStatusLine` (`Host/SettingRow`), with one automation element; used by the General, Keyboard, Advanced, Automatic brightness and About pages |
-| Type scale | System font at the sizes in this file | Pending |
-| Icons | SF Symbols | Implemented with Segoe Fluent Icons (`FontIcon`) in `MonitorCard.xaml`, `PopupWindow.xaml`, `SettingsWindow.xaml`, `TrayMenuWindow.xaml` and `Host/OsdWindow.cpp` |
-| Pill button | System `Button` | Implemented with the system `Button` (About and Automatic brightness); the board's pill shape and 24 pt height are pending |
-| Number field with stepper | `StepperRow` (`StepperRow.swift`), using `StepperValue.clamp`, `StepperValue.parse` and `StepperValue.liveValue` | Implemented with a `NumberBox`. `MakeNumberBox` (`Host/SettingRow.cpp`, inline spin buttons) is used for the Keyboard volume step and the General lock delay. The presence threshold, the check and return intervals and the calibration point add use a local `makeNumberBox` in `GeneralPage.xaml.cpp` and `AutomaticBrightnessPage.xaml.cpp`, with compact spin buttons |
-| Settings switch | System `Toggle` | Implemented with `ToggleSwitch` (`makeSwitch` on the General, Keyboard, Advanced and Automatic brightness pages, and the About switch); `Host/SettingRow.cpp` shrinks it to its track |
-| Popup mini switch | System `Toggle` with `.controlSize(.mini)` | Implemented with `ToggleSwitch` (`ProtectionToggle` in `MonitorCard.xaml`); the mini size is pending |
-| Secondary slider | System `Slider` | Implemented with `Slider` (`makeSlider` in `GeneralPage.xaml.cpp`, for the per-display Protection brightness rows) |
-| Popup capsule slider | `CapsuleSlider`, with the geometry in `CapsuleSliderMath` | Partly implemented: the Windows card uses the system `Slider` in `MonitorCard.xaml`; the capsule styling is pending |
-| Popup footer rows | Menu-style rows in `MonitorPopup` | Pending (`Button`) |
-| Sidebar tile colors | `SettingsTab.tileColor`, drawn by `SettingsSidebarTile` | Pending |
-| Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Pending |
-| Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Partly implemented: a WinUI window at 880 x 640 DIP by default and 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`); the design's title bar is pending |
+| Type scale | System font at the sizes in this file | Partly implemented: the page title, row title and row description use the system text styles (`TitleTextBlockStyle`, `BodyTextBlockStyle`, caption); the other sizes are not hand-checked (see [Type scale](#type-scale)) |
+| Icons | SF Symbols | Implemented with the design board's own line icons. `MakeLineIcon(name, size, strokeWidth)` (`Host/LineIcon.{h,cpp}`) draws each 24 x 24 board icon as stroked vector paths in the primary text color, so the icons follow the light, dark and high-contrast themes. Stroke 1.4 at 20 px, 1.5 at 16 to 18 px and 1.6 at 12 to 14 px. The set is gear, keyboard, sun, chip, info, speaker (and a muted variant), refresh, laptop, shield, monitor, power, lock, camera, globe, rocket, face, monitor-moon, battery, timer, eye, coffee, update, link, code, warning, close and the chevrons. Checked by running the app: the flyout and the About page |
+| Pill button | System `Button` | Implemented with the system `Button` (About, Automatic brightness and the flyout footer). On Windows the board's 32 DIP height is the system default; the pill shape is not applied |
+| Number field with stepper | `StepperRow` (`StepperRow.swift`), using `StepperValue.clamp`, `StepperValue.parse` and `StepperValue.liveValue` | Implemented with a `NumberBox`. One `MakeNumberBox` (`Host/SettingRow.cpp`) serves every number field, with compact spin buttons, 120 x 32 DIP and the unit as a 14 px label 8 DIP after the box. The local number-box helpers of the General and Automatic brightness pages are removed |
+| Settings switch | System `Toggle` | Implemented with `ToggleSwitch` on the General, Keyboard, Advanced, Automatic brightness and About pages; `Host/SettingRow.cpp` right-aligns it in the row (ADR 0028) |
+| Popup mini switch | System `Toggle` with `.controlSize(.mini)` | Implemented with `ToggleSwitch` (`ProtectionToggle` in `MonitorCard.xaml`); the mini size is not applied, and the flyout keeps the Fluent template size |
+| Secondary slider | System `Slider` | Implemented with `Slider` in the flyout cards (`MonitorCard.xaml`), for the brightness, volume and Protection brightness rows. The Settings pages have no per-monitor protection slider |
+| Popup capsule slider | `CapsuleSlider`, with the geometry in `CapsuleSliderMath` | Not used on Windows: the flyout card keeps the system `Slider` (`MonitorCard.xaml`). The capsule styling is macOS only |
+| Popup footer rows | Menu-style rows in `MonitorPopup` | Implemented in the flyout footer (`PopupWindow.xaml`): a `Button` for Settings with a gear icon, and a 32 x 32 DIP power button for Quit, on `TelaVivaFlyoutFooterBrush` |
+| Sidebar tile colors | `SettingsTab.tileColor`, drawn by `SettingsSidebarTile` | Not applied on Windows: the Windows boards show no tiles, and the navigation items keep the system look |
+| Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Implemented: a 360 DIP wide flyout (`PopupWindow.xaml`) with the header, low-light banner, cards and footer. Its placement, corner radius and backdrop are unchanged and not hand-checked |
+| Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Implemented: a WinUI window at 1100 x 800 DIP by default and 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`), a 320 DIP navigation pane and a 16 DIP app icon in the title bar. The board's 32 DIP title bar is not checked against the system title bar |
 | Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Implemented: `ThirdPartyNoticesDialog`, a `ContentDialog` 600 DIP wide with a read-only Consolas 11 `RichEditBox`, a find row with Previous and Next, Close as the default button, and Ctrl+F to focus the find field |
 | On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Implemented: `OsdWindow`, a WinUI window with extra Win32 styles (tool window, no activation, topmost, click-through) and acrylic, and `OsdController` (`Host/OsdWindow.cpp`, `Host/OsdController.cpp`); its hand, UI and hardware checks are pending |
 | Indicator segment bar | `OsdSegmentBar` in `OsdPanel.swift` | Not used on Windows: the Windows indicator has a display-only `Slider` and no segment bar (`Host/OsdWindow.cpp`) |

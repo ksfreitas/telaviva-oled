@@ -82,35 +82,6 @@ std::wstring fillInts(std::wstring_view text, std::initializer_list<int> values)
     return out;
 }
 
-// Numeric entry with a range. Step buttons move by one step; typing outside the range is clamped.
-xc::NumberBox makeNumberBox(double minimum, double maximum, double step, double value)
-{
-    xc::NumberBox box;
-    box.Minimum(minimum);
-    box.Maximum(maximum);
-    box.SmallChange(step);
-    box.LargeChange(step * 10);
-    box.Value(value);
-    box.SpinButtonPlacementMode(xc::NumberBoxSpinButtonPlacementMode::Compact);
-    box.ValidationMode(xc::NumberBoxValidationMode::InvalidInputOverwritten);
-    box.Width(120);
-    return box;
-}
-
-// Places a unit caption after a control. The unit carries its own space, so "%" sits against the box.
-xaml::FrameworkElement withUnit(xaml::UIElement const& control, std::wstring_view unit)
-{
-    xc::TextBlock label;
-    label.Text(winrt::hstring{ unit });
-    label.VerticalAlignment(xaml::VerticalAlignment::Center);
-
-    xc::StackPanel row;
-    row.Orientation(xc::Orientation::Horizontal);
-    row.Children().Append(control);
-    row.Children().Append(label);
-    return row;
-}
-
 // Switch with empty On and Off text; the row header already names the setting.
 xc::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name)
 {
@@ -263,14 +234,15 @@ namespace winrt::TelaViva::implementation
         followSwitch_.Toggled([this](auto const& sender, auto const&) {
             setFollow(sender.as<xc::ToggleSwitch>().IsOn());
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(followHeader, loc("ambient.help"), followSwitch_));
+        RowsPanel().Children().Append(
+            telaviva::host::MakeSettingRow(L"sun", followHeader, loc("ambient.help"), followSwitch_));
 
         availabilityBar_ = xc::InfoBar{};
         availabilityBar_.IsClosable(false);
         availabilityBar_.IsOpen(false);
         RowsPanel().Children().Append(availabilityBar_);
 
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("ambient.monitors.title")));
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("ambient.monitors.title"), false));
         monitorsPanel_ = xc::StackPanel{};
         monitorsPanel_.Spacing(12);
         RowsPanel().Children().Append(monitorsPanel_);
@@ -399,21 +371,35 @@ namespace winrt::TelaViva::implementation
         }
 
         for (const auto& monitor : snapshot.monitors) {
-            monitorsPanel_.Children().Append(telaviva::host::MakeSectionHeader(
-                utf8(monitor.name.empty() ? monitor.id : monitor.name)));
-            monitorsPanel_.Children().Append(telaviva::host::MakeStatusLine(
-                followKind(monitor.follow), loc(statusKey(monitor.follow))));
             // An unsupported or unstable monitor cannot be matched to a Laptop level, and an unavailable Laptop
-            // offers none to match, so the calibration controls stay hidden.
-            if (!laptop.available || monitor.follow == "unsupported" || monitor.follow == "unstable") {
+            // offers none to match, so the calibration rows stay out. Such a monitor then shows as a plain row,
+            // without an expander.
+            const winrt::hstring name = utf8(monitor.name.empty() ? monitor.id : monitor.name);
+            const xaml::FrameworkElement statusLine =
+                telaviva::host::MakeStatusLine(followKind(monitor.follow), loc(statusKey(monitor.follow)), true);
+
+            std::vector<xaml::FrameworkElement> children;
+            if (laptop.available && monitor.follow != "unsupported" && monitor.follow != "unstable") {
+                children = buildCalibrationRows(monitor.id, view);
+            }
+            if (children.empty()) {
+                monitorsPanel_.Children().Append(
+                    telaviva::host::MakeSettingRow(L"monitor", name, winrt::hstring{}, nullptr, statusLine));
                 continue;
             }
-            monitorsPanel_.Children().Append(buildCalibrationPanel(monitor.id, view));
+            const xaml::FrameworkElement expander =
+                telaviva::host::MakeSettingExpander(L"monitor", name, statusLine, children);
+            // Applied before the handlers are attached, so restoring the saved state does not rewrite the set.
+            const auto expanderControl = expander.as<xc::Expander>();
+            expanderControl.IsExpanded(collapsedMonitors_.count(monitor.id) == 0);
+            expanderControl.Expanding([this, id = monitor.id](auto const&, auto const&) { collapsedMonitors_.erase(id); });
+            expanderControl.Collapsed([this, id = monitor.id](auto const&, auto const&) { collapsedMonitors_.insert(id); });
+            monitorsPanel_.Children().Append(expander);
         }
     }
 
-    xc::StackPanel AutomaticBrightnessPage::buildCalibrationPanel(const std::string& monitorId,
-                                                                  const telaviva::host::CalibrationView& view)
+    std::vector<xaml::FrameworkElement> AutomaticBrightnessPage::buildCalibrationRows(const std::string& monitorId,
+                                                                                      const telaviva::host::CalibrationView& view)
     {
         std::vector<telaviva::host::CurvePointView> points = host_->curvePoints(monitorId);
         std::sort(points.begin(), points.end(),
@@ -421,17 +407,14 @@ namespace winrt::TelaViva::implementation
                 return a.monitor < b.monitor;
             });
 
-        xc::StackPanel panel;
-        panel.Spacing(8);
-        panel.Children().Append(telaviva::host::MakeCaption(loc("calibration.points.title")));
+        // The points title opens the list and the add row closes it.
+        std::vector<xaml::FrameworkElement> rows;
+        rows.push_back(telaviva::host::MakeChildRow(loc("calibration.points.title"), loc("calibration.minPoints"), nullptr));
         for (const auto& point : points) {
-            panel.Children().Append(buildPointRow(monitorId, point, view));
+            rows.push_back(buildPointRow(monitorId, point, view));
         }
-        panel.Children().Append(buildAddRow(monitorId, points));
-        if (points.size() < telaviva::AmbientCurve::kMinPoints) {
-            panel.Children().Append(telaviva::host::MakeCaption(loc("calibration.minPoints")));
-        }
-        return panel;
+        rows.push_back(buildAddRow(monitorId, points));
+        return rows;
     }
 
     xaml::FrameworkElement AutomaticBrightnessPage::buildPointRow(const std::string& monitorId,
@@ -442,9 +425,7 @@ namespace winrt::TelaViva::implementation
         const int builtinPercent = static_cast<int>(std::lround(point.builtin));
         const bool calibrating = view.active && view.monitorId == monitorId && view.point == monitorPercent;
 
-        xc::TextBlock text;
-        text.Text(winrt::hstring{ fillInts(telaviva::host::Str("calibration.point.row"), { monitorPercent, builtinPercent }) });
-        text.VerticalAlignment(xaml::VerticalAlignment::Center);
+        const winrt::hstring title{ fillInts(telaviva::host::Str("calibration.point.row"), { monitorPercent, builtinPercent }) };
 
         const winrt::hstring recalibrate = loc("calibration.recalibrate");
         xc::Button calibrateButton;
@@ -469,25 +450,30 @@ namespace winrt::TelaViva::implementation
             }
         });
 
-        xc::StackPanel row;
-        row.Orientation(xc::Orientation::Horizontal);
-        row.Spacing(8);
-        row.Children().Append(text);
-        row.Children().Append(calibrateButton);
-        row.Children().Append(removeButton);
-        return row;
+        xc::StackPanel controls;
+        controls.Orientation(xc::Orientation::Horizontal);
+        controls.Spacing(8);
+        controls.Children().Append(calibrateButton);
+        controls.Children().Append(removeButton);
+        return telaviva::host::MakeChildRow(title, winrt::hstring{}, controls);
     }
 
     xaml::FrameworkElement AutomaticBrightnessPage::buildAddRow(const std::string& monitorId,
                                                                 const std::vector<telaviva::host::CurvePointView>& points)
     {
         const int initial = defaultAddPercent(points);
-        xc::NumberBox box = makeNumberBox(static_cast<double>(kMinPercent), static_cast<double>(kMaxPercent), 1.0,
-                                          static_cast<double>(initial));
+        const telaviva::host::UnitNumberBox number = telaviva::host::MakeNumberBox(
+            static_cast<double>(kMinPercent), static_cast<double>(kMaxPercent), static_cast<double>(initial), 1.0, L"%");
+        xc::NumberBox box = number.box;
+        // The helper leaves LargeChange to the caller; this page has always used 10.
+        box.LargeChange(10.0);
         xaml::Automation::AutomationProperties::SetName(box, loc("calibration.add.label"));
 
         xc::Button addButton;
         addButton.Content(winrt::box_value(loc("calibration.add.button")));
+        addButton.Style(xaml::Application::Current().Resources()
+                            .Lookup(winrt::box_value(winrt::hstring{ L"AccentButtonStyle" }))
+                            .as<xaml::Style>());
         addButton.IsEnabled(canAddPoint(points, initial));
         box.ValueChanged([this, monitorId, addButton](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
             const double value = args.NewValue();
@@ -505,17 +491,12 @@ namespace winrt::TelaViva::implementation
             startCalibration(monitorId, static_cast<int>(std::lround(value)));
         });
 
-        xc::TextBlock label;
-        label.Text(loc("calibration.add.label"));
-        label.VerticalAlignment(xaml::VerticalAlignment::Center);
-
-        xc::StackPanel row;
-        row.Orientation(xc::Orientation::Horizontal);
-        row.Spacing(8);
-        row.Children().Append(label);
-        row.Children().Append(withUnit(box, L"%"));
-        row.Children().Append(addButton);
-        return row;
+        xc::StackPanel controls;
+        controls.Orientation(xc::Orientation::Horizontal);
+        controls.Spacing(12);
+        controls.Children().Append(number.element);
+        controls.Children().Append(addButton);
+        return telaviva::host::MakeChildRow(loc("calibration.add.label"), winrt::hstring{}, controls);
     }
 
     void AutomaticBrightnessPage::startCalibration(const std::string& monitorId, int point)

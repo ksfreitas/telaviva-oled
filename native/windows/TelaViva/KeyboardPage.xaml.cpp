@@ -45,20 +45,6 @@ double clampedStep(int step)
     return std::clamp(static_cast<double>(step), kVolumeStepMin, kVolumeStepMax);
 }
 
-// Places a unit caption after a control. The unit carries its own space (" pt"), so it reads "N pt".
-xaml::FrameworkElement withUnit(xaml::UIElement const& control, std::wstring_view unit)
-{
-    xc::TextBlock label;
-    label.Text(winrt::hstring{ unit });
-    label.VerticalAlignment(xaml::VerticalAlignment::Center);
-
-    xc::StackPanel row;
-    row.Orientation(xc::Orientation::Horizontal);
-    row.Children().Append(control);
-    row.Children().Append(label);
-    return row;
-}
-
 // Switch with empty On and Off text; the row header already names the setting.
 xc::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name)
 {
@@ -108,7 +94,7 @@ namespace winrt::TelaViva::implementation
         const telaviva::SettingsSnapshot& settings = snapshot.settings;
         revision_ = snapshot.revision;
 
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("hardwareKeys.title")));
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("hardwareKeys.title"), true));
 
         // Volume and mute keys only. Brightness keys keep their Windows behavior, so no brightness row.
         const winrt::hstring toggleHeader = loc("hardwareKeys.toggle");
@@ -126,16 +112,14 @@ namespace winrt::TelaViva::implementation
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.hardwareKeysEnabled = enabled; });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
-            toggleHeader, loc("hardwareKeys.help"), keysToggle_));
-
-        // Status under the toggle: off, active, or unavailable with what Windows still does with the keys.
-        keysStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
-        RowsPanel().Children().Append(keysStatus_);
+        // Status inside the routing row: off, active, or unavailable with what Windows still does with the keys.
+        keysStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, true);
         updateKeysStatus();
+        const auto keysRow = telaviva::host::MakeSettingRow(L"keyboard", toggleHeader, loc("hardwareKeys.help"), keysToggle_, keysStatus_);
 
         // Step per press. Disabled while the keys are not routed, as on macOS.
-        volumeBox_ = telaviva::host::MakeNumberBox(kVolumeStepMin, kVolumeStepMax, clampedStep(settings.volume_key_step), 1.0);
+        const auto volume = telaviva::host::MakeNumberBox(kVolumeStepMin, kVolumeStepMax, clampedStep(settings.volume_key_step), 1.0, L"pt");
+        volumeBox_ = volume.box;
         // Page Up and Page Down move the step by five.
         volumeBox_.LargeChange(5.0);
         volumeBox_.IsEnabled(settings.hardware_keys_enabled);
@@ -147,13 +131,13 @@ namespace winrt::TelaViva::implementation
             }
             edit([value](telaviva::SettingsDraft& draft) { draft.volumeKeyStep = static_cast<int>(std::lround(value)); });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
-            loc("hardwareKeys.volumeStep"), winrt::hstring{}, withUnit(volumeBox_, L" pt")));
-        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("hardwareKeys.step.help")));
+        // Attached under the routing row, so the step reads as part of the keys setting.
+        const auto stepRow = telaviva::host::MakeChildRow(loc("hardwareKeys.volumeStep"), loc("hardwareKeys.step.help"), volume.element);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(keysRow, { stepRow }));
 
         // On-screen indicator for volume changes only. Windows has no brightness indicator, because it does not route
         // brightness keys (ADR 0021), so there is no brightness row. Disabled while keyboard routing is off.
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("osd.title")));
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("osd.title"), false));
         const winrt::hstring osdHeader = loc("osd.volume.toggle");
         osdVolumeToggle_ = makeSwitch(settings.osd_volume_enabled, osdHeader);
         osdVolumeToggle_.IsEnabled(settings.hardware_keys_enabled);
@@ -165,7 +149,7 @@ namespace winrt::TelaViva::implementation
             edit([enabled](telaviva::SettingsDraft& draft) { draft.osdVolumeEnabled = enabled; });
         });
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
-            osdHeader, loc("osd.volume.help"), osdVolumeToggle_));
+            L"speaker", osdHeader, loc("osd.volume.help"), osdVolumeToggle_));
         RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("osd.footer")));
     }
 

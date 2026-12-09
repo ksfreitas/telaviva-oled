@@ -445,6 +445,13 @@ MonitorCardState buildCard(const Snapshot& snapshot, const MonitorSnapshot& moni
         card.status = Str("flyout.status.ready");
     }
 
+    // The subtitle explains a card that is not plain: it follows the Laptop, or its status is not ready.
+    if (followed) {
+        card.subtitle = Str("flyout.followsLaptop");
+    } else if (card.status != Str("flyout.status.ready")) {
+        card.subtitle = card.status;
+    }
+
     card.brightness = buildSlider(monitor, "brightness", monitor.brightness, card.controllable, controls,
         "flyout.reason.brightness_unavailable");
     card.volume = buildSlider(monitor, "volume", monitor.volume, card.controllable, controls,
@@ -520,6 +527,7 @@ FlyoutState buildFlyoutState(const Snapshot& snapshot, const telaviva::ControlsD
     }
 
     state.presence = presenceFor(snapshot);
+    state.cameraLowLight = (state.presence == PresenceIcon::LowLight);
 
     const std::string key = cameraStatusKey(snapshot);
     state.cameraText = cameraLine(key);

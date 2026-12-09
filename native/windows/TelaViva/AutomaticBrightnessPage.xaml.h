@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,8 +40,9 @@ namespace winrt::TelaViva::implementation
                                     const telaviva::host::CalibrationView& view);
         void buildMonitors(const telaviva::Snapshot& snapshot, const telaviva::host::LaptopStatus& laptop,
                            const telaviva::host::CalibrationView& view, std::string signature);
-        winrt::Microsoft::UI::Xaml::Controls::StackPanel buildCalibrationPanel(const std::string& monitorId,
-                                                                               const telaviva::host::CalibrationView& view);
+        // The attached rows under one monitor's expander: the points title, a row per point, then the add row.
+        std::vector<winrt::Microsoft::UI::Xaml::FrameworkElement> buildCalibrationRows(
+            const std::string& monitorId, const telaviva::host::CalibrationView& view);
         winrt::Microsoft::UI::Xaml::FrameworkElement buildPointRow(const std::string& monitorId,
                                                                    const telaviva::host::CurvePointView& point,
                                                                    const telaviva::host::CalibrationView& view);
@@ -54,6 +56,9 @@ namespace winrt::TelaViva::implementation
         std::string layoutSignature_;
         // The notice shown under the monitor list. Kept until the next calibration starts.
         std::optional<std::string> lastNotice_;
+        // Monitors whose expander the user collapsed. Expanders start expanded and are rebuilt with the list,
+        // so the state is kept here and applied after each build.
+        std::set<std::string> collapsedMonitors_;
 
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch followSwitch_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar availabilityBar_{ nullptr };

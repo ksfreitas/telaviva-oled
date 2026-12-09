@@ -19,35 +19,16 @@
 
         <NavigationView x:Name="Nav" Grid.Row="1"
                         PaneDisplayMode="Left"
+                        OpenPaneLength="320"
                         IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed"
                         XYFocusKeyboardNavigation="Enabled">
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="GeneralItem">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="KeyboardItem">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE765;" FontFamily="Segoe Fluent Icons" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="AmbientItem">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE706;" FontFamily="Segoe Fluent Icons" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="AdvancedItem">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE950;" FontFamily="Segoe Fluent Icons" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="AboutItem">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE946;" FontFamily="Segoe Fluent Icons" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
+                <NavigationViewItem x:Name="GeneralItem" />
+                <NavigationViewItem x:Name="KeyboardItem" />
+                <NavigationViewItem x:Name="AmbientItem" />
+                <NavigationViewItem x:Name="AdvancedItem" />
+                <NavigationViewItem x:Name="AboutItem" />
             </NavigationView.MenuItems>
         </NavigationView>
     </Grid>

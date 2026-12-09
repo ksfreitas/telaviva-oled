@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Host/OsdWindow.h"
+#include "Host/LineIcon.h"
 #include "microsoft.ui.xaml.window.h"
 
 #include <winrt/Microsoft.UI.Composition.SystemBackdrops.h>
@@ -11,11 +12,14 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 
 #include <dwmapi.h>
+#include <commctrl.h>
 
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string_view>
+
+#pragma comment(lib, "comctl32.lib")
 
 namespace telaviva::host {
 
@@ -28,10 +32,8 @@ namespace backdrops = winrt::Microsoft::UI::Composition::SystemBackdrops;
 // The DWM enums are referenced by value: the SDK headers gate them behind newer NTDDI versions.
 constexpr DWORD kDwmwaWindowCornerPreference = 33;
 constexpr DWORD kDwmwcpRound = 2;
-
-// Segoe Fluent Icons code points: the speaker, and the speaker with a cross for muted.
-constexpr wchar_t kGlyphVolume[] = L"\xE767";
-constexpr wchar_t kGlyphMuted[] = L"\xE74F";
+constexpr DWORD kDwmwaBorderColor = 34;
+constexpr DWORD kDwmwaColorNone = 0xFFFFFFFE;
 
 // The window is kOsdWidthDip DIP wide, and the content is measured at this width.
 constexpr float kWidthDip = static_cast<float>(telaviva::kOsdWidthDip);
@@ -70,6 +72,46 @@ bool isHighContrast()
         return false;
     }
 }
+
+// DWM takes a COLORREF, not a theme resource. The board draws a 1 px line of white at 8%, so the
+// default bright border is replaced; high contrast uses the system frame color instead.
+void applyBorderColor(HWND hwnd)
+{
+    COLORREF color = isDarkTheme() ? RGB(61, 61, 61) : RGB(200, 200, 200);
+    if (isHighContrast()) {
+        color = GetSysColor(COLOR_WINDOWFRAME);
+    }
+    // Fall back to no border when the attribute is rejected, rather than keep the bright default.
+    if (FAILED(DwmSetWindowAttribute(hwnd, kDwmwaBorderColor, &color, sizeof(color)))) {
+        DWORD none = kDwmwaColorNone;
+        DwmSetWindowAttribute(hwnd, kDwmwaBorderColor, &none, sizeof(none));
+    }
+}
+
+// The overlapped presenter leaves WS_DLGFRAME and WS_SYSMENU on the window, and Windows draws the dialog frame as a thick bright line that DWMWA_BORDER_COLOR does not change. The flyout has WS_BORDER only; the OSD gets the same style, so the 1 px DWM border (recolored by applyBorderColor) is the only frame.
+void applyFrameStyle(HWND hwnd)
+{
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    style &= ~static_cast<LONG_PTR>(WS_DLGFRAME | WS_SYSMENU | WS_THICKFRAME);
+    style |= WS_BORDER;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+}
+
+// Subclass of the OSD window. The presenter reapplies WS_DLGFRAME and WS_SYSMENU after the style is set, and Windows draws the dialog frame as a 2 px bright line. Returning an empty non-client area makes the client area the whole window, so no frame is painted whatever the style bits say; the style change is also masked. The 1 px DWM border (applyBorderColor) is the only frame left.
+LRESULT CALLBACK frameSubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR)
+{
+    if (message == WM_NCCALCSIZE && wParam == TRUE) {
+        return 0;
+    }
+    if (message == WM_STYLECHANGING && wParam == GWL_STYLE) {
+        auto* styles = reinterpret_cast<STYLESTRUCT*>(lParam);
+        styles->styleNew &= ~static_cast<DWORD>(WS_DLGFRAME | WS_SYSMENU | WS_THICKFRAME);
+        styles->styleNew |= WS_BORDER;
+    }
+    return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+constexpr UINT_PTR kFrameSubclassId = 1;
 
 // Transparency effects are a user setting; with them off the window is opaque.
 bool advancedEffectsEnabled()
@@ -111,6 +153,8 @@ OsdWindow::OsdWindow()
     auto appWindow = window_.AppWindow();
     appWindow.SetPresenter(presenter);
     appWindow.IsShownInSwitchers(false);
+    applyFrameStyle(hwnd_);
+    SetWindowSubclass(hwnd_, frameSubclassProc, kFrameSubclassId, 0);
 
     // Tool window (no taskbar or Alt+Tab entry), no activation, topmost and click-through:
     // the window never takes focus or input.
@@ -121,6 +165,7 @@ OsdWindow::OsdWindow()
     // Rounded corners as in PopupWindow. Pre-Windows 11 builds ignore the attribute, so the failure is not actionable.
     DWORD corner = kDwmwcpRound;
     DwmSetWindowAttribute(hwnd_, kDwmwaWindowCornerPreference, &corner, sizeof(corner));
+    applyBorderColor(hwnd_);
 
     // Row 1: the caption (monitor and label), in secondary text.
     caption_ = xc::TextBlock{};
@@ -128,13 +173,13 @@ OsdWindow::OsdWindow()
     caption_.Foreground(themeBrush(L"TextFillColorSecondaryBrush"));
     caption_.TextWrapping(xaml::TextWrapping::Wrap);
 
-    // Row 2: the glyph, a display-only slider and the value. The glyph and the slider are kept
+    // Row 2: the icon, a display-only slider and the value. The icon and the slider are kept
     // out of the accessibility tree; the notification carries the announcement.
-    icon_ = xc::FontIcon{};
-    icon_.FontFamily(xaml::Media::FontFamily{ L"Segoe Fluent Icons" });
-    icon_.FontSize(18);
+    icon_ = xc::ContentControl{};
     icon_.VerticalAlignment(xaml::VerticalAlignment::Center);
+    icon_.IsTabStop(false);
     xaml::Automation::AutomationProperties::SetAccessibilityView(icon_, xaml::Automation::Peers::AccessibilityView::Raw);
+    icon_.Content(MakeLineIcon(L"speaker", 18, 1.5));
 
     slider_ = xc::Slider{};
     slider_.Minimum(0);
@@ -142,11 +187,12 @@ OsdWindow::OsdWindow()
     slider_.IsHitTestVisible(false);
     slider_.IsTabStop(false);
     slider_.VerticalAlignment(xaml::VerticalAlignment::Center);
+    slider_.Height(32);
     xaml::Automation::AutomationProperties::SetAccessibilityView(slider_, xaml::Automation::Peers::AccessibilityView::Raw);
 
     value_ = xc::TextBlock{};
     value_.FontSize(14);
-    value_.MinWidth(36);
+    value_.MinWidth(32);
     value_.TextAlignment(xaml::TextAlignment::Right);
     value_.VerticalAlignment(xaml::VerticalAlignment::Center);
 
@@ -158,6 +204,8 @@ OsdWindow::OsdWindow()
     valueColumn.Width(xaml::GridLength{ 0, xaml::GridUnitType::Auto });
 
     xc::Grid sliderRow;
+    // The board's row is 32 DIP high; a fixed height keeps the measured window height independent of the slider template.
+    sliderRow.Height(32);
     sliderRow.ColumnDefinitions().Append(iconColumn);
     sliderRow.ColumnDefinitions().Append(sliderColumn);
     sliderRow.ColumnDefinitions().Append(valueColumn);
@@ -170,7 +218,7 @@ OsdWindow::OsdWindow()
     sliderRow.Children().Append(value_);
 
     xc::StackPanel body;
-    body.Spacing(8);
+    body.Spacing(4);
     body.Children().Append(caption_);
     body.Children().Append(sliderRow);
 
@@ -183,6 +231,9 @@ OsdWindow::OsdWindow()
 
 OsdWindow::~OsdWindow()
 {
+    if (hwnd_) {
+        RemoveWindowSubclass(hwnd_, frameSubclassProc, kFrameSubclassId);
+    }
     if (fade_) {
         fade_.Stop();
         fade_ = nullptr;
@@ -205,8 +256,11 @@ HWND OsdWindow::hwnd() const
 void OsdWindow::apply(std::wstring const& caption, std::wstring const& valueText, double sliderFraction, bool muted)
 {
     caption_.Text(winrt::hstring{ caption });
-    const wchar_t* glyph = muted ? kGlyphMuted : kGlyphVolume;
-    icon_.Glyph(glyph);
+    // The icon is rebuilt only when the muted state changes; a repeated apply with the same state keeps the element.
+    if (muted != mutedShown_) {
+        icon_.Content(MakeLineIcon(muted ? L"speaker-muted" : L"speaker", 18, 1.5));
+        mutedShown_ = muted;
+    }
     slider_.Value(sliderFraction);
     value_.Text(winrt::hstring{ valueText });
 }
@@ -227,14 +281,17 @@ void OsdWindow::showAt(telaviva::OsdRect const& pixelRect)
         fade_ = nullptr;
     }
     root_.Opacity(1.0);
-    // The caption brush, the backdrop and the animation setting are read at every show, not only when
-    // the window is created, so a theme change applies from the next show.
+    // The caption brush, the border color, the backdrop and the animation setting are read at every show,
+    // not only when the window is created, so a theme change applies from the next show.
     caption_.Foreground(themeBrush(L"TextFillColorSecondaryBrush"));
     animate_ = animationsEnabled();
     applyBackdrop();
+    // The presenter may reapply its style, so the frame style is set again at every show.
+    applyFrameStyle(hwnd_);
+    applyBorderColor(hwnd_);
 
     SetWindowPos(hwnd_, HWND_TOPMOST, pixelRect.left, pixelRect.top,
-        pixelRect.right - pixelRect.left, pixelRect.bottom - pixelRect.top, SWP_NOACTIVATE);
+        pixelRect.right - pixelRect.left, pixelRect.bottom - pixelRect.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
 }
 
