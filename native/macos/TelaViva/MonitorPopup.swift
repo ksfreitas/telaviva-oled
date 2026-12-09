@@ -62,8 +62,9 @@ struct MonitorPopup: View {
     /// App icon, title, the camera state with its status dot, and the circular refresh button.
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "display.2")
-                .font(.system(size: 18))
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .frame(width: Theme.popupAppIcon, height: Theme.popupAppIcon)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(AppText.string("app", locale: core.snapshot.settings?.locale))

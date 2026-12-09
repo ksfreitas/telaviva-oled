@@ -70,6 +70,7 @@ SF Pro, the system font. The board mock uses Inter, but the app keeps the system
 | Popup panel | 344 pt wide (`Theme.popupWidth`). The panel is an `NSPopover` and keeps the system popover shape; the board's 18 pt radius is a design target, not applied |
 | Popup card | 14 pt radius (`Theme.cardRadius`) |
 | Popup display icon | 26 pt circle (`Theme.iconCircle`) |
+| Popup app icon | 36 pt (`Theme.popupAppIcon`) |
 | Popup refresh button | 28 pt circle |
 | Status dot | 8 pt |
 | Hairline (card stroke and divider) | Design target, 1 pt (1 px on the board), not applied: the popup card has no stroke and the dividers are the system's |
@@ -111,7 +112,7 @@ Positive replaces the green checkmark and `xmark` symbols used before. The camer
 
 The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape and material. The board's 18 pt panel radius is a design target, not applied. From top to bottom:
 
-1. **Header.** The SF Symbol `display.2`, the title "TelaViva OLED", the camera state as a status line (`StatusLabel`, one accessibility element), and a 28 pt circular refresh button with its help text, "Refresh status".
+1. **Header.** The 36 pt app icon (`NSApplication.applicationIconImage`, hidden from accessibility), the title "TelaViva OLED", the camera state as a status line (`StatusLabel`, one accessibility element), and a 28 pt circular refresh button with its help text, "Refresh status".
 2. **One card per display.** The built-in screen's card is listed first, when it is protectable and available. Each card has a 14 pt radius and the card fill from the palette, with no stroke. The popup shows up to three cards and scrolls beyond that. Inside a card:
    - The name row: a 26 pt circular icon, the name (13 pt semibold) and, on an external monitor that follows the built-in screen, the subtitle "Brightness follows the MacBook screen". A followed monitor has no brightness row. The protect control, when shown, sits at the right of this row.
    - The protect control, only when presence or screensaver protection is on: a shield glyph, the "Protect" label and the system mini switch. The board's 24 pt hit area is not applied.
