@@ -252,7 +252,6 @@ Manual checks on the built macOS app, to run by the owner: both switches off and
 - [x] 8. Window and controller, Windows: OsdWindow, OsdController, AppController hook and the monitor handle map written; not built or run here.
 - [x] 9. Documentation.
 - [ ] 10. Hardware checks: all open (see the list in the ADR and in Notes).
-- Code review: `specs/codereview/codereview-on-screen-indicator.md` reviewed commit 3e67a8d after the first implementation. Its fixes were applied afterwards and are not committed: the hide timer restarts on each value change; the en-US announcement reads `Brightness of {0}: {1}%`, `Volume of {0}: {1}%` and `Volume of {0}: muted`; tests were added on both platforms; `glassEffect` is wrapped in `#if compiler(>=6.2)`, so a build on an SDK without macOS 26 still compiles; and the macOS indicator work runs on the main queue, outside the event-tap callback. The test counts in items 5 and 7 were taken before these tests were added.
 
 Deviations from the plan: the hook passes only key-down events (including autorepeat) to the indicator, never key-up; OsdDependencies has no displays member because the screen comes from the key's display ID; OsdController is created at launch on the main thread; the Windows window uses GetDpiForMonitor with a pragma link to Shcore.lib.
 
