@@ -31,7 +31,8 @@ namespace telaviva {
 
 // Seam over the C ABI in telaviva_inference.h, so tests run without the runtime.
 // Status values follow TV_INFERENCE_*: detect returns 0 absent, 1 present,
-// 2 insufficient light, or a negative error; assessLight returns 0, 2 or negative.
+// 2 insufficient light, or a negative error; detectGray8 returns 0, 1, 4 unusable or
+// a negative error; assessLight returns 0, 2 or negative.
 // provider is TV_INFERENCE_PROVIDER_CPU or TV_INFERENCE_PROVIDER_DIRECTML_CANDIDATE.
 struct IDetectorApi {
     virtual ~IDetectorApi() = default;
@@ -39,6 +40,8 @@ struct IDetectorApi {
     virtual void* create(const std::wstring& runtimePath, const std::wstring& modelPath, int provider,
                          uint32_t deviceIndex) = 0;
     virtual int detect(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride) = 0;
+    // Top-down single-channel gray8 frame with stride >= width. Same statuses as detect, plus 4 (unusable).
+    virtual int detectGray8(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride) = 0;
     virtual int assessLight(const uint8_t* bgra, size_t len, int width, int height, int stride) = 0;
     virtual int selectedProvider(void* handle) = 0;
     // 1 when the loaded runtime can register DirectML, 0 otherwise.
@@ -52,6 +55,7 @@ public:
     void* create(const std::wstring& runtimePath, const std::wstring& modelPath, int provider,
                  uint32_t deviceIndex) override;
     int detect(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride) override;
+    int detectGray8(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride) override;
     int assessLight(const uint8_t* bgra, size_t len, int width, int height, int stride) override;
     int selectedProvider(void* handle) override;
     int directmlAvailable() override;

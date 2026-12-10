@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "CameraSensor.h"
 #include "ControlsTypes.h"
 
 namespace telaviva {
@@ -72,6 +73,8 @@ struct SettingsSnapshot {
     // Lock on absence. The defaults match the core for a snapshot that omits them.
     bool lock_on_absence = false;
     double lock_delay_s = 5.0;
+    // Infrared presence detection. The default matches the core for a snapshot that omits it.
+    bool infrared_presence = true;
 };
 
 struct ChannelSnapshot {
@@ -142,6 +145,14 @@ struct CameraSnapshot {
     std::optional<double> retryInMs;
     uint64_t generation = 0;
     std::optional<std::string> presence;
+    // Sensor the shell opens for the next sample; color unless infrared is in use.
+    CameraSensor sensor = CameraSensor::Color;
+    // Sensor of the accepted observation behind presence; empty when presence is null or insufficient_light.
+    std::optional<std::string> presenceSensor;
+    // The shell reported a paired infrared source for the selected camera.
+    bool infraredAvailable = false;
+    // The infrared status from the core: off, none, ready, active, or the last infrared failure.
+    std::string infraredStatus = "none";
 };
 
 struct PowerSnapshot {
@@ -201,8 +212,12 @@ std::string buildMonitorDisplayState(const std::string& monitorId, uint64_t gene
 std::string buildPower(std::optional<bool> onBattery);
 std::string buildScreensaver(const std::string& state);
 std::string buildKeepAwakeSession(bool active);
+// Color is the default and adds no sensor key; Infrared adds "sensor":"infrared".
 std::string buildPresenceObservation(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration,
-                                     const std::optional<std::string>& cameraStatus);
+                                     const std::optional<std::string>& cameraStatus,
+                                     CameraSensor sensor = CameraSensor::Color);
+// Reports the state of the infrared sensor. It is never a presence observation.
+std::string buildInfraredStatus(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration);
 std::string buildCameraStatus(const std::string& status, std::optional<uint64_t> generation);
 // protectable and holding default to false, which is what the legacy three-argument call sends.
 std::string buildBuiltinDisplay(bool available, std::optional<double> brightness, bool calibrating,

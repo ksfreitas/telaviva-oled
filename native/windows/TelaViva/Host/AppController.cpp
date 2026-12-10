@@ -18,6 +18,7 @@
 #include "Platform/CalibrationSession.h"
 #include "Platform/CameraLifecycleDriver.h"
 #include "Platform/CameraSelection.h"
+#include "Platform/CameraStatusText.h"
 #include "Platform/ControlsApi.h"
 #include "Platform/ControlsDriver.h"
 #include "Platform/ControlsTypes.h"
@@ -370,19 +371,6 @@ SliderState buildSlider(const MonitorSnapshot& monitor, const std::string& featu
     return slider;
 }
 
-// The display status when present, else the raw status, as on the Settings page and in AppText on macOS.
-std::string cameraStatusKey(const Snapshot& snapshot)
-{
-    const auto& camera = snapshot.camera;
-    if (!camera.displayStatus.empty()) {
-        return camera.displayStatus;
-    }
-    if (!camera.status.empty()) {
-        return camera.status;
-    }
-    return "unknown";
-}
-
 // Presence as the flyout and tray show it. Protection off reads as Off; a missing or unknown
 // presence reads as absent, as the macOS status item does.
 PresenceIcon presenceFor(const Snapshot& snapshot)
@@ -400,10 +388,14 @@ PresenceIcon presenceFor(const Snapshot& snapshot)
     return PresenceIcon::Absent;
 }
 
-// "Camera: <status>", the same line the Settings page shows.
-std::wstring cameraLine(const std::string& key)
+// "Camera: <status>", the same line the Settings page shows. A sensor suffix, when there is one, follows in parentheses.
+std::wstring cameraLine(const std::string& key, const std::optional<std::string>& sensorSuffixKey)
 {
-    return Str("camera") + L": " + Str("cameraStatus." + key);
+    std::wstring line = Str("camera") + L": " + Str("cameraStatus." + key);
+    if (sensorSuffixKey) {
+        line += L" (" + Str(*sensorSuffixKey) + L")";
+    }
+    return line;
 }
 
 MonitorCardState buildCard(const Snapshot& snapshot, const MonitorSnapshot& monitor,
@@ -521,12 +513,11 @@ FlyoutState buildFlyoutState(const Snapshot& snapshot, const telaviva::ControlsD
 
     state.presence = presenceFor(snapshot);
 
-    const std::string key = cameraStatusKey(snapshot);
-    state.cameraText = cameraLine(key);
-    // Denied, busy, unavailable and error get the warning, as on the Settings page.
-    const bool attention = key == "permission" || key == "busy" || key == "unavailable" || key == "error";
-    state.cameraNotice.visible = attention;
-    state.cameraNotice.permission = key == "permission";
+    // The same status key, warning and suffix as the Settings page, from the shared helper.
+    const telaviva::CameraStatusText status = telaviva::cameraStatusText(snapshot.camera);
+    state.cameraText = cameraLine(status.statusKey, status.sensorSuffixKey);
+    state.cameraNotice.visible = status.attention;
+    state.cameraNotice.permission = status.statusKey == "permission";
     state.cameraNotice.text = state.cameraText;
     return state;
 }
@@ -537,7 +528,7 @@ FlyoutState unavailableState()
     FlyoutState state;
     state.coreAvailable = false;
     // No snapshot, so no camera status either; the footer reads unavailable and no warning is shown.
-    state.cameraText = cameraLine("unavailable");
+    state.cameraText = cameraLine("unavailable", std::nullopt);
     return state;
 }
 

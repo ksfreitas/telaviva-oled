@@ -63,7 +63,7 @@ SelftestFrameLoadResult parseSelftestFrame(const std::vector<uint8_t>& bytes)
     result.frame.width = static_cast<int>(width);
     result.frame.height = static_cast<int>(height);
     result.frame.stride = static_cast<int>(stride);
-    result.frame.bgra.assign(bytes.begin() + static_cast<std::ptrdiff_t>(kHeaderSize), bytes.end());
+    result.frame.pixels.assign(bytes.begin() + static_cast<std::ptrdiff_t>(kHeaderSize), bytes.end());
     return result;
 }
 

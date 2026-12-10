@@ -6,6 +6,7 @@
 #include "Host/SettingRow.h"
 #include "Host/Strings.h"
 #include "Platform/CameraSelection.h"
+#include "Platform/CameraStatusText.h"
 #include "Platform/MonitoredDisplayRules.h"
 #include "Platform/ProtectionRules.h"
 #include "Platform/SettingsModel.h"
@@ -278,17 +279,18 @@ telaviva::host::StatusKind keepAwakeKind(const std::string& state)
     return telaviva::host::StatusKind::Neutral;
 }
 
-// The display status when present, else the raw status, as AppText.cameraStatus does on macOS.
-std::string cameraStatusKey(const telaviva::Snapshot& snapshot)
+// The status dot kind the shared camera helper names, as the status line draws it.
+telaviva::host::StatusKind hostStatusKind(telaviva::StatusKind kind)
 {
-    const auto& camera = snapshot.camera;
-    if (!camera.displayStatus.empty()) {
-        return camera.displayStatus;
+    switch (kind) {
+    case telaviva::StatusKind::Ok:
+        return telaviva::host::StatusKind::Ok;
+    case telaviva::StatusKind::Warning:
+        return telaviva::host::StatusKind::Warning;
+    case telaviva::StatusKind::Neutral:
+        break;
     }
-    if (!camera.status.empty()) {
-        return camera.status;
-    }
-    return "unknown";
+    return telaviva::host::StatusKind::Neutral;
 }
 
 // The picker's list: selectable cameras with no repeated id. Every path that fills the ComboBox uses it.
@@ -643,6 +645,21 @@ namespace winrt::TelaViva::implementation
         cameraStatus_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
         RowsPanel().Children().Append(cameraStatus_);
 
+        // Infrared presence: the switch, shown only while the camera has an infrared sensor (updateInfrared).
+        const winrt::hstring infraredHeader = loc("infrared.toggle");
+        xc::ToggleSwitch infraredSwitch = makeSwitch(settings.infrared_presence, infraredHeader);
+        infraredSwitch.Toggled([this](auto const& sender, auto const&) {
+            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+            edit([enabled](telaviva::SettingsDraft& draft) { draft.infraredPresence = enabled; });
+        });
+        infraredRow_ = telaviva::host::MakeSettingRow(infraredHeader, loc("infrared.help"), infraredSwitch);
+        RowsPanel().Children().Append(infraredRow_);
+
+        // Infrared status line under the switch: a dot and the infrared state. updateInfrared sets it and hides it when there is none.
+        infraredStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
+        infraredStatus_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
+        RowsPanel().Children().Append(infraredStatus_);
+
         RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("cameraHelp")));
         RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("displayHelp")));
 
@@ -651,6 +668,7 @@ namespace winrt::TelaViva::implementation
         fillCameraBox(settings.selected_camera_id);
         buildMonitorRows(snapshot);
         updateCameraStatus(snapshot);
+        updateInfrared(snapshot);
     }
 
     void GeneralPage::edit(const std::function<void(telaviva::SettingsDraft&)>& change)
@@ -695,6 +713,7 @@ namespace winrt::TelaViva::implementation
         }
         syncCameras(snapshot.settings.selected_camera_id);
         updateCameraStatus(snapshot);
+        updateInfrared(snapshot);
         if (monitorSignature(snapshot) != monitorSignature_) {
             buildMonitorRows(snapshot);
         } else {
@@ -745,20 +764,39 @@ namespace winrt::TelaViva::implementation
 
     void GeneralPage::updateCameraStatus(const telaviva::Snapshot& snapshot)
     {
-        const std::string key = cameraStatusKey(snapshot);
-        // "Camera: <status>", the same line the status row and the warning show.
-        const winrt::hstring line{ telaviva::host::Str("camera") + L": " + telaviva::host::Str("cameraStatus." + key) };
+        // The status key, the kind and the sensor suffix come from the helper, which the flyout's camera line also uses.
+        const telaviva::CameraStatusText status = telaviva::cameraStatusText(snapshot.camera);
+        // "Camera: <status>", the same line the status row and the warning show. A face or absence read from
+        // infrared ends with the sensor name in parentheses.
+        std::wstring text = telaviva::host::Str("camera") + L": " + telaviva::host::Str("cameraStatus." + status.statusKey);
+        if (status.sensorSuffixKey) {
+            text += L" (" + telaviva::host::Str(*status.sensorSuffixKey) + L")";
+        }
+        const winrt::hstring line{ text };
 
-        // Denied, busy, unavailable and error get the warning; only denial links to the Windows setting.
-        const bool attention = key == "permission" || key == "busy" || key == "unavailable" || key == "error";
-        // A detected face is positive, the warning states warn, and every other state is neutral.
-        const telaviva::host::StatusKind kind = key == "present" ? telaviva::host::StatusKind::Ok
-            : attention                                           ? telaviva::host::StatusKind::Warning
-                                                                  : telaviva::host::StatusKind::Neutral;
-        telaviva::host::UpdateStatusLine(cameraStatus_, kind, line);
+        // Denied, busy, unavailable and error open the warning; only denial links to the Windows setting.
+        telaviva::host::UpdateStatusLine(cameraStatus_, hostStatusKind(status.statusKind), line);
         cameraInfoBar_.Message(line);
-        cameraInfoBar_.IsOpen(attention);
-        cameraLink_.Visibility(key == "permission" ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+        cameraInfoBar_.IsOpen(status.attention);
+        cameraLink_.Visibility(status.statusKey == "permission" ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+    }
+
+    void GeneralPage::updateInfrared(const telaviva::Snapshot& snapshot)
+    {
+        if (!infraredRow_ || !infraredStatus_) {
+            return;
+        }
+        // The switch row appears only while the selected camera reports an infrared source.
+        infraredRow_.Visibility(snapshot.camera.infraredAvailable ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+
+        // The line's text and dot come from the helper. It is hidden for off and none, which have no key.
+        const telaviva::CameraStatusText status = telaviva::cameraStatusText(snapshot.camera);
+        if (!status.infraredKey) {
+            infraredStatus_.Visibility(xaml::Visibility::Collapsed);
+            return;
+        }
+        telaviva::host::UpdateStatusLine(infraredStatus_, hostStatusKind(status.infraredKind), loc(*status.infraredKey));
+        infraredStatus_.Visibility(xaml::Visibility::Visible);
     }
 
     void GeneralPage::buildMonitorRows(const telaviva::Snapshot& snapshot)

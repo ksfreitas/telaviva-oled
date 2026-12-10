@@ -679,7 +679,7 @@ std::string buildKeepAwakeSession(bool active)
 }
 
 std::string buildPresenceObservation(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration,
-                                     const std::optional<std::string>& cameraStatus)
+                                     const std::optional<std::string>& cameraStatus, CameraSensor sensor)
 {
     ObjectWriter message;
     message.addString("type", "presence_observation")
@@ -689,6 +689,20 @@ std::string buildPresenceObservation(const std::string& status, uint64_t capture
     if (cameraStatus) {
         message.addString("camera_status", *cameraStatus);
     }
+    // Color is the default, so only an infrared observation names its sensor.
+    if (sensor == CameraSensor::Infrared) {
+        message.addString("sensor", "infrared");
+    }
+    return message.finish();
+}
+
+std::string buildInfraredStatus(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration)
+{
+    ObjectWriter message;
+    message.addString("type", "infrared_status")
+        .addString("status", status)
+        .addUnsigned("captured_at_ms", capturedAtMs)
+        .addUnsigned("camera_generation", cameraGeneration);
     return message.finish();
 }
 
@@ -957,6 +971,8 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.settings.lock_on_absence = boolOr(*settings, "lock_on_absence", false);
         // The core clamps the stored delay to 1 to 60 on load; the draft clamps it again before a save.
         snapshot.settings.lock_delay_s = numberOr(*settings, "lock_delay_s", 5.0);
+        // Infrared presence detection is on unless the snapshot says otherwise.
+        snapshot.settings.infrared_presence = boolOr(*settings, "infrared_presence", true);
     }
 
     if (const auto monitored = objectField(root, "monitored_display")) {
@@ -1007,6 +1023,12 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.camera.retryInMs = numberField(*camera, "retry_in_ms");
         snapshot.camera.generation = unsignedOr(*camera, "generation");
         snapshot.camera.presence = stringField(*camera, "presence");
+        // Lenient: a missing, null or unknown sensor reads as color.
+        const bool infrared = stringOr(*camera, "sensor", "color") == "infrared";
+        snapshot.camera.sensor = infrared ? CameraSensor::Infrared : CameraSensor::Color;
+        snapshot.camera.presenceSensor = stringField(*camera, "presence_sensor");
+        snapshot.camera.infraredAvailable = boolOr(*camera, "infrared_available", false);
+        snapshot.camera.infraredStatus = stringOr(*camera, "infrared_status", "none");
     }
 
     if (const auto power = objectField(root, "power")) {

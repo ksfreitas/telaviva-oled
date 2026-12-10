@@ -5,7 +5,9 @@
 //! lifecycle never reads time. The JSON tests drive the same behavior through `step`.
 
 use serde_json::{json, Value};
-use telaviva_core::camera_lifecycle::{CameraLifecycle, FrameDecision, StepError, MAX_EVENT_BYTES};
+use telaviva_core::camera_lifecycle::{
+    CameraLifecycle, FrameDecision, Sensor, StepError, MAX_EVENT_BYTES,
+};
 use telaviva_core::ffi::{self, TvBuffer, TvCameraLifecycle};
 
 /// Mirrors the Swift `FakeSession`: a start or stop is counted only when it changes the state.
@@ -1388,4 +1390,246 @@ fn abi_destroy_then_create_starts_from_a_fresh_lifecycle() {
     assert_eq!(state["settling_until"], Value::Null);
     // SAFETY: `second` is live and is not used after this call.
     unsafe { ffi::tv_camera_lifecycle_destroy(second) };
+}
+
+/// Builds a `reconcile` event that names the camera sensor.
+fn reconcile_event_with_sensor(
+    mode: &str,
+    capture_mode: &str,
+    generation: u64,
+    camera_id: Option<&str>,
+    sensor: &str,
+    always_on: bool,
+) -> Value {
+    let mut event = reconcile_event(mode, capture_mode, generation, camera_id, always_on);
+    event["sensor"] = json!(sensor);
+    event
+}
+
+#[test]
+fn reconcile_without_sensor_defaults_to_color() {
+    let mut omitted = CameraLifecycle::new();
+    let mut explicit = CameraLifecycle::new();
+    let without = reconcile_event("face", "continuous_monitoring", 1, Some("camera-a"), true);
+    let with_color = reconcile_event_with_sensor(
+        "face",
+        "continuous_monitoring",
+        1,
+        Some("camera-a"),
+        "color",
+        true,
+    );
+
+    let omitted_result = step_json(&mut omitted, &without);
+    let explicit_result = step_json(&mut explicit, &with_color);
+    assert_eq!(
+        omitted_result, explicit_result,
+        "an omitted sensor must behave as color"
+    );
+    assert_eq!(
+        omitted.sensor(),
+        Sensor::Color,
+        "the default sensor is color"
+    );
+    assert_eq!(
+        omitted, explicit,
+        "an omitted sensor leaves the same state as color"
+    );
+}
+
+#[test]
+fn color_to_infrared_with_the_same_camera_id_stops_and_cancels_deadlines() {
+    let mut policy = CameraLifecycle::new();
+    let mut session = FakeSession::default();
+    let color = reconcile_event_with_sensor(
+        "light_only",
+        "continuous_monitoring",
+        2,
+        Some("camera-a"),
+        "color",
+        true,
+    );
+    assert_eq!(value_of(&step_json(&mut policy, &color)), &json!(false));
+    session.start();
+
+    step_json(&mut policy, &json!({"type": "begin_acquisition", "now": 0}));
+    step_json(
+        &mut policy,
+        &json!({"type": "begin_light_assessment", "now": 0}),
+    );
+    let pending_token = policy.assessment_token();
+
+    let infrared = reconcile_event_with_sensor(
+        "light_only",
+        "continuous_monitoring",
+        3,
+        Some("camera-a"),
+        "infrared",
+        true,
+    );
+    let switched = step_json(&mut policy, &infrared);
+    assert_eq!(
+        value_of(&switched),
+        &json!(true),
+        "a sensor change with the same camera id stops an eligible session"
+    );
+    session.stop();
+    assert_eq!(session.stops, 1, "the color session is stopped once");
+
+    assert_eq!(
+        switched["state"]["settling_until"],
+        Value::Null,
+        "the sensor change cancels the settle window"
+    );
+    assert_eq!(
+        switched["state"]["assessment_deadline"],
+        Value::Null,
+        "the sensor change cancels the assessment deadline"
+    );
+    assert_eq!(
+        switched["state"]["acquisition_deadline"],
+        Value::Null,
+        "the sensor change cancels the acquisition deadline"
+    );
+    assert!(
+        !policy.is_current_assessment(pending_token),
+        "the pending assessment token is superseded"
+    );
+    assert_eq!(
+        policy.sensor(),
+        Sensor::Infrared,
+        "the new sensor is stored"
+    );
+    assert_eq!(policy.camera_id(), Some("camera-a"));
+}
+
+#[test]
+fn infrared_to_infrared_with_the_same_camera_id_keeps_a_retained_session() {
+    let mut policy = CameraLifecycle::new();
+    let mut session = FakeSession::default();
+    let first = reconcile_event_with_sensor(
+        "face",
+        "continuous_monitoring",
+        1,
+        Some("camera-a"),
+        "infrared",
+        true,
+    );
+    assert_eq!(value_of(&step_json(&mut policy, &first)), &json!(false));
+    session.start();
+
+    let second = reconcile_event_with_sensor(
+        "face",
+        "continuous_monitoring",
+        2,
+        Some("camera-a"),
+        "infrared",
+        true,
+    );
+    let retained = step_json(&mut policy, &second);
+    assert_eq!(
+        value_of(&retained),
+        &json!(false),
+        "the same sensor keeps the always-on session"
+    );
+    assert_eq!(
+        retained["state"]["should_keep_session"],
+        json!(true),
+        "the retained infrared session stays open"
+    );
+    session.start();
+    assert_eq!(session.starts, 1, "the retained session is not restarted");
+    assert_eq!(policy.sensor(), Sensor::Infrared);
+}
+
+#[test]
+fn null_sensor_means_color() {
+    let mut policy = CameraLifecycle::new();
+    let mut event = reconcile_event("face", "continuous_monitoring", 1, Some("camera-a"), true);
+    event["sensor"] = Value::Null;
+    assert_eq!(value_of(&step_json(&mut policy, &event)), &json!(false));
+    assert_eq!(policy.sensor(), Sensor::Color, "a null sensor is color");
+
+    let color = reconcile_event_with_sensor(
+        "face",
+        "continuous_monitoring",
+        2,
+        Some("camera-a"),
+        "color",
+        true,
+    );
+    assert_eq!(
+        value_of(&step_json(&mut policy, &color)),
+        &json!(false),
+        "color after a null sensor keeps the same session"
+    );
+}
+
+#[test]
+fn invalid_sensor_value_is_rejected_and_leaves_state_unchanged() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), true);
+
+    for sensor in ["thermal", "Infrared", ""] {
+        let event = reconcile_event_with_sensor(
+            "face",
+            "continuous_monitoring",
+            2,
+            Some("camera-a"),
+            sensor,
+            true,
+        );
+        let bytes = serde_json::to_vec(&event).unwrap();
+        let error = expect_rejection(&mut policy, &bytes);
+        assert_eq!(
+            error,
+            StepError::InvalidField {
+                field: "sensor",
+                expected: "color or infrared",
+            },
+            "{sensor:?} is not a camera sensor"
+        );
+    }
+
+    for sensor in [json!(1), json!(true), json!(["infrared"])] {
+        let mut event = reconcile_event("face", "continuous_monitoring", 2, Some("camera-a"), true);
+        event["sensor"] = sensor;
+        let bytes = serde_json::to_vec(&event).unwrap();
+        let error = expect_rejection(&mut policy, &bytes);
+        assert!(
+            matches!(
+                error,
+                StepError::InvalidField {
+                    field: "sensor",
+                    ..
+                }
+            ),
+            "a non-string sensor must be rejected"
+        );
+    }
+}
+
+#[test]
+fn unknown_key_next_to_sensor_is_rejected_and_leaves_state_unchanged() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), true);
+
+    let input = br#"{"type":"reconcile","mode":"face","capture_mode":"continuous_monitoring","generation":2,"camera_id":"camera-a","always_on":true,"sensor":"infrared","sensors":"infrared"}"#;
+    let error = expect_rejection(&mut policy, input);
+    assert_eq!(error, StepError::UnknownField("sensors".to_owned()));
+}
+
+#[test]
+fn sensor_is_kept_out_of_the_state_snapshot() {
+    let mut policy = CameraLifecycle::new();
+    let event = reconcile_event_with_sensor(
+        "face",
+        "continuous_monitoring",
+        1,
+        Some("camera-a"),
+        "infrared",
+        true,
+    );
+    let result = step_json(&mut policy, &event);
+    assert_result_shape(&result);
 }

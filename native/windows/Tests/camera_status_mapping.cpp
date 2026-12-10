@@ -1,6 +1,7 @@
 #include "TestHarness.h"
 
 #include "FakeCamera.h"
+#include "Platform/CameraSensor.h"
 #include "Platform/CameraStatus.h"
 #include "Platform/ICameraBackend.h"
 
@@ -13,8 +14,12 @@ using telaviva::CameraStatusCode;
 using telaviva::FakeCamera;
 using telaviva::ICameraBackendCallbacks;
 using telaviva::CameraFrame;
+using telaviva::CameraSensor;
 using telaviva::classifyCameraFailure;
 using telaviva::cameraStatusString;
+using telaviva::InfraredStatus;
+using telaviva::classifyInfraredFailure;
+using telaviva::infraredStatusName;
 
 namespace {
 
@@ -121,11 +126,111 @@ TEST(camera_status_strings)
     CHECK_EQ(std::string(cameraStatusString(CameraStatusCode::Error)), std::string("error"));
 }
 
+TEST(infrared_status_no_partner_or_unshareable_is_unsupported)
+{
+    CameraFailure value = failure();
+    value.noPartner = true;
+    CHECK(classifyInfraredFailure(value) == InfraredStatus::Unsupported);
+
+    value = failure();
+    value.notShareable = true;
+    CHECK(classifyInfraredFailure(value) == InfraredStatus::Unsupported);
+
+    value = failure();
+    value.hresult = 0xC00DAFC8u;
+    CHECK(classifyInfraredFailure(value) == InfraredStatus::Unsupported);
+}
+
+TEST(infrared_status_access_denied_is_permission)
+{
+    CameraFailure value = failure();
+    value.hresult = kAccessDenied;
+    CHECK(classifyInfraredFailure(value) == InfraredStatus::Permission);
+}
+
+TEST(infrared_status_unilluminated_or_deadline_is_unusable)
+{
+    CameraFailure value = failure();
+    value.noIlluminatedFrame = true;
+    CHECK(classifyInfraredFailure(value) == InfraredStatus::Unusable);
+
+    CHECK(classifyInfraredFailure(failure(true, true)) == InfraredStatus::Unusable);
+}
+
+TEST(infrared_status_start_failure_is_busy)
+{
+    CHECK(classifyInfraredFailure(failure(true, false, true)) == InfraredStatus::Busy);
+}
+
+TEST(infrared_status_conversion_or_inference_failure_is_error)
+{
+    CameraFailure conversion = failure();
+    conversion.conversionFailed = true;
+    CHECK(classifyInfraredFailure(conversion) == InfraredStatus::Error);
+
+    CameraFailure inference = failure();
+    inference.inferenceFailed = true;
+    CHECK(classifyInfraredFailure(inference) == InfraredStatus::Error);
+}
+
+TEST(infrared_status_unknown_failure_is_error)
+{
+    // No flag set on a healthy device.
+    CHECK(classifyInfraredFailure(failure()) == InfraredStatus::Error);
+
+    CameraFailure value = failure();
+    value.hresult = 0x80004005u;
+    CHECK(classifyInfraredFailure(value) == InfraredStatus::Error);
+}
+
+TEST(infrared_status_busy_hresult_is_busy)
+{
+    CameraFailure value = failure();
+    value.hresult = 0xC00D3704u;
+    CHECK(classifyInfraredFailure(value) == InfraredStatus::Busy);
+}
+
+TEST(infrared_status_precedence)
+{
+    // Permission beats a start failure.
+    CameraFailure denied = failure(true, false, true);
+    denied.hresult = kAccessDenied;
+    CHECK(classifyInfraredFailure(denied) == InfraredStatus::Permission);
+
+    // Unsupported beats a deadline.
+    CameraFailure noPartner = failure(true, true);
+    noPartner.noPartner = true;
+    CHECK(classifyInfraredFailure(noPartner) == InfraredStatus::Unsupported);
+
+    // Unsupported beats permission.
+    CameraFailure unsupportedDenied = failure();
+    unsupportedDenied.noPartner = true;
+    unsupportedDenied.hresult = kAccessDenied;
+    CHECK(classifyInfraredFailure(unsupportedDenied) == InfraredStatus::Unsupported);
+
+    // Unusable beats a start failure.
+    CHECK(classifyInfraredFailure(failure(true, true, true)) == InfraredStatus::Unusable);
+
+    // Busy beats the error flags.
+    CameraFailure mixed = failure(true, false, true);
+    mixed.conversionFailed = true;
+    CHECK(classifyInfraredFailure(mixed) == InfraredStatus::Busy);
+}
+
+TEST(infrared_status_strings)
+{
+    CHECK_EQ(std::string(infraredStatusName(InfraredStatus::Unusable)), std::string("unusable"));
+    CHECK_EQ(std::string(infraredStatusName(InfraredStatus::Permission)), std::string("permission"));
+    CHECK_EQ(std::string(infraredStatusName(InfraredStatus::Busy)), std::string("busy"));
+    CHECK_EQ(std::string(infraredStatusName(InfraredStatus::Unsupported)), std::string("unsupported"));
+    CHECK_EQ(std::string(infraredStatusName(InfraredStatus::Error)), std::string("error"));
+}
+
 TEST(fake_camera_open_records_id_and_fps)
 {
     FakeCamera camera;
     RecordingCallbacks callbacks;
-    CHECK(camera.open("camera-a", 2.0, callbacks));
+    CHECK(camera.open("camera-a", 2.0, CameraSensor::Color, callbacks));
     CHECK_EQ(camera.openCalls().size(), static_cast<std::size_t>(1));
     if (!camera.openCalls().empty()) {
         CHECK_EQ(camera.openCalls()[0].id, std::string("camera-a"));
@@ -143,7 +248,7 @@ TEST(fake_camera_failed_open_reports_failure)
     denied.hresult = kAccessDenied;
     camera.setOpenFailure(denied);
 
-    CHECK(!camera.open("camera-a", 2.0, callbacks));
+    CHECK(!camera.open("camera-a", 2.0, CameraSensor::Color, callbacks));
     CHECK(!camera.isOpen());
     CHECK_EQ(callbacks.failures, 1);
     CHECK_EQ(callbacks.lastHresult, kAccessDenied);
@@ -153,7 +258,7 @@ TEST(fake_camera_frames_reach_callbacks)
 {
     FakeCamera camera;
     RecordingCallbacks callbacks;
-    CHECK(camera.open("camera-a", 2.0, callbacks));
+    CHECK(camera.open("camera-a", 2.0, CameraSensor::Color, callbacks));
     camera.emitFrame(640, 480, 0x40);
     camera.emitFrame(320, 240, 0x10);
     CHECK_EQ(callbacks.frames, 2);
@@ -165,7 +270,7 @@ TEST(fake_camera_close_clears_open)
 {
     FakeCamera camera;
     RecordingCallbacks callbacks;
-    CHECK(camera.open("camera-a", 2.0, callbacks));
+    CHECK(camera.open("camera-a", 2.0, CameraSensor::Color, callbacks));
     camera.close();
     CHECK(!camera.isOpen());
     CHECK_EQ(camera.counters().close, 1);

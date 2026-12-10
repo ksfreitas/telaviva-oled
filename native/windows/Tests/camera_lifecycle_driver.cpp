@@ -22,6 +22,7 @@ using telaviva::CameraFailure;
 using telaviva::CameraFrame;
 using telaviva::CameraInfo;
 using telaviva::CameraLifecycleDriver;
+using telaviva::CameraSensor;
 using telaviva::CoreLifecycleApi;
 using telaviva::FakeCamera;
 using telaviva::FakeClock;
@@ -29,6 +30,7 @@ using telaviva::FakeScheduler;
 using telaviva::FrameAnalysis;
 using telaviva::ICoreSubmitter;
 using telaviva::IFrameAnalyzer;
+using telaviva::ILifecycleApi;
 using telaviva::Snapshot;
 
 namespace {
@@ -76,6 +78,19 @@ public:
     }
 
     std::vector<std::string> messages;
+};
+
+// Forwards every event to the real core and keeps the event text, so a test can check what the driver sent.
+class RecordingLifecycle final : public ILifecycleApi {
+public:
+    std::string step(const std::string& eventJson) override
+    {
+        events.push_back(eventJson);
+        return core.step(eventJson);
+    }
+
+    CoreLifecycleApi core;
+    std::vector<std::string> events;
 };
 
 // Number of submitted messages with the given "type" that also contain needle.
@@ -181,7 +196,7 @@ struct Rig {
     FakeCamera camera;
     FakeAnalyzer analyzer;
     FakeSubmitter submitter;
-    CoreLifecycleApi lifecycle;
+    RecordingLifecycle lifecycle;
     FakeClock clock;
     FakeScheduler scheduler;
     CameraLifecycleDriver driver;
@@ -248,6 +263,72 @@ void reportBusy(Rig& rig)
     rig.camera.setOpenFailure(startFailure);
     rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
     advanceSeconds(rig, 1);
+}
+
+// A camera that has a paired infrared source, as the backend reports it.
+CameraInfo pairedCamera(const std::string& id)
+{
+    CameraInfo camera = externalCamera(id);
+    camera.hasInfraredPartner = true;
+    return camera;
+}
+
+// A single-frame face snapshot on cam-a that asks for the infrared sensor.
+Snapshot infraredSnapshot(uint64_t generation)
+{
+    Snapshot snapshot = snapshotFor("face", "single_frame", generation, 1000.0, false);
+    snapshot.camera.sensor = CameraSensor::Infrared;
+    return snapshot;
+}
+
+// Delivers one illuminated Gray8 frame, as an infrared session does.
+void deliverInfraredFrame(Rig& rig)
+{
+    rig.camera.emitGray8Frame(640, 480, 0x80, rig.clock.steadySeconds());
+}
+
+// True when the open call at index asked for the given sensor.
+bool openedWith(const Rig& rig, std::size_t index, CameraSensor sensor)
+{
+    const std::vector<CameraSensor>& sensors = rig.camera.openedSensors();
+    return index < sensors.size() && sensors[index] == sensor;
+}
+
+// Number of infrared_status messages that carry the given status.
+int infraredStatusCount(const FakeSubmitter& submitter, const std::string& status)
+{
+    return countCommands(submitter, "infrared_status", "\"status\":\"" + status + "\"");
+}
+
+// Number of reconcile events sent to the lifecycle that contain needle.
+int reconcileCount(const RecordingLifecycle& lifecycle, const std::string& needle)
+{
+    int count = 0;
+    for (const std::string& event : lifecycle.events) {
+        if (contains(event, "\"type\":\"reconcile\"") && contains(event, needle)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Delivers an illuminated frame 1.1 s after the open, which is past the infrared warm-up window.
+void deliverLitInfraredFrame(Rig& rig)
+{
+    rig.clock.advance(1.1);
+    deliverInfraredFrame(rig);
+}
+
+// Number of lifecycle events sent that contain needle.
+int eventCount(const RecordingLifecycle& lifecycle, const std::string& needle)
+{
+    int count = 0;
+    for (const std::string& event : lifecycle.events) {
+        if (contains(event, needle)) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 }  // namespace
@@ -712,4 +793,561 @@ TEST(lifecycle_driver_lid_closed_moves_to_the_remembered_external_camera_without
     // The driver only submits lifecycle reports, so no update_settings or selected_camera_id goes out.
     CHECK(!anySubmittedContains(rig.submitter, "update_settings"));
     CHECK(!anySubmittedContains(rig.submitter, "selected_camera_id"));
+}
+
+// T035: the infrared sensor the snapshot names is opened, reconciled and reported as infrared.
+TEST(lifecycle_driver_infrared_snapshot_opens_the_infrared_sensor_and_names_it_to_the_lifecycle)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    CHECK_EQ(reconcileCount(rig.lifecycle, "\"sensor\":\"infrared\""), 1);
+    CHECK_EQ(openCount(rig), 0);
+
+    advanceSeconds(rig, 1);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK(openedWith(rig, 0, CameraSensor::Infrared));
+    CHECK(rig.camera.isOpen());
+}
+
+TEST(lifecycle_driver_infrared_frame_reports_presence_tagged_with_the_infrared_sensor)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    deliverLitInfraredFrame(rig);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(contains(lastPresence(rig.submitter), "\"sensor\":\"infrared\""));
+    CHECK(!rig.camera.isOpen());
+
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    deliverLitInfraredFrame(rig);
+    CHECK(hasPresence(rig.submitter, "absent", ""));
+    CHECK_EQ(presenceCount(rig.submitter), 2);
+    CHECK(contains(lastPresence(rig.submitter), "\"sensor\":\"infrared\""));
+}
+
+TEST(lifecycle_driver_infrared_capability_is_reported_once_per_generation_and_when_it_changes)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+
+    // The partner is known: the first sample of generation 5 reports available, once.
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "available"), 1);
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status"), 1);
+
+    // Same generation and same value: nothing new is sent.
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status"), 1);
+
+    // The partner goes away: the value changes, so none is sent.
+    rig.camera.setDevices({externalCamera("cam-a")});
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "none"), 1);
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status"), 2);
+
+    // A new generation sends the current value again, even though it did not change.
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 6, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status", "\"camera_generation\":6"), 1);
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status"), 3);
+
+    // The partner returns in the same generation: the change is sent.
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 6, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "available"), 2);
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status"), 4);
+}
+
+TEST(lifecycle_driver_infrared_unusable_frame_reports_unusable_closes_and_skips_presence)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Unusable};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    rig.clock.advance(3.5);   // t=104.5, open+3.5 s: past the 3 s grace, so the unusable result is final
+    deliverInfraredFrame(rig);
+
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 1);
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+}
+
+// An infrared error is a non-result too: no presence, no camera status. An infrared frame never
+// yields insufficient light, so an analyzer that says so is treated as an error.
+TEST(lifecycle_driver_infrared_error_and_insufficient_light_report_infrared_error_without_camera_status)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Error};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    deliverLitInfraredFrame(rig);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "error"), 1);
+    CHECK(!rig.camera.isOpen());
+
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    deliverLitInfraredFrame(rig);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "error"), 2);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+    CHECK(!rig.camera.isOpen());
+}
+
+// Decision 4: no illuminated frame before the acquisition deadline is unusable, never busy.
+TEST(lifecycle_driver_infrared_deadline_without_a_frame_reports_unusable_not_busy)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101
+    CHECK(openedWith(rig, 0, CameraSensor::Infrared));
+    advanceSeconds(rig, 4);   // t=105, inside the 5 s watchdog
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 0);
+    CHECK(rig.camera.isOpen());
+
+    advanceSeconds(rig, 1);   // t=106, the watchdog fires
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+    CHECK(!rig.camera.isOpen());
+}
+
+// The backend reports an infrared open failure through onFailure and also returns false. The driver
+// acts on the callback once, so the reason is submitted once and the watchdog is cancelled.
+TEST(lifecycle_driver_infrared_open_failure_reports_its_reason_once_and_no_presence_unavailable)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    CameraFailure startFailure;
+    startFailure.startFailed = true;
+    startFailure.sensor = CameraSensor::Infrared;
+    rig.camera.setOpenFailure(startFailure);
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+
+    CHECK_EQ(infraredStatusCount(rig.submitter, "busy"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+    CHECK(!rig.camera.isOpen());
+
+    advanceSeconds(rig, 10);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "busy"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+}
+
+// A sensor change is a different camera for the lifecycle: in continuous mode the session restarts on
+// the new sensor through the same stop and reopen path as a camera change.
+TEST(lifecycle_driver_sensor_change_in_continuous_mode_restarts_the_session_on_the_new_sensor)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, true));
+    advanceSeconds(rig, 1);
+    CHECK(openedWith(rig, 0, CameraSensor::Color));
+    deliverFrame(rig);   // a color present result; the always-on session stays open
+    CHECK(rig.camera.isOpen());
+
+    Snapshot infrared = snapshotFor("face", "continuous_monitoring", 3, 1000.0, true);
+    infrared.camera.sensor = CameraSensor::Infrared;
+    rig.driver.onSnapshot(infrared);
+    CHECK_EQ(reconcileCount(rig.lifecycle, "\"sensor\":\"infrared\""), 1);
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 1);
+
+    advanceSeconds(rig, 1);
+    CHECK_EQ(openCount(rig), 2);
+    CHECK(openedWith(rig, 1, CameraSensor::Infrared));
+    CHECK(rig.camera.isOpen());
+}
+
+// T040: a camera without an infrared partner is only ever opened as color and reports none.
+TEST(lifecycle_driver_color_only_camera_is_opened_as_color_and_reports_none_once)
+{
+    Rig rig;   // cam-a is built in and has no partner
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+
+    CHECK_EQ(openCount(rig), 2);
+    CHECK(openedWith(rig, 0, CameraSensor::Color));
+    CHECK(openedWith(rig, 1, CameraSensor::Color));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "none"), 1);
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 2);
+    // Color messages keep their wire form: no sensor key in the reconcile events or the observations.
+    CHECK_EQ(reconcileCount(rig.lifecycle, "\"sensor\""), 0);
+    CHECK(!anySubmittedContains(rig.submitter, "\"sensor\""));
+}
+
+// T040: the dark-settle and light-only flows on a color-only camera are unchanged, and the none
+// capability is sent once for each generation they run in.
+TEST(lifecycle_driver_color_only_camera_keeps_dark_settle_and_light_only_flows)
+{
+    Rig rig;
+    startDarkFaceSample(rig);
+    advanceSeconds(rig, 5);
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(infraredStatusCount(rig.submitter, "none"), 1);
+
+    rig.driver.onSnapshot(snapshotFor("light_only", "single_frame", 6, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);   // inside the exposure settle, so discarded
+    CHECK_EQ(rig.analyzer.assessCalls, 0);
+    advanceSeconds(rig, 5);
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "usable_light", ""));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "none"), 2);
+    CHECK_EQ(openCount(rig), 2);
+    CHECK(openedWith(rig, 0, CameraSensor::Color));
+    CHECK(openedWith(rig, 1, CameraSensor::Color));
+}
+
+// T050: a permission failure of the infrared source is reported as permission. The next sample is the
+// color fallback, and its result is an ordinary color observation with no sensor key.
+TEST(lifecycle_driver_infrared_access_denied_reports_permission_then_the_color_sample_follows)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    CameraFailure denied;
+    denied.hresult = 0x80070005u;
+    denied.sensor = CameraSensor::Infrared;
+    rig.camera.setOpenFailure(denied);
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+
+    CHECK(openedWith(rig, 0, CameraSensor::Infrared));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "permission"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK(!rig.camera.isOpen());
+
+    // The core now asks for color. The color open succeeds, and its result is submitted with no sensor key.
+    rig.camera.clearOpenFailure();
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    CHECK_EQ(openCount(rig), 2);
+    CHECK(openedWith(rig, 1, CameraSensor::Color));
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "absent", ""));
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK(!contains(lastPresence(rig.submitter), "\"sensor\""));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "available"), 1);
+}
+
+TEST(lifecycle_driver_infrared_busy_hresult_reports_busy_without_camera_status)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    CameraFailure busy;
+    busy.hresult = 0xC00D3704u;
+    busy.sensor = CameraSensor::Infrared;
+    rig.camera.setOpenFailure(busy);
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+
+    CHECK_EQ(infraredStatusCount(rig.submitter, "busy"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+    CHECK(!rig.camera.isOpen());
+
+    // The camera status is untouched, so a device change does not resend unknown.
+    rig.driver.onDevicesChanged();
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+}
+
+TEST(lifecycle_driver_infrared_not_shareable_source_reports_unsupported)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    CameraFailure notShareable;
+    notShareable.notShareable = true;
+    notShareable.sensor = CameraSensor::Infrared;
+    rig.camera.setOpenFailure(notShareable);
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unsupported"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK(!rig.camera.isOpen());
+}
+
+// Warm-up: on the owner's camera the first infrared frame after open is dark, because the illuminator
+// is not lit yet. A frame inside the warm-up window is dropped before the lifecycle sees it, so it is
+// neither analysed nor reported, and the acquisition deadline keeps running.
+TEST(lifecycle_driver_infrared_frame_inside_the_warmup_is_not_analysed_or_submitted)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Unusable};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101
+    CHECK(openedWith(rig, 0, CameraSensor::Infrared));
+
+    rig.clock.advance(0.05);  // the dark first frame, 50 ms after the open
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 0);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 0);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "error"), 0);
+    // The lifecycle was not told about the frame: no acquired_frame and no frame event.
+    CHECK_EQ(eventCount(rig.lifecycle, "\"type\":\"acquired_frame\""), 0);
+    CHECK_EQ(eventCount(rig.lifecycle, "\"type\":\"frame\""), 0);
+    CHECK(rig.camera.isOpen());
+
+    // The watchdog still fires 5 s after the open: no lit frame arrived, so the result is unusable.
+    advanceSeconds(rig, 5);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK(!rig.camera.isOpen());
+}
+
+TEST(lifecycle_driver_infrared_frame_1_1_seconds_after_open_is_analysed_as_presence)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101
+
+    rig.clock.advance(0.05);
+    deliverInfraredFrame(rig);   // the dark warm-up frame, dropped
+    rig.clock.advance(1.05);     // t=102.1, 1.1 s after the open
+    deliverInfraredFrame(rig);
+
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(contains(lastPresence(rig.submitter), "\"sensor\":\"infrared\""));
+    CHECK(!rig.camera.isOpen());
+}
+
+// Color has no warm-up: the first frame after the open is analysed at once.
+TEST(lifecycle_driver_color_first_frame_is_analysed_immediately_after_open)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);   // opened at t=101
+
+    rig.clock.advance(0.05);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK_EQ(eventCount(rig.lifecycle, "\"type\":\"acquired_frame\""), 1);
+    CHECK(!rig.camera.isOpen());
+}
+
+// F-A03: an infrared snapshot on a camera without an infrared partner opens the camera on color. The capability
+// is reported as none, and no unsupported status is sent for the missing source.
+TEST(lifecycle_driver_infrared_snapshot_without_a_partner_opens_color_and_reports_none)
+{
+    Rig rig;   // cam-a is built in and has no infrared partner
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK(openedWith(rig, 0, CameraSensor::Color));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "none"), 1);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unsupported"), 0);
+
+    // The color frame is an ordinary color observation with no sensor key.
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "absent", ""));
+    CHECK(!anySubmittedContains(rig.submitter, "\"sensor\""));
+}
+
+// F-A01: the core flips the sensor to infrared while the color session is still opening. The color session is
+// closed and the next sample is due at once, not after the 1000 ms the snapshot names.
+TEST(lifecycle_driver_sensor_change_before_the_first_color_frame_restarts_at_once_on_infrared)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);   // the color session opens at t=101; its first frame has not arrived
+    CHECK_EQ(openCount(rig), 1);
+    CHECK(openedWith(rig, 0, CameraSensor::Color));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "available"), 1);
+
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 1);
+    CHECK_EQ(openCount(rig), 1);
+
+    // No time passes: a zero-delay sample is already due.
+    rig.scheduler.advance(std::chrono::milliseconds(0));
+    CHECK_EQ(openCount(rig), 2);
+    CHECK(openedWith(rig, 1, CameraSensor::Infrared));
+    CHECK(rig.camera.isOpen());
+    CHECK_EQ(reconcileCount(rig.lifecycle, "\"sensor\":\"infrared\""), 1);
+    // The capability was already reported for this generation, so the restart sends nothing new.
+    CHECK_EQ(infraredStatusCount(rig.submitter, "available"), 1);
+}
+
+// F-A01: after an infrared restart back to color, a color frame stamped before the restarted sample started belongs
+// to the stopped session and is not analysed. Color has no warm-up, so the sample-start check is the guard here.
+TEST(lifecycle_driver_color_frame_stamped_before_the_restarted_sample_is_ignored)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // the infrared session opens at t=101
+    CHECK(openedWith(rig, 0, CameraSensor::Infrared));
+
+    // The core flips back to color; the restarted color sample starts at t=101.
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    rig.scheduler.advance(std::chrono::milliseconds(0));
+    CHECK(openedWith(rig, 1, CameraSensor::Color));
+
+    rig.camera.emitFrame(640, 480, 0x80, 100.5);   // stamped at t=100.5, before the restarted sample
+    CHECK_EQ(rig.analyzer.detectCalls, 0);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK(rig.camera.isOpen());
+}
+
+// F-A02: an unusable infrared frame inside the 3 s grace is ignored. Nothing is submitted, the session stays open,
+// and the next usable frame is analysed as usual.
+TEST(lifecycle_driver_infrared_unusable_inside_the_grace_is_ignored_and_a_usable_frame_follows)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Unusable};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101
+
+    rig.clock.advance(0.9);   // t=101.9, inside the grace
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 0);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    // Only the capability report sent at the open is on the wire.
+    CHECK_EQ(countCommands(rig.submitter, "infrared_status"), 1);
+    CHECK(rig.camera.isOpen());
+
+    rig.clock.advance(0.3);   // t=102.2, a usable frame
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 2);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(contains(lastPresence(rig.submitter), "\"sensor\":\"infrared\""));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 0);
+    CHECK(!rig.camera.isOpen());
+}
+
+// F-A02: an unusable infrared frame after the grace is final: it reports unusable and closes the session.
+TEST(lifecycle_driver_infrared_unusable_after_the_grace_reports_unusable_and_closes)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Unusable};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101
+
+    rig.clock.advance(0.9);   // t=101.9, inside the grace: ignored
+    deliverInfraredFrame(rig);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 0);
+
+    rig.clock.advance(2.6);   // t=104.5, open+3.5 s: past the grace
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 2);
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 1);
+}
+
+// F-A02: an ignored unusable frame re-arms the acquisition window from the open time, so a session that never gets
+// a usable frame still ends with infrared_status unusable at open + 5 s.
+TEST(lifecycle_driver_infrared_unusable_inside_the_grace_still_ends_the_session_at_open_plus_5_seconds)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Unusable};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101; the scheduler is at 1000 ms
+
+    rig.clock.advance(0.9);   // t=101.9, ignored; the watchdog is re-armed to fire at t=106 (scheduler 5100 ms)
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+
+    // open + 4.9 s: still open.
+    rig.clock.advance(4.0);   // t=105.9
+    rig.scheduler.advance(std::chrono::milliseconds(4000));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 0);
+    CHECK(rig.camera.isOpen());
+
+    // open + 5 s: the watchdog fires and the result is unusable.
+    rig.clock.advance(0.1);   // t=106.0
+    rig.scheduler.advance(std::chrono::milliseconds(100));
+    CHECK_EQ(infraredStatusCount(rig.submitter, "unusable"), 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(countCommands(rig.submitter, "camera_status"), 0);
+    CHECK(!rig.camera.isOpen());
+}
+
+// F-B12: an infrared frame 0.79 s after the open is still inside the warm-up window and is discarded.
+TEST(lifecycle_driver_infrared_frame_at_0_79_seconds_after_open_is_discarded)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101
+
+    rig.clock.advance(0.79);
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 0);
+    CHECK_EQ(eventCount(rig.lifecycle, "\"type\":\"frame\""), 0);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK(rig.camera.isOpen());
+}
+
+// F-B12: an infrared frame 0.81 s after the open is past the warm-up window and is analysed.
+TEST(lifecycle_driver_infrared_frame_at_0_81_seconds_after_open_is_analysed)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);   // opened at t=101
+
+    rig.clock.advance(0.81);
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(!rig.camera.isOpen());
 }

@@ -1,6 +1,5 @@
 #pragma once
 // Pure camera policy with no WinRT, so the rules can be tested without a device.
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -40,11 +39,10 @@ inline bool equalsIgnoreAsciiCase(std::string_view a, std::string_view b)
 }
 
 // Lower rank wins a tie. -1 means the format is not offered for capture.
-inline int subtypeRank(const std::string& subtype)
+inline int subtypeRank(const std::string& subtype, const std::vector<std::string_view>& subtypes)
 {
-    static constexpr std::array<std::string_view, 4> kPreferred = {"BGRA8", "NV12", "YUY2", "MJPG"};
-    for (std::size_t i = 0; i < kPreferred.size(); ++i) {
-        if (equalsIgnoreAsciiCase(subtype, kPreferred[i])) {
+    for (std::size_t i = 0; i < subtypes.size(); ++i) {
+        if (equalsIgnoreAsciiCase(subtype, subtypes[i])) {
             return static_cast<int>(i);
         }
     }
@@ -60,10 +58,32 @@ inline uint64_t distanceTo640x480(uint32_t width, uint32_t height)
 
 }  // namespace camera_format_detail
 
-// Index of the offered format closest to 640x480. Ties go to the preferred
-// subtype, then to the higher frame rate. Returns kNoCameraFormat when no
-// candidate has a supported subtype and a nonzero size.
-inline std::size_t chooseCameraFormat(const std::vector<CameraFormatCandidate>& formats)
+// Subtypes a source may offer for capture, most preferred first. A subtype's
+// position in the list is its rank.
+using CameraSubtypeList = std::vector<std::string_view>;
+
+// Color sources: BGRA8 first, MJPG last.
+inline const CameraSubtypeList& colorCameraSubtypes()
+{
+    static const CameraSubtypeList kColor = {"BGRA8", "NV12", "YUY2", "MJPG"};
+    return kColor;
+}
+
+// Infrared sources: L8 (copied directly), then L16, NV12 and YUY2. MJPG and BGRA8
+// are not listed, so they are never chosen.
+inline const CameraSubtypeList& infraredCameraSubtypes()
+{
+    static const CameraSubtypeList kInfrared = {"L8", "L16", "NV12", "YUY2"};
+    return kInfrared;
+}
+
+// Index of the offered format closest to 640x480. Ties go to the subtype listed
+// first in `subtypes`, then to the higher frame rate. A candidate whose subtype is
+// not listed is never chosen. Returns kNoCameraFormat when no candidate has a listed
+// subtype and a nonzero size. The default is the color list, so existing color call
+// sites keep their results.
+inline std::size_t chooseCameraFormat(const std::vector<CameraFormatCandidate>& formats,
+                                      const CameraSubtypeList& subtypes = colorCameraSubtypes())
 {
     std::size_t best = kNoCameraFormat;
     uint64_t bestDistance = 0;
@@ -71,7 +91,7 @@ inline std::size_t chooseCameraFormat(const std::vector<CameraFormatCandidate>& 
     double bestFps = 0;
     for (std::size_t i = 0; i < formats.size(); ++i) {
         const CameraFormatCandidate& format = formats[i];
-        const int rank = camera_format_detail::subtypeRank(format.subtype);
+        const int rank = camera_format_detail::subtypeRank(format.subtype, subtypes);
         if (rank < 0 || format.width == 0 || format.height == 0) {
             continue;
         }

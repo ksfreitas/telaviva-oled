@@ -1,5 +1,6 @@
 use crate::builtin;
 use crate::diagnostics::{self, Diagnostics};
+use crate::infrared::{self, InfraredState};
 use crate::keep_awake::KeepAwakePresence;
 use crate::lock::{LockFacts, LockStage};
 use crate::settings::{self, AmbientCurve, Settings};
@@ -139,12 +140,24 @@ pub struct Core {
     parked_dims: BTreeMap<String, ParkedDim>,
     // Decision lines for the shell to drain. Runtime only, never persisted.
     diagnostics: Diagnostics,
+    // Infrared sensor state for the selected camera. Runtime only, never persisted.
+    infrared: InfraredState,
+    // Capture time of the latest accepted infrared_status, for ordering. Runtime only.
+    last_infrared_ms: u64,
+    // Largest captured_at_ms of any accepted presence_observation or infrared_status: the clock
+    // of the sensor policy. Runtime only.
+    last_accepted_ms: u64,
+    // Sensor of the accepted observation behind last_presence: "color" or "infrared".
+    last_presence_sensor: Option<&'static str>,
 }
 
 impl Core {
     fn bump_camera_generation(&mut self) {
         self.camera_generation = self.camera_generation.saturating_add(1);
         self.last_presence = None;
+        self.last_presence_sensor = None;
+        // The infrared retry wait is not ended here. Only a settings save and a camera resume end
+        // it, so power, display, brightness and lock events keep a pending failure.
         self.keep_awake_presence.invalidate();
     }
 
@@ -174,6 +187,7 @@ impl Core {
             resume_pending: false,
             last_presence_ms: 0,
             last_presence: None,
+            last_presence_sensor: None,
             keep_awake_presence: KeepAwakePresence::default(),
             session_active: false,
             session_inactive_reported: false,
@@ -186,6 +200,9 @@ impl Core {
             below_threshold: BTreeSet::new(),
             parked_dims: BTreeMap::new(),
             diagnostics: Diagnostics::default(),
+            infrared: InfraredState::new(),
+            last_infrared_ms: 0,
+            last_accepted_ms: 0,
         })
     }
 
@@ -215,7 +232,9 @@ impl Core {
                     "captured_at_ms",
                     "camera_generation",
                     "camera_status",
+                    "sensor",
                 ],
+                "infrared_status" => &["type", "status", "captured_at_ms", "camera_generation"],
                 "keep_awake_session" => &["type", "active"],
                 "camera_status" => &["type", "status", "generation"],
                 "power" => &["type", "on_battery"],
@@ -251,6 +270,7 @@ impl Core {
             "monitor_observed" => self.observe_monitor(&value)?,
             "monitor_display_state" => self.display_state(&value)?,
             "presence_observation" => self.presence(&value)?,
+            "infrared_status" => self.infrared_status(&value)?,
             "keep_awake_session" => self.keep_awake_session(&value)?,
             "power" => {
                 if !value
@@ -805,6 +825,9 @@ impl Core {
                     next.builtin_auto_brightness_off_on_protection =
                         val.as_bool().ok_or("setting must be boolean")?
                 }
+                "infrared_presence" => {
+                    next.infrared_presence = val.as_bool().ok_or("setting must be boolean")?
+                }
                 _ => return Err(format!("unknown setting: {key}")),
             }
         }
@@ -855,13 +878,19 @@ impl Core {
         self.settings = next;
         if settings_changed {
             self.bump_camera_generation();
+            // A settings save ends an infrared retry wait.
+            self.infrared.on_generation_change();
         }
         if camera_changed {
             self.camera_status = "unknown".into();
             self.last_presence_ms = 0;
             self.last_presence = None;
+            self.last_presence_sensor = None;
             self.low_light = false;
             self.usable_light_samples = 0;
+            // The infrared capability belongs to the old camera; the shell reports it again.
+            self.last_infrared_ms = 0;
+            self.infrared.on_camera_change();
         }
         if presence_reenabled || keep_awake_reenabled {
             self.begin_camera_resume();
@@ -905,6 +934,15 @@ impl Core {
         let status = string(v, "status")?;
         let ts = number_u64(v, "captured_at_ms")?;
         let gen = number_u64(v, "camera_generation")?;
+        // Optional sensor of the observation. Absent, null or "color" is the color sensor.
+        let infrared_sensor = match v.get("sensor") {
+            None | Some(Value::Null) => false,
+            Some(sensor) => match sensor.as_str() {
+                Some("color") => false,
+                Some("infrared") => true,
+                _ => return Err("invalid presence sensor".into()),
+            },
+        };
         if ![
             "present",
             "absent",
@@ -915,6 +953,10 @@ impl Core {
         .contains(&status)
         {
             return Err("invalid presence status".into());
+        }
+        // Infrared failures are reported through infrared_status, never as presence statuses.
+        if infrared_sensor && !["present", "absent"].contains(&status) {
+            return Err("invalid infrared presence status".into());
         }
         if status == "unavailable" {
             let camera_status = v
@@ -938,14 +980,20 @@ impl Core {
             return Ok(());
         }
         self.last_presence_ms = ts;
+        self.last_accepted_ms = self.last_accepted_ms.max(ts);
         self.resume_pending = false;
         if status != "unavailable" {
             self.camera_status = "ready".into();
             self.camera_failures = 0;
         }
+        // An infrared result restarts the infrared retry clock and clears the pending fallback.
+        // A color result clears the pending fallback only.
+        self.infrared.on_result(infrared_sensor);
+        let sensor: &'static str = if infrared_sensor { "infrared" } else { "color" };
         match status {
             "present" => {
                 self.last_presence = Some("present");
+                self.last_presence_sensor = Some(sensor);
                 if self.settings.keep_awake_with_presence && self.session_active {
                     self.keep_awake_presence.observe_present(
                         ts,
@@ -956,8 +1004,11 @@ impl Core {
                 } else {
                     self.keep_awake_presence.invalidate();
                 }
-                self.low_light = false;
-                self.usable_light_samples = 0;
+                // Infrared results never clear low light; only color observations do.
+                if !infrared_sensor {
+                    self.low_light = false;
+                    self.usable_light_samples = 0;
+                }
                 if self.brightness_presence_active() {
                     for m in self.monitors.values_mut() {
                         clear_presence_dim(&mut self.diagnostics, m);
@@ -975,6 +1026,7 @@ impl Core {
                     return Ok(());
                 }
                 self.last_presence = Some("absent");
+                self.last_presence_sensor = Some(sensor);
                 if !self.brightness_presence_active() {
                     return Ok(());
                 }
@@ -1024,6 +1076,7 @@ impl Core {
             "insufficient_light" => {
                 self.keep_awake_presence.invalidate();
                 self.last_presence = None;
+                self.last_presence_sensor = None;
                 self.low_light = true;
                 self.usable_light_samples = 0;
                 if self.brightness_presence_active() {
@@ -1038,6 +1091,7 @@ impl Core {
             "unavailable" => {
                 self.keep_awake_presence.invalidate();
                 self.last_presence = None;
+                self.last_presence_sensor = None;
                 self.camera_status = v
                     .get("camera_status")
                     .and_then(Value::as_str)
@@ -1066,6 +1120,32 @@ impl Core {
             }
             _ => return Err("invalid presence status".into()),
         }
+        Ok(())
+    }
+
+    // Applies the shell's report of the infrared sensor for the selected camera. It never changes
+    // presence, misses, dims, keep awake, lock, camera_status or camera_failures.
+    fn infrared_status(&mut self, v: &Value) -> Result<(), String> {
+        let report =
+            infrared::Report::parse(string(v, "status")?).ok_or("invalid infrared status")?;
+        let ts = number_u64(v, "captured_at_ms")?;
+        let gen = number_u64(v, "camera_generation")?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_millis() as u64;
+        // Same stale rules as presence_observation, plus ordering among infrared reports.
+        if gen != self.camera_generation
+            || matches!(self.camera_mode(), "disabled" | "suspended")
+            || ts < self.last_infrared_ms
+            || ts > now
+            || now.saturating_sub(ts) > 60_000
+        {
+            return Ok(());
+        }
+        self.last_infrared_ms = self.last_infrared_ms.max(ts);
+        self.last_accepted_ms = self.last_accepted_ms.max(ts);
+        self.infrared.apply_report(report, ts);
         Ok(())
     }
 
@@ -1151,6 +1231,7 @@ impl Core {
         {
             self.camera_status = "unknown".into();
             self.last_presence = None;
+            self.last_presence_sensor = None;
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
                 monitor.misses = 0;
@@ -1163,6 +1244,7 @@ impl Core {
                 self.camera_status = "unknown".into();
             }
             self.last_presence = None;
+            self.last_presence_sensor = None;
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
                 monitor.misses = 0;
@@ -1172,6 +1254,7 @@ impl Core {
         // A busy or permission status suspends the camera without a generation change.
         if matches!(self.camera_mode(), "disabled" | "suspended") {
             self.last_presence = None;
+            self.last_presence_sensor = None;
         }
     }
     // Clears state that a suspended period leaves behind so the first sample after a resume
@@ -1180,11 +1263,14 @@ impl Core {
         if !self.settings.presence_protection_enabled && !self.settings.keep_awake_with_presence {
             return;
         }
+        // A camera resume ends an infrared retry wait, like a settings save does.
+        self.infrared.on_generation_change();
         self.camera_failures = 0;
         self.low_light = false;
         if ["busy", "unavailable"].contains(&self.camera_status.as_str()) {
             self.camera_status = "unknown".into();
             self.last_presence = None;
+            self.last_presence_sensor = None;
         }
         self.resume_pending = true;
     }
@@ -1242,7 +1328,12 @@ impl Core {
             "disabled"
         } else if suspended {
             "suspended"
-        } else if self.low_light {
+        } else if self.low_light
+            && !self
+                .infrared
+                .use_infrared(self.settings.infrared_presence, self.last_accepted_ms)
+        {
+            // Darkness gates only the color sensor: infrared in use ignores the low-light flag.
             "light_only"
         } else {
             "face"
@@ -2075,21 +2166,22 @@ impl Core {
             .map(|a| json!({"id":a.id,"monitor_id":a.monitor_id,"generation":a.generation,"kind":a.kind,"value":a.value,"target":a.target}))
             .collect();
         let camera_mode = self.camera_mode();
-        let cadence = if camera_mode == "face" && self.resume_pending {
-            RESUME_FIRST_SAMPLE_MS
-        } else if camera_mode == "face"
-            && (self.any_presence_dimmed() || self.absence_confirmation_pending())
-        {
-            self.settings.return_sampling_interval_s * 1000.0
-        } else if camera_mode == "face" {
-            self.settings.presence_sampling_interval_s * 1000.0
-        } else if camera_mode == "light_only" {
-            10000.0
-        } else if self.any_presence_dimmed() {
-            self.settings.return_sampling_interval_s * 1000.0
-        } else {
-            self.settings.presence_sampling_interval_s * 1000.0
-        };
+        let cadence =
+            if camera_mode == "face" && (self.resume_pending || self.infrared.fallback_pending()) {
+                RESUME_FIRST_SAMPLE_MS
+            } else if camera_mode == "face"
+                && (self.any_presence_dimmed() || self.absence_confirmation_pending())
+            {
+                self.settings.return_sampling_interval_s * 1000.0
+            } else if camera_mode == "face" {
+                self.settings.presence_sampling_interval_s * 1000.0
+            } else if camera_mode == "light_only" {
+                10000.0
+            } else if self.any_presence_dimmed() {
+                self.settings.return_sampling_interval_s * 1000.0
+            } else {
+                self.settings.presence_sampling_interval_s * 1000.0
+            };
         let capture_mode = if camera_mode == "disabled" || camera_mode == "suspended" {
             "stopped"
         } else if self.keep_awake_monitoring_active() {
@@ -2107,6 +2199,23 @@ impl Core {
             "face" => json!(self.last_presence),
             _ => Value::Null,
         };
+        // The sensor the next sample opens, and the sensor behind the presence result.
+        let sensor = if self
+            .infrared
+            .use_infrared(self.settings.infrared_presence, self.last_accepted_ms)
+        {
+            "infrared"
+        } else {
+            "color"
+        };
+        let presence_sensor = match (presence.as_str(), self.last_presence_sensor) {
+            (Some("present" | "absent"), Some(name)) => json!(name),
+            _ => Value::Null,
+        };
+        let infrared_available = self.infrared.is_available();
+        let infrared_status_name = self
+            .infrared
+            .status(self.settings.infrared_presence, self.last_accepted_ms);
         let builtin_reasons = self.builtin_reasons();
         let monitored_id = match self.resolve_monitored() {
             Some(Monitored::BuiltIn) => json!(builtin::BUILTIN_ID),
@@ -2135,7 +2244,11 @@ impl Core {
             .expired_for(self.camera_generation, Instant::now())
         {
             "evidence_expired"
-        } else if self.low_light {
+        } else if self.low_light
+            && !self
+                .infrared
+                .use_infrared(self.settings.infrared_presence, self.last_accepted_ms)
+        {
             "insufficient_light"
         } else if ["permission", "unavailable", "busy", "error"]
             .contains(&self.camera_status.as_str())
@@ -2152,7 +2265,7 @@ impl Core {
             "ambient":{"enabled":self.settings.ambient_follow_enabled,"available":self.builtin_available,"active":self.settings.ambient_follow_enabled&&self.builtin_available,"calibrating":self.calibrating,"builtin_percent":self.builtin_percent},
             "builtin_protection":{"protectable":self.builtin.protectable,"protected":self.builtin.protectable&&!self.settings.protection_disabled.contains(builtin::BUILTIN_ID),"available":self.builtin_available,"reasons":builtin_reasons,"target_percent":self.builtin_target_percent(),"hold_auto_brightness":self.settings.builtin_auto_brightness_off_on_protection&&!builtin_reasons.is_empty(),"holding":self.builtin.holding},
             "monitored_display":{"id":monitored_id,"automatic":self.settings.monitored_display_history.is_empty()},
-            "camera":{"mode":camera_mode,"capture_mode":capture_mode,"status":self.camera_status,"display_status":display_status,"next_sample_in_ms":if camera_mode=="disabled"||camera_mode=="suspended"{Value::Null}else{json!(cadence)},"generation":self.camera_generation,"presence":presence,"retry_in_ms":retry_in_ms},
+            "camera":{"mode":camera_mode,"capture_mode":capture_mode,"status":self.camera_status,"display_status":display_status,"next_sample_in_ms":if camera_mode=="disabled"||camera_mode=="suspended"{Value::Null}else{json!(cadence)},"generation":self.camera_generation,"presence":presence,"retry_in_ms":retry_in_ms,"sensor":sensor,"presence_sensor":presence_sensor,"infrared_available":infrared_available,"infrared_status":infrared_status_name},
             "keep_awake":{"enabled":self.settings.keep_awake_with_presence,"requested":keep_awake_requested,"observation_id":observation_id,"generation":self.camera_generation,"valid_for_ms":keep_awake_valid_for_ms,"reason":keep_awake_reason},
             "lock":{"enabled":self.settings.lock_on_absence,"stage":self.lock.name(),"requested":self.lock.requested(),"token":self.lock.token()},
             "power":{"on_battery":self.on_battery},"screensaver":{"state":self.saver_state},"status":"ready"});

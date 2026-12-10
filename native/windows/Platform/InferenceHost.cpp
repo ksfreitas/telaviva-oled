@@ -45,22 +45,34 @@ bool toUtf8(const std::wstring& text, std::string& out)
 }
 
 // Rejects frames the ABI would read out of bounds. Checked before any API call,
-// so a bad frame never creates or touches the detector.
+// so a bad frame never creates or touches the detector. A Bgra8 row needs four bytes
+// per pixel, a Gray8 row one.
 bool hasValidLayout(const CameraFrame& frame)
 {
     if (frame.width <= 0 || frame.height <= 0 || frame.stride <= 0) {
         return false;
     }
-    if (frame.stride < static_cast<int64_t>(frame.width) * 4) {
+    const int64_t bytesPerPixel = frame.layout == PixelLayout::Gray8 ? 1 : 4;
+    if (frame.stride < static_cast<int64_t>(frame.width) * bytesPerPixel) {
         return false;
     }
     const uint64_t needed = static_cast<uint64_t>(frame.stride) * static_cast<uint64_t>(frame.height);
-    return static_cast<uint64_t>(frame.bgra.size()) >= needed;
+    return static_cast<uint64_t>(frame.pixels.size()) >= needed;
 }
 
 std::size_t frameLength(const CameraFrame& frame)
 {
     return static_cast<std::size_t>(static_cast<uint64_t>(frame.stride) * static_cast<uint64_t>(frame.height));
+}
+
+// Runs one frame through the detector entry point for its layout.
+int detectFrame(IDetectorApi& api, void* handle, const CameraFrame& frame)
+{
+    const std::size_t length = frameLength(frame);
+    if (frame.layout == PixelLayout::Gray8) {
+        return api.detectGray8(handle, frame.pixels.data(), length, frame.width, frame.height, frame.stride);
+    }
+    return api.detect(handle, frame.pixels.data(), length, frame.width, frame.height, frame.stride);
 }
 
 // "0x1002" for a PCI id, for the engine line.
@@ -91,6 +103,8 @@ AnalysisStatus mapDetect(int code)
         return AnalysisStatus::Present;
     case 2:
         return AnalysisStatus::InsufficientLight;
+    case TV_INFERENCE_UNUSABLE:
+        return AnalysisStatus::Unusable;
     default:
         // Negative errors, and any status the detect call never returns.
         return AnalysisStatus::Error;
@@ -134,6 +148,19 @@ int TvInferenceApi::detect(void* handle, const uint8_t* bgra, size_t len, int wi
         tv_inference_detect_bgra(static_cast<TvInferenceHandle*>(handle), bgra, len, static_cast<uint32_t>(width),
                                  static_cast<uint32_t>(height), static_cast<size_t>(stride), &result);
     // Negative codes are errors; otherwise the status is in result, as the macOS shell reads it.
+    if (code < 0) {
+        return code;
+    }
+    return result.status;
+}
+
+int TvInferenceApi::detectGray8(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride)
+{
+    TvInferenceResult result{};
+    const int32_t code =
+        tv_inference_detect_gray8(static_cast<TvInferenceHandle*>(handle), gray, len, static_cast<uint32_t>(width),
+                                  static_cast<uint32_t>(height), static_cast<size_t>(stride), &result);
+    // Same contract as detect: negative codes are errors, otherwise the status is in result.
     if (code < 0) {
         return code;
     }
@@ -193,7 +220,7 @@ FrameAnalysis InferenceHost::detect(const CameraFrame& frame)
         if (!ensureSessionLocked()) {
             return analysis;
         }
-        code = api_.detect(handle_, frame.bgra.data(), frameLength(frame), frame.width, frame.height, frame.stride);
+        code = detectFrame(api_, handle_, frame);
         if (code < 0 && mode_ == Mode::Accelerated) {
             code = fallBackToCpuLocked(frame);
         }
@@ -217,11 +244,13 @@ FrameAnalysis InferenceHost::detect(const CameraFrame& frame)
 FrameAnalysis InferenceHost::assessLight(const CameraFrame& frame)
 {
     // Light assessment needs no session, so it neither creates nor re-arms the detector.
+    // Gray8 frames are not assessed: the light check is BGRA-only, so a Gray8 frame gets the
+    // invalid-layout result of a bad frame, with no API call.
     FrameAnalysis analysis;
-    if (!hasValidLayout(frame)) {
+    if (frame.layout != PixelLayout::Bgra8 || !hasValidLayout(frame)) {
         return analysis;
     }
-    const int code = api_.assessLight(frame.bgra.data(), frameLength(frame), frame.width, frame.height, frame.stride);
+    const int code = api_.assessLight(frame.pixels.data(), frameLength(frame), frame.width, frame.height, frame.stride);
     analysis.status = mapLight(code);
     return analysis;
 }
@@ -444,8 +473,7 @@ SelfTestSample InferenceHost::timedSelfTestLocked(void* handle)
     const CameraFrame& fixture = acceleration_.selfTestFrame;
     SelfTestSample sample;
     const double started = acceleration_.clock->steadySeconds();
-    sample.status = api_.detect(handle, fixture.bgra.data(), frameLength(fixture), fixture.width, fixture.height,
-                                fixture.stride);
+    sample.status = detectFrame(api_, handle, fixture);
     sample.seconds = acceleration_.clock->steadySeconds() - started;
     return sample;
 }
@@ -462,7 +490,7 @@ int InferenceHost::fallBackToCpuLocked(const CameraFrame& frame)
     if (handle_ == nullptr) {
         return TV_INFERENCE_ERROR_RUNTIME;
     }
-    return api_.detect(handle_, frame.bgra.data(), frameLength(frame), frame.width, frame.height, frame.stride);
+    return detectFrame(api_, handle_, frame);
 }
 
 void InferenceHost::recordLocked(FailureReason reason)

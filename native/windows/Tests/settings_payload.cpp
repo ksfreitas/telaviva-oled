@@ -184,6 +184,7 @@ const std::set<std::string> kSettingsKeys = {
     "presence_min_brightness_by_display",
     "lock_on_absence",
     "lock_delay_s",
+    "infrared_presence",
 };
 
 }  // namespace
@@ -197,7 +198,7 @@ TEST(settings_payload_has_exactly_the_core_keys)
     CHECK_EQ(root.size(), std::size_t{2});
 
     const std::vector<std::string> keys = keysAtDepth(json, 2);
-    CHECK_EQ(keys.size(), std::size_t{23});
+    CHECK_EQ(keys.size(), std::size_t{24});
     const std::set<std::string> actual(keys.begin(), keys.end());
     CHECK(actual == kSettingsKeys);
 
@@ -751,6 +752,59 @@ TEST(settings_payload_lock_on_absence_false_round_trip)
     const std::string json = telaviva::buildSettingsPayload(draft);
     CHECK_EQ(scalarOf(json, "lock_on_absence"), std::string("false"));
     CHECK_EQ(scalarOf(json, "lock_delay_s"), std::string("7"));
+}
+
+// The infrared setting is written as a Boolean and read back unchanged.
+TEST(settings_payload_infrared_presence_round_trip)
+{
+    const telaviva::Snapshot off = telaviva::parseSnapshot(R"({"settings":{"infrared_presence":false}})");
+    const telaviva::SettingsDraft offDraft = telaviva::draftFromSnapshotSettings(off.settings);
+    CHECK(!offDraft.infraredPresence);
+    CHECK_EQ(scalarFor(offDraft, "infrared_presence"), std::string("false"));
+
+    const telaviva::Snapshot on = telaviva::parseSnapshot(R"({"settings":{"infrared_presence":true}})");
+    const telaviva::SettingsDraft onDraft = telaviva::draftFromSnapshotSettings(on.settings);
+    CHECK(onDraft.infraredPresence);
+    CHECK_EQ(scalarFor(onDraft, "infrared_presence"), std::string("true"));
+}
+
+// A settings file without the key, or without a settings object, reads as on, the core's default.
+TEST(settings_payload_infrared_presence_missing_key_defaults_to_true)
+{
+    const telaviva::SettingsDraft defaults{};
+    CHECK(defaults.infraredPresence);
+    CHECK_EQ(scalarFor(defaults, "infrared_presence"), std::string("true"));
+
+    const telaviva::Snapshot noKey = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    const telaviva::SettingsDraft fromNoKey = telaviva::draftFromSnapshotSettings(noKey.settings);
+    CHECK(fromNoKey.infraredPresence);
+    CHECK_EQ(scalarFor(fromNoKey, "infrared_presence"), std::string("true"));
+
+    const telaviva::Snapshot noSettings = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(telaviva::draftFromSnapshotSettings(noSettings.settings).infraredPresence);
+}
+
+// Turning the infrared setting off changes only its own value in the update_settings payload.
+TEST(settings_payload_infrared_presence_toggle_changes_only_its_own_value)
+{
+    telaviva::SettingsDraft on;
+    telaviva::SettingsDraft off;
+    off.infraredPresence = false;
+
+    const std::string onJson = compact(telaviva::buildSettingsPayload(on));
+    const std::string offJson = compact(telaviva::buildSettingsPayload(off));
+    CHECK(onJson.find(R"("infrared_presence":true)") != std::string::npos);
+    CHECK(offJson.find(R"("infrared_presence":false)") != std::string::npos);
+
+    // Replacing the one value in the on payload must give exactly the off payload.
+    std::string expected = onJson;
+    const std::string from = R"("infrared_presence":true)";
+    const std::size_t pos = expected.find(from);
+    CHECK(pos != std::string::npos);
+    if (pos != std::string::npos) {
+        expected.replace(pos, from.size(), R"("infrared_presence":false)");
+    }
+    CHECK_EQ(offJson, expected);
 }
 
 // The update-check preferences are not core settings, so their keys must never appear in update_settings.

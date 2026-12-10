@@ -40,6 +40,8 @@ private struct CoreBridgeTests {
         cameraRetryDelaySnapshotDecodes()
         lockOnAbsenceSettingsRoundTrip()
         lockOnAbsenceSettingsDefaults()
+        infraredPresenceSettingRoundTrip()
+        infraredPresenceSettingDefault()
         lockSnapshotDecodes()
         sessionReportFollowsEitherOption()
         lockResultCommandShape()
@@ -794,6 +796,31 @@ private struct CoreBridgeTests {
                "a snapshot without the lock settings decodes with them absent")
         expect((absent.json["lock_on_absence"] as? Bool) == false && (absent.json["lock_delay_s"] as? Double) == 5,
                "absent lock settings are emitted as the defaults of false and 5 seconds")
+    }
+
+    /// The infrared presence setting decodes true and false from a snapshot that carries it, and re-encodes unchanged.
+    private static func infraredPresenceSettingRoundTrip() {
+        for stored in [true, false] {
+            let decoded = decodeSettings(["infrared_presence": stored])
+            expect(decoded.infrared_presence == stored,
+                   "infrared_presence decodes \(stored) from a snapshot that carries it")
+            expect((decoded.json["infrared_presence"] as? Bool) == stored,
+                   "infrared_presence is emitted as \(stored) when stored")
+            let emitted = try! JSONSerialization.data(withJSONObject: decoded.json)
+            let again = try! JSONDecoder().decode(CoreSettings.self, from: emitted)
+            expect(again.infrared_presence == stored,
+                   "the emitted infrared_presence decodes back to \(stored)")
+        }
+    }
+
+    /// A payload without infrared_presence decodes it as nil, and every save emits the default of true.
+    private static func infraredPresenceSettingDefault() {
+        let absent = decodeSettings([:])
+        expect(absent.infrared_presence == nil, "a snapshot without infrared_presence decodes with it absent")
+        expect((absent.json["infrared_presence"] as? Bool) == true,
+               "an absent infrared_presence is emitted as the default of true")
+        expect((CoreSettings().json["infrared_presence"] as? Bool) == true,
+               "a fresh settings value emits infrared_presence as true")
     }
 
     /// The lock block decodes its fields when present, reads a null token as nil, and is nil when absent.

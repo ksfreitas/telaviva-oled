@@ -4,7 +4,8 @@ use std::{ffi::CString, path::PathBuf};
 use telaviva_inference::{
     tv_inference_assess_light_bgra, tv_inference_coreml_available, tv_inference_create,
     tv_inference_create_with_provider, tv_inference_destroy, tv_inference_detect_bgra,
-    tv_inference_selected_provider, TvInferenceHandle, TvInferenceResult,
+    tv_inference_detect_gray8, tv_inference_selected_provider, TvInferenceHandle,
+    TvInferenceResult,
 };
 
 #[test]
@@ -165,4 +166,114 @@ fn bundled_runtime_executes_pinned_face_model_on_cpu_windows() {
         0
     );
     unsafe { tv_inference_destroy(candidate) };
+}
+
+#[test]
+fn bundled_runtime_executes_pinned_face_model_on_cpu_gray8_windows() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let runtime_path = root.join("tools/inference/runtime/windows-x64-directml/onnxruntime.dll");
+    // The runtime is fetched locally and is not part of a clean checkout, so skip.
+    if !runtime_path.is_file() {
+        eprintln!(
+            "skipping: ONNX Runtime has not been fetched at {}",
+            runtime_path.display()
+        );
+        eprintln!(
+            "run tools/inference/fetch-windows-runtime.ps1 -Variant directml to enable bundled_runtime_executes_pinned_face_model_on_cpu_gray8_windows"
+        );
+        return;
+    }
+    let runtime = CString::new(runtime_path.to_string_lossy().as_bytes()).unwrap();
+    let model = CString::new(
+        root.join("assets/model/face_detection_retinaface_mb025.onnx")
+            .to_string_lossy()
+            .as_bytes(),
+    )
+    .unwrap();
+    let mut handle: *mut TvInferenceHandle = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { tv_inference_create(runtime.as_ptr(), model.as_ptr(), &mut handle) },
+        0
+    );
+    assert!(!handle.is_null());
+    let mut result = TvInferenceResult {
+        status: -99,
+        confidence: -1.0,
+    };
+
+    // An all-zero Gray8 frame is too dark: the model is not run and the status is UNUSABLE (4).
+    let zero = vec![0_u8; 320 * 320];
+    let status = unsafe {
+        tv_inference_detect_gray8(
+            handle,
+            zero.as_ptr(),
+            zero.len(),
+            320,
+            320,
+            320,
+            &mut result,
+        )
+    };
+    assert_eq!(status, 4);
+    assert_eq!(result.status, 4);
+    println!(
+        "Gray8 zero: status={}, confidence={:.4}",
+        result.status, result.confidence
+    );
+
+    // A uniform mid-gray frame is sufficiently lit and contains no face: ABSENT (0).
+    let flat = vec![128_u8; 320 * 320];
+    let status = unsafe {
+        tv_inference_detect_gray8(
+            handle,
+            flat.as_ptr(),
+            flat.len(),
+            320,
+            320,
+            320,
+            &mut result,
+        )
+    };
+    assert_eq!(status, 0);
+    assert_eq!(result.status, 0);
+    println!(
+        "Gray8 flat: status={}, confidence={:.4}",
+        result.status, result.confidence
+    );
+
+    // The same portrait as the BGRA case, converted to Gray8 with BT.709 luma
+    // (Y = 0.2126 R + 0.7152 G + 0.0722 B, rounded).
+    let ppm = std::fs::read(root.join("crates/telaviva-inference/tests/fixtures/cc0-face.ppm"))
+        .expect("CC0 face fixture is readable");
+    assert!(ppm.starts_with(b"P6\n320 320\n255\n"));
+    let rgb = &ppm[b"P6\n320 320\n255\n".len()..];
+    assert_eq!(rgb.len(), 320 * 320 * 3);
+    let face: Vec<u8> = rgb
+        .chunks_exact(3)
+        .map(|pixel| {
+            let luma = 0.2126 * f64::from(pixel[0])
+                + 0.7152 * f64::from(pixel[1])
+                + 0.0722 * f64::from(pixel[2]);
+            luma.round() as u8
+        })
+        .collect();
+    assert_eq!(face.len(), 320 * 320);
+    let status = unsafe {
+        tv_inference_detect_gray8(
+            handle,
+            face.as_ptr(),
+            face.len(),
+            320,
+            320,
+            320,
+            &mut result,
+        )
+    };
+    assert_eq!(status, 1);
+    assert_eq!(result.status, 1);
+    println!(
+        "Gray8 face: status={}, confidence={:.4}",
+        result.status, result.confidence
+    );
+    unsafe { tv_inference_destroy(handle) };
 }

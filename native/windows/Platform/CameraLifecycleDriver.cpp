@@ -1,6 +1,7 @@
 #include "CameraLifecycleDriver.h"
 
 #include "CameraSelection.h"
+#include "CameraSensor.h"
 #include "CameraStatus.h"
 
 #include <algorithm>
@@ -25,6 +26,9 @@ constexpr std::chrono::milliseconds kSettle{5000};
 constexpr std::chrono::milliseconds kDetectorIdle{30000};
 // Retained capture rate from contracts.md. Single-frame sessions pass 0 and keep the device rate.
 constexpr double kRetainedFps = 2.0;
+// An unusable infrared frame inside this many seconds after the open is ignored: the illuminator may still be
+// settling. The session stays open until a usable frame arrives or the acquisition window ends at open + 5 s.
+constexpr double kInfraredUnusableGraceSeconds = 3.0;
 
 // Work decided under the mutex and carried out after it is released. Cancel, close and open
 // can re-enter the driver (a failed open reports through onFailure), so they never run locked.
@@ -34,6 +38,7 @@ struct Effects {
     bool releaseDetector = false;
     std::optional<std::string> openId;
     double openFps = 0.0;
+    CameraSensor openSensor = CameraSensor::Color;
 };
 
 void retire(TimerId& id, Effects& fx)
@@ -106,12 +111,14 @@ std::string generationEvent(uint64_t generation)
 }
 
 std::string reconcileEvent(const std::string& mode, const std::string& captureMode, uint64_t generation,
-                           const std::string& cameraIds, bool alwaysOn)
+                           const std::string& cameraIds, bool alwaysOn, CameraSensor sensor)
 {
     const std::string cameraField = cameraIds.empty() ? std::string("null") : jsonQuote(cameraIds);
+    // Color is the default, so only an infrared session names its sensor.
+    const std::string sensorField = sensor == CameraSensor::Infrared ? ",\"sensor\":\"infrared\"" : std::string();
     return "{\"type\":\"reconcile\",\"mode\":" + jsonQuote(mode) + ",\"capture_mode\":" + jsonQuote(captureMode) +
            ",\"generation\":" + std::to_string(generation) + ",\"camera_id\":" + cameraField +
-           ",\"always_on\":" + (alwaysOn ? "true" : "false") + "}";
+           ",\"always_on\":" + (alwaysOn ? "true" : "false") + sensorField + "}";
 }
 
 const char* statusName(AnalysisStatus status)
@@ -125,6 +132,8 @@ const char* statusName(AnalysisStatus status)
         return "insufficient_light";
     case AnalysisStatus::UsableLight:
         return "usable_light";
+    case AnalysisStatus::Unusable:
+        return "unusable";
     case AnalysisStatus::Error:
         break;
     }
@@ -150,18 +159,24 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         Effects fx;
         const bool policyChanged = snapshot.camera.generation != generation_ || snapshot.camera.mode != mode_ ||
                                    snapshot.camera.captureMode != captureMode_;
+        // A sensor that differs from the open or opening session's restarts it at once, so the core can flip the
+        // sensor before the first color frame. It counts once: the snapshot must also differ from the previous
+        // snapshot's sensor, so a session that stays on color for lack of a partner is not restarted by later snapshots.
+        const bool sensorChanged =
+            sampling_ && snapshot.camera.sensor != sessionSensor_ && snapshot.camera.sensor != sensor_;
         selectedCameraId_ = snapshot.settings.selected_camera_id;
         cameraHistory_ = snapshot.settings.camera_history;
         alwaysOn_ = snapshot.settings.always_on_camera;
         const std::string cameraIds = lifecycleCameraIdList({}, selectedCameraId_);
         const std::string reply = lifecycle_.step(reconcileEvent(snapshot.camera.mode, snapshot.camera.captureMode,
-                                                                 snapshot.camera.generation, cameraIds, alwaysOn_));
+                                                                 snapshot.camera.generation, cameraIds, alwaysOn_,
+                                                                 snapshot.camera.sensor));
         // A rejected reconcile leaves the lifecycle unchanged, so stopping is the safe answer.
         const bool stop = reply.empty() || rawField(reply, "value") == "true";
 
         // The lifecycle decides whether the open camera stops. Without a stop, a policy change
-        // still drops the pending timers.
-        if (stop) {
+        // still drops the pending timers. A sensor change stops the session as well.
+        if (stop || sensorChanged) {
             stopCapture(fx);
         } else if (policyChanged) {
             cancelPolicyTimers(fx);
@@ -169,6 +184,7 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         mode_ = snapshot.camera.mode;
         captureMode_ = snapshot.camera.captureMode;
         generation_ = snapshot.camera.generation;
+        sensor_ = snapshot.camera.sensor;
         armDetectorRelease(fx);
         // The core owns the retry schedule; the driver only obeys it. Same-generation snapshots keep the timer.
         if (policyChanged || !snapshot.camera.retryInMs) {
@@ -181,7 +197,9 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         if (!eligible()) {
             stopCapture(fx);
         } else if (sampleTimer_ == kInvalidTimerId && (continuous() ? !inferenceRequested_ : !sampling_)) {
-            scheduleSample(millisFrom(snapshot.camera.nextSampleInMs.value_or(0.0)));
+            // After a sensor change the next sample is due at once, not after the snapshot's interval.
+            scheduleSample(sensorChanged ? std::chrono::milliseconds(0)
+                                         : millisFrom(snapshot.camera.nextSampleInMs.value_or(0.0)));
         }
         lock.unlock();
         flush(fx);
@@ -264,6 +282,12 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
             return;
         }
         const uint64_t session = session_;
+        const bool infrared = frame.sensor == CameraSensor::Infrared;
+        if (infrared && frame.steadySeconds < sessionOpenedAt_ + kInfraredWarmupSeconds) {
+            // Warm-up: the frame is dropped before the lifecycle sees it. No acquired_frame or frame event is
+            // sent, nothing is submitted, and the acquisition watchdog keeps running.
+            return;
+        }
         if (!receivedFirstFrame_) {
             receivedFirstFrame_ = true;
             lifecycle_.step(plainEvent("acquired_frame"));
@@ -283,7 +307,11 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         if (decision != "assess_light" && decision != "assess_presence") {
             // assessment_expired: the post-settle deadline passed, so the frame is not analysed.
             stopCapture(fx);
-            if (decision == "assessment_expired") {
+            if (infrared) {
+                // Infrared has no settle, so an expired deadline is unusable, as for the acquisition deadline.
+                reportInfraredLocked(decision == "assessment_expired" ? InfraredStatus::Unusable
+                                                                      : InfraredStatus::Error);
+            } else if (decision == "assessment_expired") {
                 reportLocked("unavailable", "busy");
             } else {
                 reportLocked("unavailable", "error");
@@ -311,7 +339,24 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         }
         Effects end;
         bool keep = keepOpen;
-        if (analysis.status == AnalysisStatus::Error) {
+        if (infrared) {
+            // Only present and absent are infrared presence results. Anything else is a non-result: it
+            // reports infrared_status, closes the session and leaves presence and the camera status alone.
+            if (analysis.status == AnalysisStatus::Present || analysis.status == AnalysisStatus::Absent) {
+                reportLocked(statusName(analysis.status), nullptr, CameraSensor::Infrared);
+            } else if (analysis.status == AnalysisStatus::Unusable &&
+                       frame.steadySeconds < sessionOpenedAt_ + kInfraredUnusableGraceSeconds) {
+                // An unusable frame early in the open is ignored: nothing is submitted and the session stays open for
+                // the next frame. The acquisition window is armed again, so the session still ends at open + 5 s.
+                keep = true;
+                rearmInfraredAcquisition(end);
+            } else {
+                keep = false;
+                reportInfraredLocked(analysis.status == AnalysisStatus::Unusable ? InfraredStatus::Unusable
+                                                                                 : InfraredStatus::Error);
+            }
+        } else if (analysis.status == AnalysisStatus::Error || analysis.status == AnalysisStatus::Unusable) {
+            // Unusable comes only from infrared frames, so a color frame that reports it is a color error.
             reportLocked("unavailable", "error");
         } else if (!light && analysis.status == AnalysisStatus::InsufficientLight &&
                    captureMode_ == "single_frame" && startDarkSettle(end)) {
@@ -335,7 +380,13 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         }
         Effects fx;
         stopCapture(fx);
-        reportLocked("unavailable", cameraStatusString(classifyCameraFailure(failure)));
+        if (failure.sensor == CameraSensor::Infrared) {
+            // An infrared failure is a non-result: it never changes the camera status or the color retry.
+            // The backend reports it here once, even when open() also returned false.
+            reportInfraredLocked(classifyInfraredFailure(failure));
+        } else {
+            reportLocked("unavailable", cameraStatusString(classifyCameraFailure(failure)));
+        }
         lock.unlock();
         flush(fx);
     }
@@ -360,6 +411,12 @@ private:
     std::vector<std::string> cameraHistory_;  // settings.camera_history, most recent first.
     bool lidClosed_ = false;  // The lid is closed; built-in cameras are not used (FR-020).
     bool sampling_ = false;  // The camera is open for the current session.
+    CameraSensor sensor_ = CameraSensor::Color;  // The sensor the snapshot asks for the next sample.
+    CameraSensor sessionSensor_ = CameraSensor::Color;  // The sensor the open session was started on.
+    double sessionOpenedAt_ = 0.0;  // Steady seconds of the latest open; the infrared warm-up counts from it.
+    bool infraredReported_ = false;  // A capability report has been sent since the driver started.
+    std::string infraredReportedStatus_;  // The value of the last capability report: available or none.
+    uint64_t infraredReportedGeneration_ = 0;  // The generation of the last capability report.
     uint64_t session_ = 0;
     std::string activeCameraId_;
     bool inferenceRequested_ = false;
@@ -417,12 +474,13 @@ private:
             analyzer_.releaseIdle();
         }
         if (fx.openId) {
-            camera_.open(*fx.openId, fx.openFps, *this);
+            camera_.open(*fx.openId, fx.openFps, fx.openSensor, *this);
         }
     }
 
     // Under the mutex. Sends the result only when the lifecycle accepts the sample's generation.
-    void reportLocked(const char* status, const char* cameraStatus)
+    // The sensor is named only for infrared, so color observations keep their wire form.
+    void reportLocked(const char* status, const char* cameraStatus, CameraSensor sensor = CameraSensor::Color)
     {
         const std::string reply = lifecycle_.step(generationEvent(sampleGeneration_));
         if (rawField(reply, "value") != "true") {
@@ -433,7 +491,32 @@ private:
         if (cameraStatus != nullptr) {
             field = cameraStatus;
         }
-        submitter_.submit(buildPresenceObservation(status, clock_.epochMillis(), sampleGeneration_, field));
+        submitter_.submit(buildPresenceObservation(status, clock_.epochMillis(), sampleGeneration_, field, sensor));
+    }
+
+    // Under the mutex. Reports one infrared attempt as infrared_status. It is a non-result: presence, the
+    // camera status and the camera retry are left alone. Sent only when the lifecycle accepts the sample's generation.
+    void reportInfraredLocked(InfraredStatus status)
+    {
+        const std::string reply = lifecycle_.step(generationEvent(sampleGeneration_));
+        if (rawField(reply, "value") != "true") {
+            return;
+        }
+        submitter_.submit(buildInfraredStatus(infraredStatusName(status), clock_.epochMillis(), sampleGeneration_));
+    }
+
+    // Under the mutex. Reports whether the selected camera has an infrared partner: once per generation, and
+    // again when the value changes. It is not a sample result, so the lifecycle generation check does not apply.
+    void reportInfraredCapability(const CameraInfo& camera)
+    {
+        const std::string status = camera.hasInfraredPartner ? "available" : "none";
+        if (infraredReported_ && infraredReportedGeneration_ == generation_ && infraredReportedStatus_ == status) {
+            return;
+        }
+        infraredReported_ = true;
+        infraredReportedGeneration_ = generation_;
+        infraredReportedStatus_ = status;
+        submitter_.submit(buildInfraredStatus(status, clock_.epochMillis(), generation_));
     }
 
     // Under the mutex. Sends unknown only when busy or unavailable was the last status reported.
@@ -576,9 +659,14 @@ private:
             reportLocked("unavailable", "unavailable");
             return;
         }
+        reportInfraredCapability(*choice.effective);
         sampling_ = true;
         ++session_;
         activeCameraId_ = choice.effective->id;
+        // Infrared only when the snapshot asks for it and the camera chosen for this session has an infrared partner.
+        const bool infraredSession = sensor_ == CameraSensor::Infrared && choice.effective->hasInfraredPartner;
+        sessionSensor_ = infraredSession ? CameraSensor::Infrared : CameraSensor::Color;
+        sessionOpenedAt_ = clock_.steadySeconds();
         receivedFirstFrame_ = false;
         if (continuous()) {
             inferenceRequested_ = true;
@@ -587,9 +675,10 @@ private:
         armCaptureTimeout(std::nullopt, fx);
         fx.openId = activeCameraId_;
         fx.openFps = continuous() ? kRetainedFps : 0.0;
+        fx.openSensor = sessionSensor_;
     }
 
-    void armCaptureTimeout(std::optional<uint64_t> token, Effects& fx)
+    void armCaptureTimeout(std::optional<uint64_t> token, Effects& fx, std::chrono::milliseconds delay = kWatchdog)
     {
         retire(timeoutTimer_, fx);
         timeoutToken_ = token;
@@ -597,10 +686,26 @@ private:
         const uint64_t epoch = timeoutEpoch_;
         const uint64_t session = session_;
         const uint64_t generation = generation_;
-        timeoutTimer_ = scheduler_.scheduleOnce(kWatchdog, toleranceFor(kWatchdog),
-                                                [this, epoch, session, generation, token] {
-                                                    onCaptureTimeout(epoch, session, generation, token);
-                                                });
+        timeoutTimer_ = scheduler_.scheduleOnce(delay, toleranceFor(delay), [this, epoch, session, generation, token] {
+            onCaptureTimeout(epoch, session, generation, token);
+        });
+    }
+
+    // Under the mutex. Re-arms the acquisition window of the open session after an ignored unusable infrared frame.
+    // The window still runs from the open, so the lifecycle deadline and the watchdog both end at open + 5 s. The
+    // open time itself is not changed.
+    void rearmInfraredAcquisition(Effects& fx)
+    {
+        // No usable frame has arrived yet, so the watchdog must still find the first frame pending.
+        receivedFirstFrame_ = false;
+        if (continuous()) {
+            // The check is still pending, so the frames that follow are analysed as its result.
+            inferenceRequested_ = true;
+        }
+        lifecycle_.step(timedEvent("begin_acquisition", sessionOpenedAt_));
+        const double leftMs =
+            (sessionOpenedAt_ - clock_.steadySeconds()) * 1000.0 + static_cast<double>(kWatchdog.count());
+        armCaptureTimeout(std::nullopt, fx, millisFrom(leftMs));
     }
 
     void onCaptureTimeout(uint64_t epoch, uint64_t session, uint64_t generation, std::optional<uint64_t> token)
@@ -625,7 +730,16 @@ private:
             }
         }
         stopCapture(fx);
-        reportLocked("unavailable", "busy");
+        if (sessionSensor_ == CameraSensor::Infrared) {
+            // No illuminated frame before the deadline is an unusable infrared result, never a camera busy.
+            CameraFailure deadline;
+            deadline.sensor = CameraSensor::Infrared;
+            deadline.deadlineExceeded = true;
+            deadline.noIlluminatedFrame = true;
+            reportInfraredLocked(classifyInfraredFailure(deadline));
+        } else {
+            reportLocked("unavailable", "busy");
+        }
         lock.unlock();
         flush(fx);
     }

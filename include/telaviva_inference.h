@@ -20,6 +20,7 @@ enum {
     TV_INFERENCE_PRESENT = 1,
     TV_INFERENCE_INSUFFICIENT_LIGHT = 2,
     TV_INFERENCE_UNAVAILABLE = 3,
+    TV_INFERENCE_UNUSABLE = 4,
     TV_INFERENCE_ERROR_INVALID_ARGUMENT = -1,
     TV_INFERENCE_ERROR_RUNTIME = -2,
     TV_INFERENCE_ERROR_MODEL = -3,
@@ -77,6 +78,20 @@ int32_t tv_inference_detect_bgra(TvInferenceHandle *handle,
                                  uint32_t height,
                                  size_t stride,
                                  TvInferenceResult *out_result);
+
+/* Input is a top-down single-channel 8-bit (gray8) frame with stride >= width. Returns the
+ * result status: 0 absent, 1 present, 4 unusable; negative values are errors (-1 invalid
+ * argument, -2 runtime, -3 model, -4 panic). Never returns 2 (insufficient light) or 3
+ * (unavailable); only the create functions return 3. Status 4 is returned when the frame is
+ * too dark or too saturated, and the model is not run. out_result->status mirrors the return
+ * value. No frame data is retained or logged. */
+int32_t tv_inference_detect_gray8(TvInferenceHandle *handle,
+                                  const uint8_t *bytes,
+                                  size_t len,
+                                  uint32_t width,
+                                  uint32_t height,
+                                  size_t stride,
+                                  TvInferenceResult *out_result);
 
 /* Quality-only sample for low-light recovery. Does not create or run an inference session.
  * Returns 0 when sufficiently illuminated, 2 when insufficient, or a negative error. */

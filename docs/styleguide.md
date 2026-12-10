@@ -101,9 +101,9 @@ A status line is a dot followed by text, drawn by `StatusLabel`. The text is alw
 
 | Kind | Dot | Use when |
 | --- | --- | --- |
-| Positive | `#5EC8F2`, 8 pt (`StatusKind.ok`) | Something is confirmed: a face is detected, keep awake or keyboard routing is in use, a permission is granted, the app is up to date or an update is available, a monitor is calibrated, the inference device is in use |
-| Neutral | Secondary text color | The other states of the same line, for example no face detected, keep awake off, not granted, not calibrated or no release published |
-| Warning | System orange (`StatusKind.warning`) | The feature still works, but the user should look: a rate-limited update check, a monitor whose identity is not stable, or a chosen inference device that failed and fell back to the CPU, which shows the In use line in orange. The notices on the Advanced page keep their orange triangle. |
+| Positive | `#5EC8F2`, 8 pt (`StatusKind.ok`) | Something is confirmed: a face is detected, keep awake or keyboard routing is in use, a permission is granted, the app is up to date or an update is available, a monitor is calibrated, the inference device is in use, the infrared sensor is in use |
+| Neutral | Secondary text color | The other states of the same line, for example no face detected, keep awake off, not granted, not calibrated, no release published, or the infrared sensor is ready |
+| Warning | System orange (`StatusKind.warning`) | The feature still works, but the user should look: a rate-limited update check, a monitor whose identity is not stable, or a chosen inference device that failed and fell back to the CPU, which shows the In use line in orange. The notices on the Advanced page keep their orange triangle. An infrared sensor that cannot be used (unusable images, blocked by privacy settings, in use or reserved by Windows Hello, not supported, or error) also shows in orange, because color is used instead. |
 | Error | System red (`StatusKind.error`) | A requested action failed; the text says what failed: a failed update check, or a rejected DDC write, shown under the popup slider |
 
 Positive replaces the green checkmark and `xmark` symbols used before. The camera dot in the popup header and on the Advanced page is positive only while the camera reports a face (`camera.presence` is `present`, through `AppText.cameraReportsFace`). Every other camera state is neutral, and the text beside the dot always shows the full camera state.
@@ -135,6 +135,26 @@ The menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape 
   - Automatic brightness: the follow switch with its help and, when unavailable, the reason. "External monitors" lists each monitor with its follow status line (Calibrated, Not calibrated and so on). A monitor that can be calibrated also shows its calibration points, with Calibrate and Remove, and an add row with a stepper row in percent. Calibration runs in a sheet with a slider.
   - Advanced: "Camera" (the camera picker, the camera status line, the Keep camera on switch with its help and warning, and the camera help) and "Inference device" (the device picker, its help, the In use or not-decided line, and the notice when the chosen device is unavailable or failed).
   - About: a centered identity block (the 96 pt app icon, the name in 22 pt bold, the version and the copyright line); "Updates" (a switch, "Check for updates automatically", as its first row, with its help as a caption under it; then a status line, "Last checked: {0}", "Check now" and, when an update is available, "Open release page"); and "About" (the rows "Third-party components" with "Licenses…", which opens a sheet with the notices, and "Project site" with "Open").
+
+- **Windows infrared rows (Windows only).** When the camera has an infrared sensor, General shows two rows under the camera status line. macOS shows neither (see the platform mapping).
+  - A switch row, **Use the infrared sensor**, with its help as a caption under the switch: "When the camera has an infrared sensor, presence works in the dark. Its light may glow." The switch is shown only after the camera has been checked once with presence protection on, because that first sample is how the app learns the camera has an infrared sensor. Once known, it is shown whenever the camera has one, also while the setting is off.
+  - A status line with a status dot, under the switch. It is hidden when the camera has no infrared sensor or the setting is off. Positive (`StatusKind.ok`) while the infrared sensor is in use; neutral while it is ready (the infrared sensor will be used for the next check, and color is not used); Warning (`StatusKind.warning`) for each failure: images unusable, blocked by privacy settings, in use or reserved by Windows Hello, not supported, and error. Each failure line also says that color is used. Color is used for presence only in these failure states, until the retry.
+  - The flyout camera line and the General status line end with the suffix "(infrared)" when the infrared sensor produced the current present or absent result, a face or an empty scene, as in "Camera: functioning (infrared)" (pt-BR "Câmera: funcionando (infravermelho)"). The code adds the parentheses around the resource value `infrared` (pt-BR `infravermelho`).
+
+Copy pairs for these rows and the suffix, with their keys in `Resources.resw`:
+
+| Key | en-US | pt-BR |
+| --- | --- | --- |
+| `infrared.toggle` | Use the infrared sensor | Usar o sensor infravermelho |
+| `infrared.help` | When the camera has an infrared sensor, presence works in the dark. Its light may glow. | Quando a câmera tem um sensor infravermelho, a presença funciona no escuro. A luz dele pode brilhar. |
+| `infraredStatus.ready` | Infrared sensor ready | Sensor infravermelho pronto |
+| `infraredStatus.active` | Infrared sensor in use | Sensor infravermelho em uso |
+| `infraredStatus.unusable` | Infrared images unusable, using color | Imagens infravermelhas inutilizáveis, usando cores |
+| `infraredStatus.permission` | Infrared sensor blocked by privacy settings, using color | Sensor infravermelho bloqueado pelas configurações de privacidade, usando cores |
+| `infraredStatus.busy` | Infrared sensor in use or reserved by Windows Hello, using color | Sensor infravermelho em uso ou reservado pelo Windows Hello, usando cores |
+| `infraredStatus.unsupported` | Infrared sensor not supported, using color | Sensor infravermelho não suportado, usando cores |
+| `infraredStatus.error` | Infrared sensor error, using color | Erro no sensor infravermelho, usando cores |
+| `cameraSensor.infrared` (suffix; the code adds the parentheses) | `infrared` | `infravermelho` |
 
 ## On-screen indicator anatomy
 
@@ -219,6 +239,7 @@ The macOS column names the Swift types. The Windows column names the WinUI 3 typ
 | Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Implemented: `ThirdPartyNoticesDialog`, a `ContentDialog` 600 DIP wide with a read-only Consolas 11 `RichEditBox`, a find row with Previous and Next, Close as the default button, and Ctrl+F to focus the find field |
 | On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Implemented: `OsdWindow`, a WinUI window with extra Win32 styles (tool window, no activation, topmost, click-through) and acrylic, and `OsdController` (`Host/OsdWindow.cpp`, `Host/OsdController.cpp`); its hand, UI and hardware checks are pending |
 | Indicator segment bar | `OsdSegmentBar` in `OsdPanel.swift` | Not used on Windows: the Windows indicator has a display-only `Slider` and no segment bar (`Host/OsdWindow.cpp`) |
+| Windows infrared rows (switch and status line) on Settings > General | Not applicable: Windows only. macOS keeps color-only detection and shows nothing new | Implemented: a switch row (`makeSwitch` in `MakeSettingRow`) and a status line (`MakeStatusLine`, updated by `UpdateStatusLine`) under the camera status line in `GeneralPage.xaml.cpp`, with the copy pairs above |
 
 ## How to add or change a screen
 

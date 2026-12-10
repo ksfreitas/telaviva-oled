@@ -48,6 +48,8 @@ namespace winrt::TelaViva::implementation
         void syncCameras(const std::optional<std::string>& selected);
         void fillCameraBox(const std::optional<std::string>& selected);
         void updateCameraStatus(const telaviva::Snapshot& snapshot);
+        // Shows or hides the infrared switch row and sets the infrared status line from the snapshot.
+        void updateInfrared(const telaviva::Snapshot& snapshot);
         void buildMonitorRows(const telaviva::Snapshot& snapshot);
         // Adds one protection brightness row, named after its display; the caller looks up the stored value.
         void addTargetRow(const std::string& id, const winrt::hstring& name, double stored, bool brightnessSupported);
@@ -98,6 +100,9 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::FrameworkElement cameraStatus_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar cameraInfoBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::HyperlinkButton cameraLink_{ nullptr };
+        // Infrared switch row under the camera picker, shown only while the camera has an infrared source, and its status line.
+        winrt::Microsoft::UI::Xaml::FrameworkElement infraredRow_{ nullptr };
+        winrt::Microsoft::UI::Xaml::FrameworkElement infraredStatus_{ nullptr };
         // Keep-awake status line under its switch, and the timer that refreshes it while the switch is on.
         winrt::Microsoft::UI::Xaml::FrameworkElement keepAwakeStatus_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer keepAwakeTimer_{ nullptr };

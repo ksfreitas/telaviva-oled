@@ -20,10 +20,18 @@ public:
 
     // Blocks on WinRT async calls, so it must run off the UI thread.
     std::vector<CameraInfo> enumerate() override;
-    // Blocks on WinRT async calls. A second open replaces the open session.
-    bool open(const std::string& cameraId, double targetFps, ICameraBackendCallbacks& callbacks) override;
+    // Blocks on WinRT async calls. A second open replaces the open session. With CameraSensor::Infrared, cameraId
+    // is the color camera and its paired infrared source (findInfraredPartner) is the one opened.
+    // A close() that arrives while open() is still starting ends the new session before open() returns. open() then
+    // returns false and reports no failure through onFailure, because a requested close is not an error.
+    bool open(const std::string& cameraId, double targetFps, CameraSensor sensor,
+              ICameraBackendCallbacks& callbacks) override;
     void close() override;
     bool isOpen() const override;
+
+    // Frame source groups as the infrared pairing rules see them, one record per group, built with the same reader and
+    // device-fact cache as enumerate(). Diagnostic; the infrared probe uses it. Blocks on WinRT async calls.
+    std::vector<CameraGroupRecord> groupRecords() const;
 
 private:
     struct Impl;

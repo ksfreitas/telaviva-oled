@@ -83,6 +83,11 @@ const NMS_IOU_THRESHOLD: f32 = 0.3;
 const RETINAFACE_CONFIDENCE_THRESHOLD: f32 = 0.5;
 const RETINAFACE_NMS_IOU_THRESHOLD: f32 = 0.4;
 const MIN_MEAN_LUMA: f32 = 18.0;
+// Infrared usability gate for Gray8 frames. Provisional until the Phase 0 spike tunes them.
+const IR_MIN_MEAN: f32 = 12.0;
+const IR_MAX_SATURATED_FRACTION: f32 = 0.30;
+// Gray8 samples at or above this level count as saturated.
+const IR_SATURATION_LEVEL: u8 = 250;
 const MAX_DIMENSION: u32 = 8192;
 const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
 
@@ -104,6 +109,7 @@ const ABSENT: i32 = 0;
 const PRESENT: i32 = 1;
 const INSUFFICIENT_LIGHT: i32 = 2;
 const UNAVAILABLE: i32 = 3;
+const UNUSABLE: i32 = 4;
 const SUCCESS: i32 = 0;
 const INVALID_ARGUMENT: i32 = -1;
 const RUNTIME_ERROR: i32 = -2;
@@ -570,6 +576,113 @@ pub unsafe extern "C" fn tv_inference_detect_bgra(
     status
 }
 
+/// Assesses an owned Gray8 infrared frame and runs the pinned detector unless the frame is
+/// unusable. Returns PRESENT or ABSENT, UNUSABLE when the frame is too dark or too saturated (the
+/// model is not run, confidence is 0), or a negative error. `out_result->status` mirrors the
+/// return value.
+///
+/// # Safety
+/// `handle` must be a live handle from `tv_inference_create`; `bytes` must address `len`
+/// readable bytes; `out_result` must point to a writable result. The caller must not
+/// destroy the handle during this call.
+#[no_mangle]
+pub unsafe extern "C" fn tv_inference_detect_gray8(
+    handle: *mut TvInferenceHandle,
+    bytes: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+    out_result: *mut TvInferenceResult,
+) -> i32 {
+    let status = catch_unwind(AssertUnwindSafe(|| unsafe {
+        if handle.is_null() || bytes.is_null() || out_result.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        *out_result = TvInferenceResult {
+            status: RUNTIME_ERROR,
+            confidence: 0.0,
+        };
+        let required = match validate_gray8(len, width, height, stride) {
+            Some(value) => value,
+            None => {
+                (*out_result).status = INVALID_ARGUMENT;
+                return INVALID_ARGUMENT;
+            }
+        };
+        let pixels = slice::from_raw_parts(bytes, required);
+        // The usability check runs before the session lock, so an unusable frame never waits
+        // for a detection running on another thread.
+        if !infrared_usability(pixels, width as usize, height as usize, stride) {
+            *out_result = TvInferenceResult {
+                status: UNUSABLE,
+                confidence: 0.0,
+            };
+            return UNUSABLE;
+        }
+        let session = &*handle;
+        let spec = session.spec;
+        let session = match session.session.lock() {
+            Ok(session) => session,
+            Err(_) => return RUNTIME_ERROR,
+        };
+        // The gray value is replicated into B, G and R, and padding takes the model mean.
+        let mut tensor = match preprocess_gray8_with_pad(
+            pixels,
+            width as usize,
+            height as usize,
+            stride,
+            spec.mean_bgr,
+        ) {
+            Some(tensor) => tensor,
+            None => return INVALID_ARGUMENT,
+        };
+        // Models without a mean skip this pass, as in `tv_inference_detect_bgra`.
+        if spec.mean_bgr != [0.0; 3] {
+            subtract_mean(&mut tensor, spec.mean_bgr);
+        }
+        let input_name = match session.inputs.first() {
+            Some(input) => input.name.as_str(),
+            None => return MODEL_ERROR,
+        };
+        let inputs = match ort::inputs![input_name => tensor] {
+            Ok(inputs) => inputs,
+            Err(_) => return RUNTIME_ERROR,
+        };
+        let outputs = match session.run(inputs) {
+            Ok(outputs) => outputs,
+            Err(_) => return RUNTIME_ERROR,
+        };
+        let detections = match decode_outputs(&outputs, spec) {
+            Some(detections) => detections,
+            None => return MODEL_ERROR,
+        };
+        let confidence = detections
+            .iter()
+            .map(|detection| detection.score)
+            .fold(0.0_f32, f32::max);
+        let status = if confidence >= spec.confidence {
+            PRESENT
+        } else {
+            ABSENT
+        };
+        *out_result = TvInferenceResult { status, confidence };
+        status
+    }))
+    .unwrap_or(PANIC_ERROR);
+    // Keep the out parameter consistent with the return code on every error path,
+    // including a panic after the result was initialized.
+    if status < 0 && !out_result.is_null() {
+        unsafe {
+            *out_result = TvInferenceResult {
+                status,
+                confidence: 0.0,
+            };
+        }
+    }
+    status
+}
+
 /// Destroys a handle returned by `tv_inference_create`.
 ///
 /// # Safety
@@ -753,6 +866,22 @@ fn validate_frame(len: usize, width: u32, height: u32, stride: usize) -> Option<
     Some(required)
 }
 
+/// Validates a top-down 8-bit single-channel frame. Applies the same dimension, stride and size
+/// caps as `validate_frame`, with one byte per pixel. Returns the number of bytes addressed.
+fn validate_gray8(len: usize, width: u32, height: u32, stride: usize) -> Option<usize> {
+    if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
+        return None;
+    }
+    if stride < width as usize {
+        return None;
+    }
+    let required = stride.checked_mul(height as usize)?;
+    if required > MAX_FRAME_BYTES || len < required {
+        return None;
+    }
+    Some(required)
+}
+
 fn mean_luma(bgra: &[u8], width: usize, height: usize, stride: usize) -> f32 {
     let sample_x = width.div_ceil(64).max(1);
     let sample_y = height.div_ceil(64).max(1);
@@ -769,6 +898,32 @@ fn mean_luma(bgra: &[u8], width: usize, height: usize, stride: usize) -> f32 {
         }
     }
     (total / samples.max(1) as f64) as f32
+}
+
+/// Whether a Gray8 frame is usable for infrared detection. It is usable when the sampled mean is
+/// at least `IR_MIN_MEAN` and at most `IR_MAX_SATURATED_FRACTION` of the samples are at or above
+/// `IR_SATURATION_LEVEL`. Samples lie on the same grid as `mean_luma`. The caller validates the
+/// frame first.
+fn infrared_usability(gray: &[u8], width: usize, height: usize, stride: usize) -> bool {
+    let sample_x = width.div_ceil(64).max(1);
+    let sample_y = height.div_ceil(64).max(1);
+    let mut total = 0_u64;
+    let mut saturated = 0_u64;
+    let mut samples = 0_u64;
+    for y in (0..height).step_by(sample_y) {
+        for x in (0..width).step_by(sample_x) {
+            let value = gray[y * stride + x];
+            total += value as u64;
+            if value >= IR_SATURATION_LEVEL {
+                saturated += 1;
+            }
+            samples += 1;
+        }
+    }
+    let samples = samples.max(1);
+    let mean = (total as f64 / samples as f64) as f32;
+    let saturated_fraction = saturated as f32 / samples as f32;
+    mean >= IR_MIN_MEAN && saturated_fraction <= IR_MAX_SATURATED_FRACTION
 }
 
 /// Bilinear sample positions along one axis as (lower, upper, fraction), shared by rows and columns.
@@ -790,6 +945,32 @@ fn preprocess_bgra(bgra: &[u8], width: usize, height: usize, stride: usize) -> O
     preprocess_bgra_with_pad(bgra, width, height, stride, [0.0; 3])
 }
 
+/// Pixel layouts the detector accepts. Both feed the same letterbox, resize and model session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PixelLayout {
+    /// Four bytes per pixel, in B, G, R, A order.
+    Bgra8,
+    /// One byte per pixel, read for each of the B, G and R channels.
+    Gray8,
+}
+
+impl PixelLayout {
+    fn bytes_per_pixel(self) -> usize {
+        match self {
+            Self::Bgra8 => 4,
+            Self::Gray8 => 1,
+        }
+    }
+
+    /// Byte offset within a pixel of the B, G and R values.
+    fn channel_offsets(self) -> [usize; 3] {
+        match self {
+            Self::Bgra8 => [0, 1, 2],
+            Self::Gray8 => [0, 0, 0],
+        }
+    }
+}
+
 /// Letterboxes a BGRA frame into a 640x640 BGR NCHW tensor. The padding is filled with `pad_bgr`
 /// per channel, so passing the model mean leaves padding at zero after mean subtraction.
 fn preprocess_bgra_with_pad(
@@ -799,6 +980,33 @@ fn preprocess_bgra_with_pad(
     stride: usize,
     pad_bgr: [f32; 3],
 ) -> Option<Array4<f32>> {
+    preprocess_with_pad(bgra, PixelLayout::Bgra8, width, height, stride, pad_bgr)
+}
+
+/// Letterboxes a Gray8 frame into the same 640x640 BGR NCHW tensor, replicating the gray value
+/// into the B, G and R channels. Padding behaves as in `preprocess_bgra_with_pad`.
+fn preprocess_gray8_with_pad(
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    pad_bgr: [f32; 3],
+) -> Option<Array4<f32>> {
+    preprocess_with_pad(gray, PixelLayout::Gray8, width, height, stride, pad_bgr)
+}
+
+/// Letterboxes a frame of any `PixelLayout` into a 640x640 BGR NCHW tensor. One implementation
+/// serves both layouts; only the bytes per pixel and the B, G and R offsets differ.
+fn preprocess_with_pad(
+    pixels: &[u8],
+    layout: PixelLayout,
+    width: usize,
+    height: usize,
+    stride: usize,
+    pad_bgr: [f32; 3],
+) -> Option<Array4<f32>> {
+    let bytes_per_pixel = layout.bytes_per_pixel();
+    let channel_offsets = layout.channel_offsets();
     let scale = (INPUT as f32 / width as f32).min(INPUT as f32 / height as f32);
     let resized_w = ((width as f32 * scale).round() as usize).clamp(1, INPUT);
     let resized_h = ((height as f32 * scale).round() as usize).clamp(1, INPUT);
@@ -815,10 +1023,10 @@ fn preprocess_bgra_with_pad(
         // Identity letterbox: each output pixel is exactly one source pixel.
         for y in 0..height {
             for x in 0..width {
-                let src = y * stride + x * 4;
+                let src = y * stride + x * bytes_per_pixel;
                 let dst = (y + pad_y) * INPUT + x + pad_x;
-                for (channel, bgra_index) in [0, 1, 2].into_iter().enumerate() {
-                    data[channel * INPUT * INPUT + dst] = bgra[src + bgra_index] as f32;
+                for (channel, offset) in channel_offsets.into_iter().enumerate() {
+                    data[channel * INPUT * INPUT + dst] = pixels[src + offset] as f32;
                 }
             }
         }
@@ -828,11 +1036,11 @@ fn preprocess_bgra_with_pad(
         for (y, &(y0, y1, fy)) in rows.iter().enumerate() {
             for (x, &(x0, x1, fx)) in columns.iter().enumerate() {
                 let dst = (y + pad_y) * INPUT + x + pad_x;
-                for (channel, bgra_index) in [0, 1, 2].into_iter().enumerate() {
-                    let p00 = bgra[y0 * stride + x0 * 4 + bgra_index] as f32;
-                    let p01 = bgra[y0 * stride + x1 * 4 + bgra_index] as f32;
-                    let p10 = bgra[y1 * stride + x0 * 4 + bgra_index] as f32;
-                    let p11 = bgra[y1 * stride + x1 * 4 + bgra_index] as f32;
+                for (channel, offset) in channel_offsets.into_iter().enumerate() {
+                    let p00 = pixels[y0 * stride + x0 * bytes_per_pixel + offset] as f32;
+                    let p01 = pixels[y0 * stride + x1 * bytes_per_pixel + offset] as f32;
+                    let p10 = pixels[y1 * stride + x0 * bytes_per_pixel + offset] as f32;
+                    let p11 = pixels[y1 * stride + x1 * bytes_per_pixel + offset] as f32;
                     let top = p00 + (p01 - p00) * fx;
                     let bottom = p10 + (p11 - p10) * fx;
                     data[channel * INPUT * INPUT + dst] = top + (bottom - top) * fy;
@@ -1361,5 +1569,246 @@ mod tests {
         // Upper-case form of the pinned YuNet digest.
         let digest = "8F2383E4DD3CFBB4553EA8718107FC0423210DC964F9F4280604804ED2552FA4";
         assert!(known_model(digest).is_some());
+    }
+
+    #[test]
+    fn validates_gray8_lengths_dimensions_stride_and_caps() {
+        assert_eq!(validate_gray8(6, 2, 2, 3), Some(6));
+        assert_eq!(
+            validate_gray8(8192 * 8192, 8192, 8192, 8192),
+            Some(8192 * 8192)
+        );
+        // Short buffer and stride below the width.
+        assert_eq!(validate_gray8(5, 2, 2, 3), None);
+        assert_eq!(validate_gray8(6, 2, 2, 1), None);
+        // Zero size and dimensions over the 8192 cap.
+        assert_eq!(validate_gray8(usize::MAX, 0, 2, 2), None);
+        assert_eq!(validate_gray8(usize::MAX, 2, 0, 2), None);
+        assert_eq!(
+            validate_gray8(usize::MAX, MAX_DIMENSION + 1, 2, usize::MAX),
+            None
+        );
+        assert_eq!(validate_gray8(usize::MAX, 2, MAX_DIMENSION + 1, 2), None);
+        // 40000 * 8192 bytes is over the 256 MiB frame cap.
+        assert_eq!(validate_gray8(usize::MAX, 8192, 8192, 40_000), None);
+        assert_eq!(validate_gray8(usize::MAX, 2, 2, usize::MAX), None);
+    }
+
+    /// Non-null stand-in for a live handle. The argument checks return before the handle is read,
+    /// so these tests need neither a model nor the runtime.
+    fn unread_handle() -> *mut TvInferenceHandle {
+        ptr::NonNull::<TvInferenceHandle>::dangling().as_ptr()
+    }
+
+    #[test]
+    fn detect_gray8_rejects_null_handle_bytes_and_out_result() {
+        let gray = [0_u8; 16];
+        let handle = unread_handle();
+        let bytes = gray.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        let no_handle = ptr::null_mut();
+        let status = unsafe {
+            tv_inference_detect_gray8(no_handle, bytes, gray.len(), 4, 4, 4, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        let no_bytes = ptr::null();
+        let status = unsafe {
+            tv_inference_detect_gray8(handle, no_bytes, gray.len(), 4, 4, 4, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // A null out_result cannot be written, so only the return code is checked.
+        let no_out = ptr::null_mut();
+        let status =
+            unsafe { tv_inference_detect_gray8(handle, bytes, gray.len(), 4, 4, 4, no_out) };
+        assert_eq!(status, INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn detect_gray8_rejects_zero_width_short_stride_and_short_length() {
+        let gray = [0_u8; 16];
+        let handle = unread_handle();
+        let bytes = gray.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        // Zero width.
+        let status =
+            unsafe { tv_inference_detect_gray8(handle, bytes, gray.len(), 0, 4, 4, &mut result) };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // Stride 3 is below the width of 4.
+        let status =
+            unsafe { tv_inference_detect_gray8(handle, bytes, gray.len(), 4, 4, 3, &mut result) };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // A 4x4 frame with stride 4 needs 16 bytes, so a length of 15 is short.
+        let status = unsafe { tv_inference_detect_gray8(handle, bytes, 15, 4, 4, 4, &mut result) };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+    }
+
+    /// Builds a 10x10 Gray8 frame, which samples every pixel, whose 100 samples sum to `sum`. The
+    /// remainder is spread one unit per sample from the start, so the sampled mean is `sum / 100`.
+    fn gray_frame_with_sum(sum: u32) -> [u8; 100] {
+        let mut frame = [(sum / 100) as u8; 100];
+        for value in frame.iter_mut().take((sum % 100) as usize) {
+            *value += 1;
+        }
+        frame
+    }
+
+    /// Builds a 10x10 Gray8 frame with `count` saturated samples and the rest at 100.
+    fn gray_frame_with_saturated(count: usize) -> [u8; 100] {
+        let mut frame = [100_u8; 100];
+        frame[..count].fill(IR_SATURATION_LEVEL);
+        frame
+    }
+
+    #[test]
+    fn infrared_usability_rejects_dark_frames() {
+        // The 10x10 frame samples every pixel, so its mean is `sum / 100`. The minimum mean is
+        // IR_MIN_MEAN rounded onto that 0.01 grid.
+        let minimum_sum = (f64::from(IR_MIN_MEAN) * 100.0).round() as u32;
+        assert!(!infrared_usability(&[0_u8; 100], 10, 10, 10));
+        // Just below the minimum mean is unusable.
+        assert!(!infrared_usability(
+            &gray_frame_with_sum(minimum_sum - 1),
+            10,
+            10,
+            10
+        ));
+        // The minimum mean itself, and one step above it, are usable.
+        assert!(infrared_usability(
+            &gray_frame_with_sum(minimum_sum),
+            10,
+            10,
+            10
+        ));
+        assert!(infrared_usability(
+            &gray_frame_with_sum(minimum_sum + 1),
+            10,
+            10,
+            10
+        ));
+        assert!(infrared_usability(&[128_u8; 100], 10, 10, 10));
+    }
+
+    #[test]
+    fn infrared_usability_limits_the_saturated_fraction() {
+        // Saturated samples are counted over the 100-sample frame, so the limit is
+        // IR_MAX_SATURATED_FRACTION rounded to whole samples.
+        let max_saturated = (f64::from(IR_MAX_SATURATED_FRACTION) * 100.0).round() as usize;
+        // One level below the saturation level is not saturated.
+        assert!(infrared_usability(
+            &[IR_SATURATION_LEVEL - 1; 100],
+            10,
+            10,
+            10
+        ));
+        // Exactly the limit is usable.
+        assert!(infrared_usability(
+            &gray_frame_with_saturated(max_saturated),
+            10,
+            10,
+            10
+        ));
+        // One sample over the limit is unusable.
+        assert!(!infrared_usability(
+            &gray_frame_with_saturated(max_saturated + 1),
+            10,
+            10,
+            10
+        ));
+        assert!(!infrared_usability(&[u8::MAX; 100], 10, 10, 10));
+    }
+
+    #[test]
+    fn infrared_usability_ignores_bytes_past_the_width() {
+        // Stride 16 for 10-pixel rows: the six bytes after each row are not samples.
+        let mut padded = [255_u8; 160];
+        for row in padded.chunks_mut(16) {
+            row[..10].fill(100);
+        }
+        assert!(infrared_usability(&padded, 10, 10, 16));
+    }
+
+    /// Builds a Gray8 frame and its BGRA twin, which holds the same gray values replicated into
+    /// B, G and R with alpha 255. Each buffer has its own stride, and the bytes past each row's
+    /// width are random, so a layout that read the padding would change the tensor.
+    fn gray_frame_and_bgra_twin(
+        width: usize,
+        height: usize,
+        gray_stride: usize,
+        bgra_stride: usize,
+    ) -> (Vec<u8>, Vec<u8>) {
+        let gray = lcg_bytes(gray_stride * height, 5);
+        let mut bgra = lcg_bytes(bgra_stride * height, 6);
+        for y in 0..height {
+            for x in 0..width {
+                let value = gray[y * gray_stride + x];
+                let pixel = y * bgra_stride + x * 4;
+                bgra[pixel..pixel + 4].copy_from_slice(&[value, value, value, 255]);
+            }
+        }
+        (gray, bgra)
+    }
+
+    fn assert_gray8_matches_bgra(
+        width: usize,
+        height: usize,
+        gray_stride: usize,
+        bgra_stride: usize,
+    ) {
+        let (gray, bgra) = gray_frame_and_bgra_twin(width, height, gray_stride, bgra_stride);
+        let mean = known_model("f4c83825f41dba8e17b522377f77cb7e2b69ec4df75168d4cb1b18dcaf03b54c")
+            .expect("pinned RetinaFace digest must be known")
+            .mean_bgr;
+        let mut from_gray =
+            preprocess_gray8_with_pad(&gray, width, height, gray_stride, mean).unwrap();
+        let mut from_bgra =
+            preprocess_bgra_with_pad(&bgra, width, height, bgra_stride, mean).unwrap();
+        // Detection order: letterbox with the mean as padding, then subtract the mean.
+        subtract_mean(&mut from_gray, mean);
+        subtract_mean(&mut from_bgra, mean);
+        assert_eq!(from_gray.shape(), from_bgra.shape());
+        assert_eq!(from_gray.as_slice().unwrap(), from_bgra.as_slice().unwrap());
+    }
+
+    #[test]
+    fn gray8_preprocess_matches_bgra_for_640x480() {
+        assert_gray8_matches_bgra(640, 480, 640, 640 * 4);
+    }
+
+    #[test]
+    fn gray8_preprocess_matches_bgra_for_1280x720_downscale() {
+        assert_gray8_matches_bgra(1280, 720, 1280, 1280 * 4);
+    }
+
+    #[test]
+    fn gray8_preprocess_matches_bgra_for_2x1_frame() {
+        assert_gray8_matches_bgra(2, 1, 2, 2 * 4);
+    }
+
+    #[test]
+    fn gray8_preprocess_matches_bgra_for_320x240_upscale() {
+        assert_gray8_matches_bgra(320, 240, 320, 320 * 4);
+    }
+
+    #[test]
+    fn gray8_preprocess_matches_bgra_with_stride_larger_than_width() {
+        // 100x50 takes the resize path and 640x480 the identity path; both strides are padded.
+        assert_gray8_matches_bgra(100, 50, 131, 420);
+        assert_gray8_matches_bgra(640, 480, 700, 2600);
     }
 }

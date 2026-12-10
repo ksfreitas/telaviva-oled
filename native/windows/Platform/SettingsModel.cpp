@@ -202,6 +202,7 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings)
     draft.inferenceDevice = settings.inference_device;
     draft.lockOnAbsence = settings.lock_on_absence;
     draft.lockDelayS = settings.lock_delay_s;
+    draft.infraredPresence = settings.infrared_presence;
     return draft;
 }
 
@@ -294,6 +295,7 @@ std::string buildSettingsPayload(const SettingsDraft& input)
     settings.add("presence_min_brightness_by_display", presenceByDisplay);
     settings.add("lock_on_absence", boolText(draft.lockOnAbsence));
     settings.add("lock_delay_s", numberText(draft.lockDelayS));
+    settings.add("infrared_presence", boolText(draft.infraredPresence));
 
     return buildUpdateSettings(settings.finish());
 }

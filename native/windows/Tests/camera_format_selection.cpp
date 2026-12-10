@@ -71,6 +71,64 @@ TEST(camera_format_skips_zero_size)
     CHECK_EQ(telaviva::chooseCameraFormat(formats), std::size_t(1));
 }
 
+TEST(camera_format_infrared_prefers_l8)
+{
+    const std::vector<telaviva::CameraFormatCandidate> formats = {
+        makeFormat(640, 480, "MJPG"), makeFormat(640, 480, "BGRA8"), makeFormat(640, 480, "YUY2"),
+        makeFormat(640, 480, "NV12"), makeFormat(640, 480, "L16"), makeFormat(640, 480, "L8")};
+    CHECK_EQ(telaviva::chooseCameraFormat(formats, telaviva::infraredCameraSubtypes()), std::size_t(5));
+}
+
+TEST(camera_format_infrared_without_l8_ranks_l16_then_nv12_then_yuy2)
+{
+    const std::vector<telaviva::CameraFormatCandidate> withL16 = {
+        makeFormat(640, 480, "YUY2"), makeFormat(640, 480, "NV12"), makeFormat(640, 480, "L16")};
+    CHECK_EQ(telaviva::chooseCameraFormat(withL16, telaviva::infraredCameraSubtypes()), std::size_t(2));
+
+    const std::vector<telaviva::CameraFormatCandidate> withNv12 = {
+        makeFormat(640, 480, "YUY2"), makeFormat(640, 480, "NV12")};
+    CHECK_EQ(telaviva::chooseCameraFormat(withNv12, telaviva::infraredCameraSubtypes()), std::size_t(1));
+
+    const std::vector<telaviva::CameraFormatCandidate> withYuy2 = {makeFormat(640, 480, "YUY2")};
+    CHECK_EQ(telaviva::chooseCameraFormat(withYuy2, telaviva::infraredCameraSubtypes()), std::size_t(0));
+}
+
+TEST(camera_format_infrared_subtype_match_ignores_case)
+{
+    const std::vector<telaviva::CameraFormatCandidate> formats = {
+        makeFormat(640, 480, "yuy2"), makeFormat(640, 480, "l16")};
+    CHECK_EQ(telaviva::chooseCameraFormat(formats, telaviva::infraredCameraSubtypes()), std::size_t(1));
+}
+
+TEST(camera_format_infrared_never_picks_mjpg_or_bgra8)
+{
+    // MJPG and BGRA8 sit exactly at 640x480, so only the subtype filter keeps them out.
+    const std::vector<telaviva::CameraFormatCandidate> formats = {
+        makeFormat(640, 480, "MJPG"), makeFormat(640, 480, "BGRA8"), makeFormat(1920, 1080, "L16")};
+    CHECK_EQ(telaviva::chooseCameraFormat(formats, telaviva::infraredCameraSubtypes()), std::size_t(2));
+}
+
+TEST(camera_format_infrared_only_mjpg_or_bgra8_gives_no_format)
+{
+    const std::vector<telaviva::CameraFormatCandidate> formats = {
+        makeFormat(640, 480, "MJPG"), makeFormat(640, 480, "BGRA8")};
+    CHECK_EQ(telaviva::chooseCameraFormat(formats, telaviva::infraredCameraSubtypes()), telaviva::kNoCameraFormat);
+}
+
+TEST(camera_format_infrared_size_beats_subtype_rank)
+{
+    const std::vector<telaviva::CameraFormatCandidate> formats = {
+        makeFormat(1920, 1080, "L8"), makeFormat(640, 480, "NV12")};
+    CHECK_EQ(telaviva::chooseCameraFormat(formats, telaviva::infraredCameraSubtypes()), std::size_t(1));
+}
+
+TEST(camera_format_infrared_tie_prefers_closest_size_then_fps)
+{
+    const std::vector<telaviva::CameraFormatCandidate> formats = {
+        makeFormat(1280, 720, "L8", 60), makeFormat(640, 480, "L8", 15), makeFormat(640, 480, "L8", 30)};
+    CHECK_EQ(telaviva::chooseCameraFormat(formats, telaviva::infraredCameraSubtypes()), std::size_t(2));
+}
+
 TEST(camera_format_infrared_only_when_no_color_source)
 {
     CHECK(telaviva::isInfraredOnlySource(false, true));

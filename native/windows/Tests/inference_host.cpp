@@ -26,6 +26,7 @@ using telaviva::CameraFrame;
 using telaviva::FakeScheduler;
 using telaviva::IDetectorApi;
 using telaviva::InferenceHost;
+using telaviva::PixelLayout;
 
 namespace {
 
@@ -46,10 +47,13 @@ public:
     int assessStatus = 0;
     telaviva::FakeClock* clock = nullptr;  // when set, every detect advances it by stepSeconds
     double stepSeconds = 0.0;
+    int grayDetectStatus = 0;             // detectGray8 result on CPU sessions
+    int acceleratedGrayDetectStatus = 0;  // detectGray8 result on DirectML sessions
 
     int creates = 0;
     int destroys = 0;
     int detectCalls = 0;
+    int grayDetectCalls = 0;
     int assessCalls = 0;
     std::vector<void*> detectHandles;
     std::vector<void*> destroyed;
@@ -76,6 +80,13 @@ public:
             clock->advance(stepSeconds);
         }
         return providerOf(handle) == kDirectMlProvider ? acceleratedDetectStatus : detectStatus;
+    }
+
+    // Gray8 entry point. Counts the call and answers by session like detect, without advancing the clock.
+    int detectGray8(void* handle, const uint8_t*, size_t, int, int, int) override
+    {
+        ++grayDetectCalls;
+        return providerOf(handle) == kDirectMlProvider ? acceleratedGrayDetectStatus : grayDetectStatus;
     }
 
     int assessLight(const uint8_t*, size_t, int, int, int) override
@@ -118,20 +129,28 @@ private:
     }
 };
 
-// Allocates bgra to exactly stride * height bytes, so the default frame is valid.
+// Allocates pixels to exactly stride * height bytes, so the default frame is valid.
 CameraFrame makeFrame(int width, int height, int stride)
 {
     CameraFrame frame;
     frame.width = width;
     frame.height = height;
     frame.stride = stride;
-    frame.bgra.assign(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height), 0);
+    frame.pixels.assign(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height), 0);
     return frame;
 }
 
 CameraFrame validFrame()
 {
     return makeFrame(4, 4, 16);
+}
+
+// Gray8 frame of the given size, one byte per pixel, so a stride equal to the width is valid.
+CameraFrame makeGray8Frame(int width, int height, int stride)
+{
+    CameraFrame frame = makeFrame(width, height, stride);
+    frame.layout = PixelLayout::Gray8;
+    return frame;
 }
 
 // Fresh directory under the temp folder, removed when the test ends.
@@ -341,7 +360,7 @@ TEST(inference_host_invalid_frames_return_error_without_api_calls)
     InferenceHost host(api, scheduler, kRuntimePath, kModelPath);
 
     CameraFrame shortBuffer = makeFrame(4, 4, 16);
-    shortBuffer.bgra.resize(63);
+    shortBuffer.pixels.resize(63);
     const std::vector<CameraFrame> invalid = {
         makeFrame(0, 0, 0),    // zero size
         makeFrame(0, 4, 16),   // zero width
@@ -647,4 +666,101 @@ TEST(inference_host_report_is_readable_between_detects)
     }
     CHECK_EQ(api.creates, 1);
     CHECK_EQ(api.destroys, 0);
+}
+
+TEST(inference_host_gray8_frame_goes_to_detect_gray8_and_bgra_to_detect)
+{
+    FakeDetectorApi api;
+    FakeScheduler scheduler;
+    InferenceHost host(api, scheduler, kRuntimePath, kModelPath);
+    api.grayDetectStatus = 1;
+    CHECK(host.detect(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Present);
+    CHECK_EQ(api.grayDetectCalls, 1);
+    CHECK_EQ(api.detectCalls, 0);
+
+    api.detectStatus = 0;
+    CHECK(host.detect(validFrame()).status == AnalysisStatus::Absent);
+    CHECK_EQ(api.detectCalls, 1);
+    CHECK_EQ(api.grayDetectCalls, 1);
+    // Both layouts run on the same session.
+    CHECK_EQ(api.creates, 1);
+}
+
+TEST(inference_host_gray8_status_codes_map_to_analysis_status)
+{
+    FakeDetectorApi api;
+    FakeScheduler scheduler;
+    InferenceHost host(api, scheduler, kRuntimePath, kModelPath);
+    api.grayDetectStatus = 0;
+    CHECK(host.detect(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Absent);
+    api.grayDetectStatus = 1;
+    CHECK(host.detect(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Present);
+    api.grayDetectStatus = 4;  // TV_INFERENCE_UNUSABLE
+    CHECK(host.detect(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Unusable);
+    api.grayDetectStatus = -2;
+    CHECK(host.detect(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Error);
+    CHECK_EQ(api.grayDetectCalls, 4);
+}
+
+TEST(inference_host_gray8_invalid_layout_is_rejected_without_detector_call)
+{
+    FakeDetectorApi api;
+    FakeScheduler scheduler;
+    InferenceHost host(api, scheduler, kRuntimePath, kModelPath);
+
+    CameraFrame shortGray = makeGray8Frame(4, 4, 4);
+    shortGray.pixels.resize(15);
+    const std::vector<CameraFrame> invalid = {
+        makeGray8Frame(0, 0, 0),  // zero size
+        makeGray8Frame(4, 0, 4),  // zero height
+        makeGray8Frame(4, 4, 3),  // stride shorter than width
+        shortGray,                // bytes shorter than stride * height
+    };
+    for (const CameraFrame& frame : invalid) {
+        CHECK(host.detect(frame).status == AnalysisStatus::Error);
+    }
+    CHECK_EQ(api.creates, 0);
+    CHECK_EQ(api.grayDetectCalls, 0);
+    CHECK_EQ(api.detectCalls, 0);
+
+    // The exact-size boundary (stride equal to width) is accepted for Gray8.
+    CHECK(host.detect(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Absent);
+    CHECK_EQ(api.grayDetectCalls, 1);
+}
+
+TEST(inference_host_gray8_assess_light_is_invalid_layout)
+{
+    FakeDetectorApi api;
+    FakeScheduler scheduler;
+    InferenceHost host(api, scheduler, kRuntimePath, kModelPath);
+    CHECK(host.assessLight(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Error);
+    CHECK_EQ(api.assessCalls, 0);
+    CHECK_EQ(api.creates, 0);
+}
+
+TEST(inference_host_gray8_accelerator_error_falls_back_to_cpu)
+{
+    telaviva::FakeClock clock;
+    FakeDetectorApi api;
+    arrangeAccelerated(api, clock);
+    api.grayDetectStatus = 1;
+    api.acceleratedGrayDetectStatus = -1;
+    ScriptedCatalog catalog = twoGpuCatalog();
+    FakeScheduler scheduler;
+    InferenceHost host(api, scheduler, kRuntimePath, kModelPath, acceleratedOptions(catalog, nullptr, clock));
+    // The first BGRA frame decides the device and runs on the DirectML session.
+    host.detect(validFrame());
+    CHECK_EQ(host.activeProvider(), kDirectMlProvider);
+
+    // The Gray8 frame fails on DirectML, is retried on CPU through detectGray8 and keeps its result.
+    const int detectsBefore = api.detectCalls;
+    CHECK(host.detect(makeGray8Frame(4, 4, 4)).status == AnalysisStatus::Present);
+    CHECK_EQ(api.grayDetectCalls, 2);
+    CHECK_EQ(api.detectCalls, detectsBefore);
+    CHECK_EQ(host.activeProvider(), kCpuProvider);
+
+    const telaviva::InferenceReport report = host.report();
+    CHECK(report.activeId == "cpu");
+    CHECK(report.state == telaviva::DeviceState::AutoCpu);
+    CHECK(report.reason.has_value() && *report.reason == telaviva::FailureReason::RuntimeError);
 }

@@ -32,6 +32,42 @@ bool groupHasKind(const CameraGroupRecord& group, CameraSourceKind kind)
     return false;
 }
 
+// True when the group has sources and every one of them is infrared.
+bool groupIsInfraredOnly(const CameraGroupRecord& group)
+{
+    if (group.sources.empty()) {
+        return false;
+    }
+    for (const CameraSourceRecord& source : group.sources) {
+        if (source.kind != CameraSourceKind::Infrared) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The computer's own container, which every built-in device shares. The camera rule keeps this GUID in its
+// normalized form, unlike AudioOwner.cpp which returns empty for it. containerPairs needs to see it to apply the
+// built-in panel rule, and an audio endpoint must never match a monitor through it.
+constexpr const char* kComputerContainerId = "00000000-0000-0000-ffff-ffffffffffff";
+
+// Container ids compare ASCII case-insensitively with braces ignored. An empty result never matches.
+std::string normalizeCameraContainerId(const std::string& containerId)
+{
+    std::string normalized;
+    normalized.reserve(containerId.size());
+    for (char c : containerId) {
+        if (c == '{' || c == '}') {
+            continue;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+        normalized.push_back(c);
+    }
+    return normalized;
+}
+
 // Infrared when the device's own source is infrared and the group has no color source.
 bool deviceIsInfrared(const CameraGroupRecord& group, const std::string& deviceId)
 {
@@ -68,6 +104,37 @@ const CameraInfo* findSelectable(const std::vector<CameraInfo>& connected, const
     return nullptr;
 }
 
+// A source with the index of the group that holds it.
+struct SourceAt {
+    std::size_t group = 0;
+    const CameraSourceRecord* source = nullptr;
+};
+
+// True when a source of the list has the device id, ASCII case-insensitively.
+bool listHasDevice(const std::vector<SourceAt>& list, const std::string& deviceId)
+{
+    for (const SourceAt& entry : list) {
+        if (equalsIgnoreAsciiCase(entry.source->deviceId, deviceId)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// True when the infrared source may pair with the color source by container id. An empty container never matches. The
+// computer's own container is shared by every built-in device, so it matches only for built-in sources on one non-empty panel.
+bool containerPairs(const CameraSourceRecord& color, const CameraSourceRecord& infrared)
+{
+    const std::string colorContainer = normalizeCameraContainerId(color.containerId);
+    if (colorContainer.empty() || normalizeCameraContainerId(infrared.containerId) != colorContainer) {
+        return false;
+    }
+    if (colorContainer == kComputerContainerId) {
+        return color.builtIn && infrared.builtIn && !color.panel.empty() && color.panel == infrared.panel;
+    }
+    return true;
+}
+
 }  // namespace
 
 std::size_t chooseGroupForDevice(const std::vector<CameraGroupRecord>& groups, const std::string& deviceId,
@@ -92,6 +159,92 @@ std::size_t chooseGroupForDevice(const std::vector<CameraGroupRecord>& groups, c
     return best;
 }
 
+InfraredPairing explainInfraredPartner(const std::vector<CameraGroupRecord>& groups, const std::string& colorDeviceId)
+{
+    // (a) Every color source with the id, in any group. An empty id matches no source.
+    std::vector<SourceAt> colorSources;
+    std::vector<bool> groupHasColor(groups.size(), false);
+    if (!colorDeviceId.empty()) {
+        for (std::size_t i = 0; i < groups.size(); ++i) {
+            for (const CameraSourceRecord& source : groups[i].sources) {
+                if (source.kind == CameraSourceKind::Color && !source.deviceId.empty() &&
+                    equalsIgnoreAsciiCase(source.deviceId, colorDeviceId)) {
+                    colorSources.push_back(SourceAt{i, &source});
+                    groupHasColor[i] = true;
+                }
+            }
+        }
+    }
+    if (colorSources.empty()) {
+        return InfraredPairing{std::nullopt, "no color source"};
+    }
+
+    // (b) The infrared sources of every group that holds such a color source, one per device id. Groups are visited in
+    // order, so the first hit of a device is in the lowest-index group that holds both sources.
+    std::vector<SourceAt> sameGroup;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        if (!groupHasColor[i]) {
+            continue;
+        }
+        for (const CameraSourceRecord& source : groups[i].sources) {
+            if (source.kind == CameraSourceKind::Infrared && !listHasDevice(sameGroup, source.deviceId)) {
+                sameGroup.push_back(SourceAt{i, &source});
+            }
+        }
+    }
+    if (sameGroup.size() == 1) {
+        return InfraredPairing{InfraredPartner{sameGroup[0].group, sameGroup[0].source->deviceId}, "same group"};
+    }
+    if (sameGroup.size() > 1) {
+        return InfraredPairing{std::nullopt, "ambiguous: several infrared devices"};
+    }
+
+    // (c) No color group holds an infrared source: the infrared sources of infrared-only groups whose container id
+    // matches a color source, one per device id. A color source without a container id cannot match.
+    bool anyColorContainer = false;
+    for (const SourceAt& color : colorSources) {
+        if (!normalizeCameraContainerId(color.source->containerId).empty()) {
+            anyColorContainer = true;
+        }
+    }
+    if (!anyColorContainer) {
+        return InfraredPairing{std::nullopt, "no container id"};
+    }
+
+    std::vector<SourceAt> byContainer;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        if (!groupIsInfraredOnly(groups[i])) {
+            continue;
+        }
+        for (const CameraSourceRecord& source : groups[i].sources) {
+            if (listHasDevice(byContainer, source.deviceId)) {
+                continue;
+            }
+            for (const SourceAt& color : colorSources) {
+                if (containerPairs(*color.source, source)) {
+                    byContainer.push_back(SourceAt{i, &source});
+                    break;
+                }
+            }
+        }
+    }
+
+    // Exactly one candidate is a partner; zero or several are not guessed.
+    if (byContainer.empty()) {
+        return InfraredPairing{std::nullopt, "no infrared source"};
+    }
+    if (byContainer.size() > 1) {
+        return InfraredPairing{std::nullopt, "ambiguous: several infrared devices"};
+    }
+    return InfraredPairing{InfraredPartner{byContainer[0].group, byContainer[0].source->deviceId}, "same container"};
+}
+
+std::optional<InfraredPartner> findInfraredPartner(const std::vector<CameraGroupRecord>& groups,
+                                                   const std::string& colorDeviceId)
+{
+    return explainInfraredPartner(groups, colorDeviceId).partner;
+}
+
 std::vector<CameraInfo> mergeCameraLists(const std::vector<CameraDeviceRecord>& devices,
                                          const std::vector<CameraGroupRecord>& groups)
 {
@@ -104,6 +257,7 @@ std::vector<CameraInfo> mergeCameraLists(const std::vector<CameraDeviceRecord>& 
         const std::size_t index = chooseGroupForDevice(groups, device.id, device.name);
         camera.infrared = index != kNoCameraGroup && deviceIsInfrared(groups[index], device.id);
         camera.builtIn = device.builtIn && !camera.infrared;
+        camera.hasInfraredPartner = !camera.infrared && findInfraredPartner(groups, device.id).has_value();
         cameras.push_back(std::move(camera));
     }
     return dedupeCameras(cameras, devices);

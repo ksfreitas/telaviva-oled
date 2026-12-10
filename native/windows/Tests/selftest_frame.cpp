@@ -42,8 +42,8 @@ TEST(selftest_frame_valid_file_yields_frame_with_pixels_after_header)
     const telaviva::SelftestFrameLoadResult result = parseSelftestFrame(bytes);
     CHECK(result.ok());
     CHECK(result.frame.width == 320 && result.frame.height == 240 && result.frame.stride == 1280);
-    CHECK(result.frame.bgra.size() == 1280u * 240u);
-    CHECK(result.frame.bgra.size() > 0 && result.frame.bgra[0] == 0 && result.frame.bgra[1] == 1);
+    CHECK(result.frame.pixels.size() == 1280u * 240u);
+    CHECK(result.frame.pixels.size() > 0 && result.frame.pixels[0] == 0 && result.frame.pixels[1] == 1);
 }
 
 TEST(selftest_frame_accepts_padded_stride)
@@ -51,7 +51,7 @@ TEST(selftest_frame_accepts_padded_stride)
     const std::vector<uint8_t> bytes = makeFile(4, 2, 32, 64);
     const telaviva::SelftestFrameLoadResult result = parseSelftestFrame(bytes);
     CHECK(result.ok());
-    CHECK(result.frame.stride == 32 && result.frame.bgra.size() == 64u);
+    CHECK(result.frame.stride == 32 && result.frame.pixels.size() == 64u);
 }
 
 TEST(selftest_frame_bad_magic_is_rejected)

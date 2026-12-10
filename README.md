@@ -19,7 +19,7 @@
 ## Highlights
 
 - **Every external monitor in one place.** A brightness slider and a volume slider per monitor, sent over DDC/CI. Controls a monitor does not support are shown as unavailable instead of failing silently.
-- **Presence protection (optional).** Local face detection dims a monitor when you step away and restores it when you come back. It detects any face: it never identifies anyone and needs no enrollment. Poor lighting pauses detection instead of being mistaken for absence.
+- **Presence protection (optional).** Local face detection dims a monitor when you step away and restores it when you come back. It detects any face: it never identifies anyone and needs no enrollment. Poor lighting pauses detection instead of being mistaken for absence. On Windows, a camera with an infrared sensor reads presence from that sensor, day and night, with color as the fallback; hardware checks are pending.
 - **Screensaver protection (optional).** Dim each monitor to a brightness you choose while the screensaver runs.
 - **Keep awake while present (optional).** Keep presence monitoring active independently of brightness protection and request that automatic screensaver, locking and sleep wait while a face is detected. On macOS this uses system activity requests; on Windows it holds a system and display request and sends one zero-displacement mouse move per second. The first no-face result or unavailable detection releases those requests. Manual lock and sleep take precedence; [OS acceptance is tracked separately](specs/archived/keep-awake-with-presence/validation.md).
 - **Lock after confirmed absence (optional; macOS and Windows, Windows hardware and hand checks pending).** After the display has been dimmed for absence, the session locks if nobody is detected again after a short wait and the camera image has enough light. It never unlocks the session or wakes the computer. See the [user guide](docs/user-guide.md#lock-the-screen-after-confirmed-absence).
@@ -105,6 +105,7 @@ The [user guide](docs/user-guide.md) covers presence timing, protection reasons,
 - Camera frames are processed in memory and are never stored, transmitted or logged. Device identifiers are not logged.
 - Diagnostic logs show a monitor only as a short hashed id, never by its serial number, name or connection path.
 - Presence means detecting any face. The app does not identify people or enroll faces.
+- On Windows only, a camera's infrared sensor can be used for presence. It is processed locally, its frames stay in memory only, and nothing is stored or sent. The app never reads or uses Windows Hello templates or other biometric data. macOS does not use it.
 - The only network request is an anonymous HTTPS GET to the GitHub releases API (`ksfreitas/telaviva-oled`) that looks for a newer version. It is made when the About page is open, when **Check now** is pressed and, on macOS and Windows, automatically at launch if a check is due and then at most once every 6 hours while the app runs. The automatic check is on by default and can be turned off in **Settings > About**. As with any request, GitHub sees your IP address; the automatic check makes at most one request every 6 hours. The request sends nothing but the app version in the `User-Agent` header, and it downloads nothing.
 
 ## Build from source

@@ -61,6 +61,15 @@ fn exports() -> Vec<Export> {
         usize,
         *mut TvInferenceResult,
     ) -> i32 = tv_inference_detect_bgra;
+    let detect_gray8: unsafe extern "C" fn(
+        *mut TvInferenceHandle,
+        *const u8,
+        usize,
+        u32,
+        u32,
+        usize,
+        *mut TvInferenceResult,
+    ) -> i32 = tv_inference_detect_gray8;
     let assess: unsafe extern "C" fn(*const u8, usize, u32, u32, usize) -> i32 =
         tv_inference_assess_light_bgra;
     let coreml_available: unsafe extern "C" fn() -> i32 = tv_inference_coreml_available;
@@ -88,6 +97,11 @@ fn exports() -> Vec<Export> {
             name: "tv_inference_detect_bgra",
             prototype: "int32_t tv_inference_detect_bgra(TvInferenceHandle *, const uint8_t *, size_t, uint32_t, uint32_t, size_t, TvInferenceResult *)",
             address: detect as usize,
+        },
+        Export {
+            name: "tv_inference_detect_gray8",
+            prototype: "int32_t tv_inference_detect_gray8(TvInferenceHandle *, const uint8_t *, size_t, uint32_t, uint32_t, size_t, TvInferenceResult *)",
+            address: detect_gray8 as usize,
         },
         Export {
             name: "tv_inference_assess_light_bgra",
@@ -152,6 +166,12 @@ fn constants() -> Vec<Constant> {
             rust_name: "UNAVAILABLE",
             value: 3,
             rust: UNAVAILABLE as i64,
+        },
+        Constant {
+            header: "TV_INFERENCE_UNUSABLE",
+            rust_name: "UNUSABLE",
+            value: 4,
+            rust: UNUSABLE as i64,
         },
         Constant {
             header: "TV_INFERENCE_ERROR_INVALID_ARGUMENT",

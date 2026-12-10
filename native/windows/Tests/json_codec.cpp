@@ -210,6 +210,37 @@ TEST(json_codec_presence_observation_fields)
     CHECK(contains(withStatus, R"("camera_status":"busy")"));
 }
 
+// A Color observation adds no sensor key, so existing callers keep their exact output.
+TEST(json_codec_presence_observation_sensor)
+{
+    const std::string colorDefault = telaviva::buildPresenceObservation("present", 1700000000123ULL, 4, std::nullopt);
+    CHECK_EQ(compact(colorDefault),
+             std::string(R"({"type":"presence_observation","status":"present","captured_at_ms":1700000000123,"camera_generation":4})"));
+
+    const std::string colorExplicit = telaviva::buildPresenceObservation(
+        "present", 1700000000123ULL, 4, std::nullopt, telaviva::CameraSensor::Color);
+    CHECK_EQ(compact(colorExplicit), compact(colorDefault));
+
+    // Infrared adds the sensor key; with camera_status present it follows that key.
+    const std::string infrared = telaviva::buildPresenceObservation(
+        "absent", 1700000000123ULL, 4, std::nullopt, telaviva::CameraSensor::Infrared);
+    CHECK_EQ(compact(infrared),
+             std::string(R"({"type":"presence_observation","status":"absent","captured_at_ms":1700000000123,"camera_generation":4,"sensor":"infrared"})"));
+
+    const std::string infraredWithStatus = telaviva::buildPresenceObservation(
+        "present", 1700000000456ULL, 4, std::optional<std::string>{"busy"}, telaviva::CameraSensor::Infrared);
+    CHECK_EQ(compact(infraredWithStatus),
+             std::string(R"({"type":"presence_observation","status":"present","captured_at_ms":1700000000456,"camera_generation":4,"camera_status":"busy","sensor":"infrared"})"));
+}
+
+TEST(json_codec_infrared_status_fields)
+{
+    CHECK_EQ(compact(telaviva::buildInfraredStatus("ready", 1700000000123ULL, 4)),
+             std::string(R"({"type":"infrared_status","status":"ready","captured_at_ms":1700000000123,"camera_generation":4})"));
+    CHECK_EQ(compact(telaviva::buildInfraredStatus("unusable", 1700000000456ULL, 7)),
+             std::string(R"({"type":"infrared_status","status":"unusable","captured_at_ms":1700000000456,"camera_generation":7})"));
+}
+
 TEST(json_codec_camera_status_fields)
 {
     const std::string withGeneration = telaviva::buildCameraStatus("busy", 5ULL);
@@ -705,6 +736,56 @@ TEST(json_codec_camera_retry_in_ms_is_empty_when_missing_or_null)
     const telaviva::Snapshot explicitNull =
         telaviva::parseSnapshot(R"({"camera":{"status":"busy","retry_in_ms":null}})");
     CHECK(!explicitNull.camera.retryInMs.has_value());
+}
+
+// Present infrared fields are read as written.
+TEST(json_codec_camera_infrared_fields_present)
+{
+    const telaviva::Snapshot infrared = telaviva::parseSnapshot(
+        R"({"camera":{"mode":"face","status":"ready","sensor":"infrared","presence_sensor":"infrared","infrared_available":true,"infrared_status":"active"}})");
+    CHECK(infrared.camera.sensor == telaviva::CameraSensor::Infrared);
+    CHECK(infrared.camera.presenceSensor.has_value());
+    CHECK_EQ(infrared.camera.presenceSensor.value_or(""), std::string("infrared"));
+    CHECK(infrared.camera.infraredAvailable);
+    CHECK_EQ(infrared.camera.infraredStatus, std::string("active"));
+
+    const telaviva::Snapshot dark = telaviva::parseSnapshot(
+        R"({"camera":{"mode":"light_only","sensor":"color","presence_sensor":"color","infrared_available":true,"infrared_status":"busy"}})");
+    CHECK(dark.camera.sensor == telaviva::CameraSensor::Color);
+    CHECK_EQ(dark.camera.presenceSensor.value_or(""), std::string("color"));
+    CHECK(dark.camera.infraredAvailable);
+    CHECK_EQ(dark.camera.infraredStatus, std::string("busy"));
+}
+
+// Missing, null or wrong-typed infrared fields read as color, no presence sensor, not available and status none.
+TEST(json_codec_camera_infrared_fields_default_when_missing_null_or_wrong_type)
+{
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"camera":{"status":"ready"}})");
+    CHECK(absent.camera.sensor == telaviva::CameraSensor::Color);
+    CHECK(!absent.camera.presenceSensor.has_value());
+    CHECK(!absent.camera.infraredAvailable);
+    CHECK_EQ(absent.camera.infraredStatus, std::string("none"));
+
+    const telaviva::Snapshot nulls = telaviva::parseSnapshot(
+        R"({"camera":{"sensor":null,"presence_sensor":null,"infrared_available":null,"infrared_status":null}})");
+    CHECK(nulls.camera.sensor == telaviva::CameraSensor::Color);
+    CHECK(!nulls.camera.presenceSensor.has_value());
+    CHECK(!nulls.camera.infraredAvailable);
+    CHECK_EQ(nulls.camera.infraredStatus, std::string("none"));
+
+    const telaviva::Snapshot wrongType = telaviva::parseSnapshot(
+        R"({"camera":{"sensor":5,"presence_sensor":true,"infrared_available":"yes","infrared_status":5}})");
+    CHECK(wrongType.camera.sensor == telaviva::CameraSensor::Color);
+    CHECK(!wrongType.camera.presenceSensor.has_value());
+    CHECK(!wrongType.camera.infraredAvailable);
+    CHECK_EQ(wrongType.camera.infraredStatus, std::string("none"));
+
+    // A snapshot without a camera object keeps the same defaults.
+    const telaviva::Snapshot noCamera = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(noCamera.camera.sensor == telaviva::CameraSensor::Color);
+    CHECK(!noCamera.camera.presenceSensor.has_value());
+    CHECK(!noCamera.camera.infraredAvailable);
+    CHECK_EQ(noCamera.camera.infraredStatus, std::string("none"));
 }
 
 TEST(json_codec_inference_device_defaults_to_auto_when_missing)

@@ -37,6 +37,8 @@ struct SettingsDraft {
     bool lockOnAbsence = false;
     // Seconds between arming and the confirming sample, 1 to 60 in whole seconds.
     double lockDelayS = 5;
+    // Infrared presence detection, on by default as the core defaults it.
+    bool infraredPresence = true;
 };
 
 SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings);

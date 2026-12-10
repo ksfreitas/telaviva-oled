@@ -4,6 +4,7 @@ pub mod controls;
 mod core;
 mod diagnostics;
 pub mod ffi;
+pub mod infrared;
 mod keep_awake;
 pub mod lock;
 mod settings;

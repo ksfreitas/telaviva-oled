@@ -156,6 +156,19 @@ impl Fields {
         }
     }
 
+    /// Like `optional_string`, but an absent member reads as `None`, as a null member does. A
+    /// member that is neither absent, null nor a string is rejected.
+    pub(crate) fn optional_member_string(
+        &mut self,
+        name: &'static str,
+    ) -> Result<Option<String>, JsonError> {
+        match self.object.remove(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text)),
+            Some(_) => Err(invalid(name, "a string or null")),
+        }
+    }
+
     pub(crate) fn boolean(&mut self, name: &'static str) -> Result<bool, JsonError> {
         match self.take(name)? {
             Value::Bool(flag) => Ok(flag),

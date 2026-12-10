@@ -2,8 +2,10 @@
 
 #include "App.xaml.h"
 #include "Host/DisplayDiagnostics.h"
+#include "Host/InfraredProbeRunner.h"
 #include "Host/SmokeTest.h"
 #include "Host/Strings.h"
+#include "Platform/InfraredProbe.h"
 
 #include <shellapi.h>
 
@@ -53,6 +55,46 @@ int runPrintString(int count, LPWSTR* args)
     return text.starts_with(L"[") ? 3 : 0;
 }
 
+// Seconds for --probe-infrared: a decimal integer from 1 to 7200, with no sign or other characters.
+bool parseProbeSeconds(std::wstring_view text, int& seconds)
+{
+    if (text.empty()) {
+        return false;
+    }
+    int value = 0;
+    for (const wchar_t c : text) {
+        if (c < L'0' || c > L'9') {
+            return false;
+        }
+        value = value * 10 + static_cast<int>(c - L'0');
+        if (value > 7200) {
+            return false;
+        }
+    }
+    if (value < 1) {
+        return false;
+    }
+    seconds = value;
+    return true;
+}
+
+// Usage: --probe-infrared <outfile> [seconds] [replicate|stretch]. Returns 4 for a missing outfile or an invalid option.
+int runProbeInfraredFlag(int count, LPWSTR* args)
+{
+    if (count < 1) {
+        return 4;
+    }
+    int seconds = 600;
+    if (count >= 2 && !parseProbeSeconds(args[1], seconds)) {
+        return 4;
+    }
+    telaviva::ProbePreprocessing preprocessing = telaviva::ProbePreprocessing::Replicate;
+    if (count >= 3 && !telaviva::parseProbePreprocessing(toUtf8(args[2]), preprocessing)) {
+        return 4;
+    }
+    return telaviva::host::runProbeInfrared(args[0], seconds, preprocessing);
+}
+
 }  // namespace
 
 // Replaces the XAML-generated wWinMain (DISABLE_XAML_GENERATED_MAIN is defined).
@@ -90,6 +132,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
             }
             if (std::wstring_view{ argv[i] } == L"--list-cameras") {
                 displayExit = (argc - i - 1 < 1) ? 4 : telaviva::host::runListCameras(argv[i + 1]);
+                break;
+            }
+            if (std::wstring_view{ argv[i] } == L"--probe-infrared") {
+                displayExit = runProbeInfraredFlag(argc - i - 1, argv + i + 1);
                 break;
             }
         }

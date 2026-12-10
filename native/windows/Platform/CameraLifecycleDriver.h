@@ -33,9 +33,11 @@ public:
     CameraLifecycleDriver& operator=(const CameraLifecycleDriver&) = delete;
 
     // Reconciles the driver with one core snapshot.
-    //  - camera.mode, camera.captureMode and camera.generation go to the lifecycle `reconcile`
-    //    event with settings.always_on_camera. The camera id list is lifecycleCameraIdList over
+    //  - camera.mode, camera.captureMode, camera.generation and camera.sensor go to the lifecycle `reconcile`
+    //    event with settings.always_on_camera. A sensor change restarts the session through the lifecycle. The camera id list is lifecycleCameraIdList over
     //    settings.selected_camera_id, because the snapshot does not carry camera_history yet.
+    //  - A sensor change that differs from the open or opening session's sensor stops that session and takes the next
+    //    sample at once, not after camera.nextSampleInMs. A session is infrared only when the chosen camera has a partner.
     //  - If the lifecycle asks for a stop, or the mode, capture mode or generation changed, the
     //    camera closes and the sample, watchdog and settle timers are cancelled.
     //  - In face or light_only mode, one sample timer is armed after camera.nextSampleInMs
@@ -71,6 +73,15 @@ public:
     //    stale or disabled session is dropped.
     //  - camera_status is included only for the unavailable outcomes (permission,
     //    unavailable, busy, error). The core sets "ready" itself for the other outcomes.
+    //  - Infrared (the session was opened on the infrared sensor): present and absent are
+    //    presence_observation with sensor infrared. Unusable, error, a missed acquisition deadline and
+    //    any infrared open or backend failure are infrared_status instead. They never reach presence or
+    //    camera_status, and each one closes its session. The exception is an unusable frame in the first 3 s after
+    //    an open: it is ignored, the session stays open, and the acquisition window still ends it at open + 5 s.
+    //    Infrared frames in the first 0.8 s after an open (the illuminator is still dark) are dropped unanalysed,
+    //    without a lifecycle event.
+    //  - Capability: at each sample start, for the camera it opens, the driver reports infrared_status
+    //    available or none once per generation, and again when the value changes.
     //
     // Lifecycle events and what the driver does with each:
     //  - reconcile (returns a stop flag): stop the camera when true, otherwise keep going.

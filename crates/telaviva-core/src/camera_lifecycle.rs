@@ -45,12 +45,23 @@ impl FrameDecision {
     }
 }
 
+/// Camera sensor a session reads from. `Color` is the default. A change of sensor with the same
+/// camera id starts a new camera session, as a change of camera id does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sensor {
+    /// The color image of the camera.
+    Color,
+    /// The illuminated infrared image of the camera.
+    Infrared,
+}
+
 /// Session timing for the camera. Mode and capture mode decide whether the camera runs; this
 /// type only owns the timers and bookkeeping for the current session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CameraLifecycle {
     generation: u64,
     camera_id: Option<String>,
+    sensor: Sensor,
     mode: String,
     capture_mode: String,
     always_on: bool,
@@ -73,6 +84,7 @@ impl CameraLifecycle {
         Self {
             generation: 0,
             camera_id: None,
+            sensor: Sensor::Color,
             mode: "disabled".to_owned(),
             capture_mode: "single_frame".to_owned(),
             always_on: false,
@@ -92,6 +104,11 @@ impl CameraLifecycle {
     /// Camera identifier of the last reconciled snapshot, if any.
     pub fn camera_id(&self) -> Option<&str> {
         self.camera_id.as_deref()
+    }
+
+    /// Camera sensor of the last reconciled snapshot.
+    pub fn sensor(&self) -> Sensor {
+        self.sensor
     }
 
     /// Mode of the last reconciled snapshot.
@@ -164,8 +181,29 @@ impl CameraLifecycle {
         camera_id: Option<&str>,
         always_on: bool,
     ) -> bool {
+        self.reconcile_with_sensor(
+            mode,
+            capture_mode,
+            generation,
+            camera_id,
+            Sensor::Color,
+            always_on,
+        )
+    }
+
+    /// Applies a snapshot that names its sensor. A camera is the same only when both its id and
+    /// its sensor match, so a sensor change stops an eligible session like a camera change does.
+    fn reconcile_with_sensor(
+        &mut self,
+        mode: &str,
+        capture_mode: &str,
+        generation: u64,
+        camera_id: Option<&str>,
+        sensor: Sensor,
+        always_on: bool,
+    ) -> bool {
         let next_eligible = is_eligible_mode(mode);
-        let same_camera = self.camera_id.as_deref() == camera_id;
+        let same_camera = self.camera_id.as_deref() == camera_id && self.sensor == sensor;
         let unchanged = self.mode == mode
             && self.capture_mode == capture_mode
             && self.generation == generation
@@ -187,6 +225,7 @@ impl CameraLifecycle {
         self.capture_mode = capture_mode.to_owned();
         self.generation = generation;
         self.camera_id = camera_id.map(str::to_owned);
+        self.sensor = sensor;
         self.always_on = always_on;
         if stop {
             self.cancel_deadlines();
@@ -294,13 +333,15 @@ impl CameraLifecycle {
                 capture_mode,
                 generation,
                 camera_id,
+                sensor,
                 always_on,
             } => {
-                let stop = self.reconcile(
+                let stop = self.reconcile_with_sensor(
                     &mode,
                     &capture_mode,
                     generation,
                     camera_id.as_deref(),
+                    sensor,
                     always_on,
                 );
                 Value::Bool(stop)
@@ -355,6 +396,7 @@ enum Event {
         capture_mode: String,
         generation: u64,
         camera_id: Option<String>,
+        sensor: Sensor,
         always_on: bool,
     },
     BeginAcquisition {
@@ -393,6 +435,7 @@ impl Event {
                 capture_mode: fields.string("capture_mode")?,
                 generation: fields.unsigned("generation")?,
                 camera_id: fields.optional_string("camera_id")?,
+                sensor: parse_sensor(fields.optional_member_string("sensor")?)?,
                 always_on: fields.boolean("always_on")?,
             },
             "begin_acquisition" => Self::BeginAcquisition {
@@ -439,6 +482,19 @@ fn deadline_reached(now: f64, deadline: Option<f64>) -> bool {
 /// True when the settle window is set and `now` is still before its end (`now < until`).
 fn still_settling(now: f64, until: Option<f64>) -> bool {
     matches!(until, Some(until) if now < until)
+}
+
+/// Reads the optional `sensor` member. Absent or null is the color sensor; `"color"` and
+/// `"infrared"` are the only other accepted values, and anything else is rejected.
+fn parse_sensor(value: Option<String>) -> Result<Sensor, StepError> {
+    match value.as_deref() {
+        None | Some("color") => Ok(Sensor::Color),
+        Some("infrared") => Ok(Sensor::Infrared),
+        Some(_) => Err(StepError::InvalidField {
+            field: "sensor",
+            expected: "color or infrared",
+        }),
+    }
 }
 
 fn is_eligible_mode(mode: &str) -> bool {

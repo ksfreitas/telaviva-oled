@@ -3,6 +3,7 @@
 // changes happen; the fake records open and close calls and counts deliveries.
 // Not thread-safe; tests drive it from one thread.
 #include "Platform/CameraSelection.h"
+#include "Platform/CameraSensor.h"
 #include "Platform/CameraStatus.h"
 #include "Platform/ICameraBackend.h"
 
@@ -37,10 +38,12 @@ public:
         return devices_;
     }
 
-    bool open(const std::string& cameraId, double targetFps, ICameraBackendCallbacks& callbacks) override
+    bool open(const std::string& cameraId, double targetFps, CameraSensor sensor,
+              ICameraBackendCallbacks& callbacks) override
     {
         ++counters_.open;
         openCalls_.push_back(OpenCall{cameraId, targetFps});
+        openedSensors_.push_back(sensor);
         if (openFailure_) {
             callbacks.onFailure(*openFailure_);
             return false;
@@ -78,10 +81,30 @@ public:
         frame.stride = width * 4;
         frame.steadySeconds = steadySeconds;
         const std::size_t length = static_cast<std::size_t>(frame.stride) * static_cast<std::size_t>(height);
-        frame.bgra.assign(length, value);
+        frame.pixels.assign(length, value);
         for (std::size_t i = 3; i < length; i += 4) {
-            frame.bgra[i] = 0xFF;
+            frame.pixels[i] = 0xFF;
         }
+        ++counters_.frames;
+        callbacks_->onFrame(frame);
+    }
+
+    // Builds an infrared Gray8 frame with every pixel set to the same gray value, one byte
+    // per pixel and stride equal to width. Events are dropped while closed, like emitFrame.
+    void emitGray8Frame(int width, int height, uint8_t value, double steadySeconds = 0.0)
+    {
+        if (!open_ || callbacks_ == nullptr) {
+            return;
+        }
+        CameraFrame frame;
+        frame.width = width;
+        frame.height = height;
+        frame.stride = width;
+        frame.steadySeconds = steadySeconds;
+        frame.sensor = CameraSensor::Infrared;
+        frame.layout = PixelLayout::Gray8;
+        const std::size_t length = static_cast<std::size_t>(frame.stride) * static_cast<std::size_t>(height);
+        frame.pixels.assign(length, value);
         ++counters_.frames;
         callbacks_->onFrame(frame);
     }
@@ -105,12 +128,15 @@ public:
     }
 
     const std::vector<OpenCall>& openCalls() const { return openCalls_; }
+    // The sensor requested by each open() call, in call order.
+    const std::vector<CameraSensor>& openedSensors() const { return openedSensors_; }
     const Counters& counters() const { return counters_; }
 
 private:
     std::vector<CameraInfo> devices_;
     std::optional<CameraFailure> openFailure_;
     std::vector<OpenCall> openCalls_;
+    std::vector<CameraSensor> openedSensors_;
     Counters counters_;
     ICameraBackendCallbacks* callbacks_ = nullptr;
     bool open_ = false;

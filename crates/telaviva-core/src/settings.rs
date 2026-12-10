@@ -88,6 +88,10 @@ pub struct Settings {
     pub protection_disabled: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub builtin_auto_brightness_off_on_protection: bool,
+    // Uses the infrared sensor of the selected camera when the shell reports one. The core only
+    // stores the switch; macOS never reports an infrared sensor.
+    #[serde(default = "yes")]
+    pub infrared_presence: bool,
 }
 
 // One monitor's calibration. Each point pairs a monitor brightness percent (`monitor`) with the
@@ -295,6 +299,7 @@ impl Default for Settings {
             ambient_curves: Default::default(),
             protection_disabled: Default::default(),
             builtin_auto_brightness_off_on_protection: false,
+            infrared_presence: true,
         }
     }
 }

@@ -5,7 +5,8 @@
 
 namespace telaviva {
 
-enum class AnalysisStatus { Absent, Present, InsufficientLight, UsableLight, Error };
+// Unusable is returned only for Gray8 frames too dark or too saturated for the model to run.
+enum class AnalysisStatus { Absent, Present, InsufficientLight, UsableLight, Error, Unusable };
 
 struct FrameAnalysis {
     AnalysisStatus status = AnalysisStatus::Error;
@@ -13,9 +14,9 @@ struct FrameAnalysis {
 
 struct IFrameAnalyzer {
     virtual ~IFrameAnalyzer() = default;
-    // Present, Absent, InsufficientLight or Error.
+    // Present, Absent, InsufficientLight, Unusable (Gray8 only) or Error.
     virtual FrameAnalysis detect(const CameraFrame& frame) = 0;
-    // UsableLight, InsufficientLight or Error.
+    // UsableLight, InsufficientLight or Error. Gray8 frames are not assessed and give Error.
     virtual FrameAnalysis assessLight(const CameraFrame& frame) = 0;
     // Drops the detector now instead of waiting for the idle timer.
     virtual void releaseIdle() = 0;

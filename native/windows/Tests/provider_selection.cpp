@@ -108,6 +108,8 @@ public:
         return cpuStatus;
     }
 
+    int detectGray8(void*, const uint8_t*, size_t, int, int, int) override { return 0; }
+
     int assessLight(const uint8_t*, size_t, int, int, int) override { return 0; }
 
     int selectedProvider(void* handle) override { return providerOf(handle); }
@@ -235,7 +237,7 @@ CameraFrame validFrame()
     frame.width = 4;
     frame.height = 4;
     frame.stride = 16;
-    frame.bgra.assign(64, 0);
+    frame.pixels.assign(64, 0);
     return frame;
 }
 

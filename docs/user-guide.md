@@ -41,7 +41,7 @@ On macOS, Settings is a sidebar window with six pages, in this order: General, P
 On Windows, Settings has General, Keyboard, Automatic brightness, Advanced and About pages. On the General, Keyboard, Advanced and Automatic brightness pages, status lines use a status dot instead of a glyph, and the Keyboard page's **Volume key step** is a number box from 1 to 15. A redesign of the Windows General page and of the popup or flyout is still open.
 
 - **Language:** English (US) or Portuguese (Brazil).
-- **Camera** (**Advanced** page on macOS): the app remembers the cameras you select, up to eight, most recent first, and uses the first one that is connected, so reconnecting a camera or plugging in a preferred one is picked up without changing settings. When none is connected, it falls back to the system default camera. On Windows, infrared cameras are hidden from selection.
+- **Camera** (**Advanced** page on macOS): the app remembers the cameras you select, up to eight, most recent first, and uses the first one that is connected, so reconnecting a camera or plugging in a preferred one is picked up without changing settings. When none is connected, it falls back to the system default camera. On Windows, the infrared sensor of a camera never appears as its own entry in the camera list. It is used automatically with the camera it belongs to; see [Camera use](#camera-use) for the **Use the infrared sensor** switch.
 - **Monitored display:** the display whose brightness decides whether the camera runs. See [Laptop screen protection](#laptop-screen-protection).
 - **Sampling intervals:** the presence sampling interval defaults to 10 seconds (5 to 300 seconds). While dimmed, return checks default to 0.5 seconds (0.25 to 5 seconds). Values you have already saved are not changed.
 - **Battery behavior:** presence checking pauses on battery by default.
@@ -52,6 +52,7 @@ On Windows, Settings has General, Keyboard, Automatic brightness, Advanced and A
 - **Hardware-key steps:** see [Keyboard and hardware keys](#keyboard-and-hardware-keys).
 - **Inference device** (Advanced page): where face detection runs. See [Inference device](#inference-device).
 - **Keep camera on** (Advanced page): on by default. Turning it off can cause detection problems, depending on the camera, and can produce insufficient-light events. See [Presence protection](#presence-protection).
+- **Use the infrared sensor** (General page on Windows): on by default, and shown only for cameras that have an infrared sensor. See [Camera use](#camera-use).
 
 ## Keep awake while present
 
@@ -70,6 +71,8 @@ On Windows, the same toggle is in **Settings > General** and no permission promp
 ## Presence protection
 
 Presence protection is off until you enable it, and enabling it requests camera access. It detects any face locally. It does not identify people, enroll faces, save webcam images or send frames to a service. On macOS and Windows, a face behind a mask, or with a hand or tissue over the mouth and nose, is also recognised. A hand-sized round or hairy object can rarely be mistaken for a face, which only leaves the screen lit. Both platforms use the RetinaFace MobileNet0.25 model (see [ADR 0042](../adr/0042-occlusion-robust-face-detection.md)). Hardware checks are pending.
+
+On Windows, when the camera chosen for presence also has an infrared sensor, as many Windows Hello cameras do, and **Use the infrared sensor** is on, presence is read from the infrared sensor, day and night. The color sensor is the fallback: it is used when infrared is off, missing, or in one of the failure states listed under [Camera use](#camera-use). Infrared changes only how presence is read. A present or absent result from infrared has the same effects as one from color, including the lock after confirmed absence when that option is on. Infrared presence is not measured on hardware yet; hardware checks are pending. Cameras without an infrared sensor, and macOS, read presence from the color sensor only.
 
 ### How it works
 
@@ -99,9 +102,29 @@ The gate display is the monitored display, or the next awake display when the mo
 
 With the laptop lid closed, the built-in camera is not used. See [Laptop screen protection](#laptop-screen-protection).
 
+On Windows, a camera with an infrared sensor shows the **Use the infrared sensor** switch in **Settings > General**, under the camera picker. The switch appears only for cameras that have an infrared sensor, and only after the camera has been checked once with presence protection on, because the app learns that the camera has an infrared sensor when it takes a sample. It is on by default. Turning it off makes presence read the color sensor only, as before. The infrared sensor is paired with the color camera of the same device, so it is not listed as a separate camera in the picker, the history or the default fallback.
+
+Below the switch, a status line says in plain words what the infrared sensor is doing. Color is used for presence only in the failure states below, until the retry.
+
+- **In use:** presence reads the infrared sensor.
+- **Ready:** the infrared sensor is known and will be used for the next check. Color is not used in this state.
+- **Unusable images:** the infrared frames are black, saturated or not delivered, for example while the illuminator is off. They count as unknown, never as absence.
+- **Blocked by privacy settings:** Windows privacy settings do not allow TelaViva OLED to use the infrared sensor.
+- **In use or reserved by Windows Hello:** another app is using the infrared sensor, or Windows Hello has reserved it, for example on a laptop with Enhanced Sign-in Security.
+- **Not supported:** the infrared sensor does not offer a format the app can read.
+- **Error:** the infrared sensor could not be opened for another reason.
+
+After a problem, the app tries the infrared sensor again later, with waits that grow up to 10 minutes. A wait ends early when you save a setting that changes the infrared switch or the camera, when the camera changes, or when presence resumes; unrelated events (power, display, brightness) do not end it. When the infrared sensor produced the current present or absent result, the camera status carries the suffix **(infrared)**: the Windows footer then reads `Camera: functioning (infrared)`, for a face or for an empty scene.
+
+The infrared sensor has its own illuminator, which can glow, so you may see light from the camera, especially in a dark room. TelaViva OLED does not switch the illuminator on or off itself. Whether it lights up for an app that only reads the sensor is not yet confirmed on hardware; hardware checks are pending. If you do not want the glow, turn the switch off.
+
+With **Keep camera on** (on by default), the infrared sensor stays open between checks, as the color camera does, so its illuminator may stay lit between checks. With **Keep camera on** turned off, each check uses a one-frame session for the infrared sensor, as it does for color.
+
 ### Low light
 
 Insufficient light suspends face detection instead of counting as absence. Recovery waits 10 seconds, keeps capture running for five seconds to allow exposure adjustment, then checks a fresh frame. Two usable-light checks are required before face detection resumes. With **Keep camera on** turned off, one-frame sessions are more likely to see a dark frame while the camera adjusts its exposure, depending on the camera.
+
+On Windows, while the camera's infrared sensor is in use, darkness alone does not suspend presence, so the wait above does not apply to infrared frames. If an infrared frame is unusable, presence reads the color sensor for that check, and the rules above apply only when the color frame is also too dark. On color, on cameras without an infrared sensor, with **Use the infrared sensor** off, and on macOS, the rules above are unchanged.
 
 ### Combined reasons and sleep
 
@@ -264,6 +287,7 @@ On Windows, DirectML is supplied by Windows and is not bundled with the app. If 
 - **SmartScreen:** release builds are not code-signed yet, so Windows may show "Windows protected your PC" the first time you run `TelaViva.exe`. Only continue for a zip you downloaded from the project and checked against its SHA-256.
 - **Acceleration:** see [Inference device](#inference-device). The package ships one ONNX Runtime, the DirectML build, and uses the DirectML that comes with Windows. NPUs are not supported.
 - **Laptop screen protection:** the laptop's built-in screen takes part in protection, in the monitored display choice and in the lid rule for the built-in camera, as on macOS. See [Laptop screen protection](#laptop-screen-protection). The automatic brightness option uses **Change brightness automatically when lighting changes** in the active power plan, for AC and DC, and restores it afterwards. The laptop panel is set through Windows Management Instrumentation (WMI), which accepts only the panel's supported levels: a requested level lands on the nearest one, and 0% lands on the lowest supported level, which can be above 0%. The Windows laptop checks are not yet recorded, so these features are not verified on Windows hardware.
+- **Infrared sensor:** infrared presence detection is available on Windows only. macOS does not use the infrared sensor of such cameras, because macOS exposes only the color function of them to apps. Reaching the infrared function on a Mac would need administrator rights, a special Apple entitlement, or a driver or system extension, so TelaViva OLED keeps the color-only behavior on macOS. On a laptop where Windows Hello Enhanced Sign-in Security isolates the camera, the infrared sensor may not be available; then no infrared switch is shown and presence uses color. See [Presence protection](#presence-protection).
 
 ## Limits and compatibility
 
@@ -275,6 +299,7 @@ On Windows, DirectML is supplied by Windows and is not bundled with the app. If 
 - Setting brightness to zero does not guarantee that an OLED panel turns completely off, and it does not prevent all burn-in.
 - The macOS private APIs for the built-in brightness and the system's automatic brightness are not verified on hardware. See [Laptop screen protection](#laptop-screen-protection).
 - On a laptop with no external monitor, the camera runs for the laptop screen, subject to battery suspension and the brightness threshold.
+- Infrared presence detection is Windows only, and its hardware checks are pending. On some laptops, Windows Hello Enhanced Sign-in Security may keep the infrared sensor unavailable, and presence then uses color. See [Windows specifics](#windows-specifics).
 - Hardware validation is partial on both platforms. Recorded results, including what has not been checked, are in:
   - the [macOS release-readiness report](../specs/archived/external-monitor-control-and-oled-presence-protection/validation/release-readiness.md);
   - the [MacBook follow checklist](../specs/archived/macbook-brightness-follow/validation/hardware-checklist.md);
@@ -295,6 +320,8 @@ A camera that stops delivering images leaves `camera_failure status=busy failure
 ## Privacy
 
 Everything runs locally and the app has no telemetry. Camera frames are processed in memory and are not stored, transmitted or logged, and device identifiers are not logged. Diagnostic logs show a monitor only as a short hashed id, never by its serial number, name or connection path.
+
+On Windows, a camera's infrared sensor is a second sensor of the same camera, and presence uses it only when the camera has one and **Use the infrared sensor** is on. Its frames are processed in memory only, like color frames: they are not stored, transmitted or logged. The app never reads or uses Windows Hello templates or any other biometric data. Detection still means any face: it does not identify anyone and does not enroll faces.
 
 The only network request is an anonymous HTTPS GET to the GitHub releases API, which looks for a newer version. It is made when the About page is open, when **Check now** is pressed and, on macOS and Windows, by the automatic check: at launch if a check is due, and then at most once every 6 hours while the app runs. The automatic check is on by default; turn it off with **Check for updates automatically** in **Settings > About**. As with any request, GitHub sees your IP address, and the automatic check makes at most one request every 6 hours. Apart from the standard HTTPS headers, it sends nothing but the app version in the `User-Agent` header, and it downloads nothing. On Windows, the switch and the time of the last attempt are kept per user in the registry key `HKCU\Software\TelaVivaOLED`, not in `settings.json`.
 

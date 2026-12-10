@@ -443,3 +443,358 @@ TEST(camera_selection_lid_closed_selectable_hides_builtin)
         CHECK_EQ(open[1].id, std::string("usb-a"));
     }
 }
+
+namespace {
+
+// A source with the pairing fields set. Container ids are given as the device reports them.
+telaviva::CameraSourceRecord pairedSource(telaviva::CameraSourceKind kind, const std::string& deviceId,
+                                          const std::string& containerId, const std::string& panel = std::string(),
+                                          bool builtIn = false)
+{
+    telaviva::CameraSourceRecord source = sourceRecord(kind, deviceId);
+    source.containerId = containerId;
+    source.panel = panel;
+    source.builtIn = builtIn;
+    return source;
+}
+
+// A color group "RGB" and an infrared-only group "IR" that both carry the computer's own container id.
+std::vector<telaviva::CameraGroupRecord> computerContainerGroups(const std::string& colorPanel, bool colorBuiltIn,
+                                                                 const std::string& irPanel, bool irBuiltIn)
+{
+    return {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb",
+                                          "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}", colorPanel, colorBuiltIn)}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir",
+                                         "00000000-0000-0000-ffff-ffffffffffff", irPanel, irBuiltIn)})};
+}
+
+}  // namespace
+
+// Infrared partner (architecture Decision 2, contracts.md "Pairing rules"). Container ids compare
+// case-insensitively and ignore braces.
+
+TEST(camera_selection_partner_same_group_infrared_wins)
+{
+    // The infrared-only group has the same container, but the infrared source in the color's group wins.
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"Hello", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-A}"),
+                               pairedSource(telaviva::CameraSourceKind::Infrared, "hello-ir", "{CAM-A}")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir-only", "cam-a")})};
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "rgb");
+    CHECK(partner.has_value());
+    if (!partner) {
+        return;
+    }
+    CHECK_EQ(partner->groupIndex, std::size_t(0));
+    CHECK_EQ(partner->sourceDeviceId, std::string("hello-ir"));
+}
+
+TEST(camera_selection_partner_infrared_only_group_pairs_by_container)
+{
+    // "{CAM-A}" matches "cam-a": case and braces are ignored.
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-A}")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "cam-a")})};
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "rgb");
+    CHECK(partner.has_value());
+    if (!partner) {
+        return;
+    }
+    CHECK_EQ(partner->groupIndex, std::size_t(1));
+    CHECK_EQ(partner->sourceDeviceId, std::string("ir"));
+
+    // Braces on the infrared side only, and other case.
+    const std::vector<telaviva::CameraGroupRecord> reversed = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "Cam-A")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "{CAM-a}")})};
+    const std::optional<telaviva::InfraredPartner> other = telaviva::findInfraredPartner(reversed, "rgb");
+    CHECK(other.has_value());
+    if (other) {
+        CHECK_EQ(other->groupIndex, std::size_t(1));
+    }
+}
+
+TEST(camera_selection_partner_computer_container_pairs_with_same_builtin_panel)
+{
+    const std::vector<telaviva::CameraGroupRecord> groups = computerContainerGroups("front", true, "front", true);
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "rgb");
+    CHECK(partner.has_value());
+    if (!partner) {
+        return;
+    }
+    CHECK_EQ(partner->groupIndex, std::size_t(1));
+    CHECK_EQ(partner->sourceDeviceId, std::string("ir"));
+}
+
+TEST(camera_selection_partner_computer_container_rejects_other_panel)
+{
+    const std::vector<telaviva::CameraGroupRecord> groups = computerContainerGroups("front", true, "back", true);
+    CHECK(!telaviva::findInfraredPartner(groups, "rgb").has_value());
+}
+
+TEST(camera_selection_partner_computer_container_rejects_without_builtin)
+{
+    // Both sources must be built in.
+    const std::vector<telaviva::CameraGroupRecord> colorNotBuiltIn = computerContainerGroups("front", false, "front", true);
+    CHECK(!telaviva::findInfraredPartner(colorNotBuiltIn, "rgb").has_value());
+    const std::vector<telaviva::CameraGroupRecord> irNotBuiltIn = computerContainerGroups("front", true, "front", false);
+    CHECK(!telaviva::findInfraredPartner(irNotBuiltIn, "rgb").has_value());
+}
+
+TEST(camera_selection_partner_computer_container_rejects_empty_panel)
+{
+    const std::vector<telaviva::CameraGroupRecord> groups = computerContainerGroups("", true, "", true);
+    CHECK(!telaviva::findInfraredPartner(groups, "rgb").has_value());
+}
+
+TEST(camera_selection_partner_two_candidates_give_none)
+{
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-B}")}),
+        groupRecord(L"IR A", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir-a", "cam-b")}),
+        groupRecord(L"IR B", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir-b", "{CAM-B}")})};
+    CHECK(!telaviva::findInfraredPartner(groups, "rgb").has_value());
+}
+
+TEST(camera_selection_partner_empty_container_gives_none)
+{
+    // An empty id, or one that is only braces, never matches another such id.
+    const std::vector<telaviva::CameraGroupRecord> empty = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "")})};
+    CHECK(!telaviva::findInfraredPartner(empty, "rgb").has_value());
+
+    const std::vector<telaviva::CameraGroupRecord> braces = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{}")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "{}")})};
+    CHECK(!telaviva::findInfraredPartner(braces, "rgb").has_value());
+}
+
+TEST(camera_selection_partner_two_infrared_in_own_group_give_none)
+{
+    // Several infrared sources in the color's group give no partner, even when an infrared-only group matches.
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"Hello", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-F}"),
+                               pairedSource(telaviva::CameraSourceKind::Infrared, "ir-a", "{CAM-F}"),
+                               pairedSource(telaviva::CameraSourceKind::Infrared, "ir-b", "{CAM-F}")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir-c", "cam-f")})};
+    CHECK(!telaviva::findInfraredPartner(groups, "rgb").has_value());
+}
+
+TEST(camera_selection_partner_unknown_color_id_gives_none)
+{
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-G}")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "cam-g")})};
+    CHECK(!telaviva::findInfraredPartner(groups, "missing").has_value());
+    CHECK(!telaviva::findInfraredPartner(groups, "").has_value());
+    // An infrared device id is not a color source, so it has no partner either.
+    CHECK(!telaviva::findInfraredPartner(groups, "ir").has_value());
+}
+
+TEST(camera_selection_partner_repeated_color_id_pairs_to_the_one_infrared_device)
+{
+    // The same color id on two sources is not ambiguous: the one infrared device of the color groups pairs, in the
+    // lowest-index group that holds both the color source and that device (group 0 here).
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"Hello", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-H}"),
+                               pairedSource(telaviva::CameraSourceKind::Infrared, "hello-ir", "{CAM-H}")}),
+        groupRecord(L"Virtual", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-H}")})};
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "rgb");
+    CHECK(partner.has_value());
+    if (!partner) {
+        return;
+    }
+    CHECK_EQ(partner->groupIndex, std::size_t(0));
+    CHECK_EQ(partner->sourceDeviceId, std::string("hello-ir"));
+}
+
+TEST(camera_selection_partner_ignores_shareable)
+{
+    // A source that is not shareable is reported as unsupported by the open path, not by pairing.
+    telaviva::CameraSourceRecord ir = pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "cam-d");
+    ir.shareable = false;
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-D}")}),
+        groupRecord(L"IR", {ir})};
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "rgb");
+    CHECK(partner.has_value());
+    if (partner) {
+        CHECK_EQ(partner->sourceDeviceId, std::string("ir"));
+    }
+}
+
+TEST(camera_selection_merge_sets_partner_flag_for_paired_color_only)
+{
+    const std::vector<telaviva::CameraDeviceRecord> devices = {
+        deviceRecord("rgb", L"RGB Cam"), deviceRecord("ir", L"IR Cam"), deviceRecord("plain", L"Plain Cam")};
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"RGB Cam", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-C}")}),
+        groupRecord(L"IR Cam", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "cam-c")}),
+        groupRecord(L"Plain Cam", {pairedSource(telaviva::CameraSourceKind::Color, "plain", "{CAM-E}")})};
+    const std::vector<telaviva::CameraInfo> cameras = telaviva::mergeCameraLists(devices, groups);
+    CHECK_EQ(cameras.size(), std::size_t(3));
+    if (cameras.size() != 3) {
+        return;
+    }
+    CHECK_EQ(cameras[0].id, std::string("rgb"));
+    CHECK(!cameras[0].infrared);
+    CHECK(cameras[0].hasInfraredPartner);
+    CHECK_EQ(cameras[1].id, std::string("ir"));
+    CHECK(cameras[1].infrared);
+    CHECK(!cameras[1].hasInfraredPartner);
+    CHECK_EQ(cameras[2].id, std::string("plain"));
+    CHECK(!cameras[2].hasInfraredPartner);
+
+    // The infrared-only entry is in none of the picker, the history or the default.
+    const std::vector<telaviva::CameraInfo> picker = telaviva::selectableCameras(cameras);
+    CHECK_EQ(picker.size(), std::size_t(2));
+    const telaviva::CameraChoice fromHistory = telaviva::chooseCamera(cameras, {"ir"});
+    CHECK(fromHistory.effective.has_value());
+    if (fromHistory.effective) {
+        CHECK_EQ(fromHistory.effective->id, std::string("rgb"));
+    }
+    CHECK(fromHistory.fallbackToDefault);
+    const telaviva::CameraChoice fallback = telaviva::chooseCamera(cameras, {});
+    CHECK(fallback.effective.has_value());
+    if (fallback.effective) {
+        CHECK_EQ(fallback.effective->id, std::string("rgb"));
+    }
+    CHECK(fallback.fallbackToDefault);
+}
+
+namespace {
+
+const char* const kLenovoContainer = "{4A1F3C2E-9B7D-4E60-8A15-6C2D9F0B3E71}";
+
+// The Lenovo Performance Camera as the hardware reports it. Group 0 is infrared only, group 1 is color only, and group 2
+// holds the color and the infrared device together. Every source shares one container id, has no panel and is not built in.
+std::vector<telaviva::CameraGroupRecord> lenovoGroups()
+{
+    return {
+        groupRecord(L"IR Camera", {pairedSource(telaviva::CameraSourceKind::Infrared, "lenovo-ir", kLenovoContainer)}),
+        groupRecord(L"RGB Camera", {pairedSource(telaviva::CameraSourceKind::Color, "lenovo-color", kLenovoContainer)}),
+        groupRecord(L"LenovoCam-Group",
+                    {pairedSource(telaviva::CameraSourceKind::Color, "lenovo-color", kLenovoContainer),
+                     pairedSource(telaviva::CameraSourceKind::Infrared, "lenovo-ir", kLenovoContainer)})};
+}
+
+}  // namespace
+
+TEST(camera_selection_partner_lenovo_topology_pairs_in_combined_group)
+{
+    const std::vector<telaviva::CameraGroupRecord> groups = lenovoGroups();
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "lenovo-color");
+    CHECK(partner.has_value());
+    if (!partner) {
+        return;
+    }
+    CHECK_EQ(partner->groupIndex, std::size_t(2));
+    CHECK_EQ(partner->sourceDeviceId, std::string("lenovo-ir"));
+}
+
+TEST(camera_selection_partner_lenovo_topology_without_combined_group_pairs_by_container)
+{
+    // Without group 2 the color source has no infrared source in its group, so the shared container pairs it with group 0.
+    const std::vector<telaviva::CameraGroupRecord> all = lenovoGroups();
+    const std::vector<telaviva::CameraGroupRecord> groups = {all[0], all[1]};
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "lenovo-color");
+    CHECK(partner.has_value());
+    if (!partner) {
+        return;
+    }
+    CHECK_EQ(partner->groupIndex, std::size_t(0));
+    CHECK_EQ(partner->sourceDeviceId, std::string("lenovo-ir"));
+}
+
+TEST(camera_selection_partner_lenovo_topology_two_infrared_devices_give_none)
+{
+    // A second infrared device in the combined group, or in the color-only group: either makes two distinct devices.
+    std::vector<telaviva::CameraGroupRecord> combined = lenovoGroups();
+    combined[2].sources.push_back(pairedSource(telaviva::CameraSourceKind::Infrared, "lenovo-ir-2", kLenovoContainer));
+    CHECK(!telaviva::findInfraredPartner(combined, "lenovo-color").has_value());
+
+    std::vector<telaviva::CameraGroupRecord> colorOnly = lenovoGroups();
+    colorOnly[1].sources.push_back(pairedSource(telaviva::CameraSourceKind::Infrared, "lenovo-ir-2", kLenovoContainer));
+    CHECK(!telaviva::findInfraredPartner(colorOnly, "lenovo-color").has_value());
+}
+
+TEST(camera_selection_partner_repeated_infrared_device_is_one_candidate)
+{
+    // One device listed twice in a group, and the same device in a second color group: one candidate, in the lowest group.
+    const std::vector<telaviva::CameraGroupRecord> groups = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-K}"),
+                             pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "{CAM-K}"),
+                             pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "{CAM-K}")}),
+        groupRecord(L"Virtual", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-K}"),
+                                 pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "{CAM-K}")})};
+    const std::optional<telaviva::InfraredPartner> partner = telaviva::findInfraredPartner(groups, "rgb");
+    CHECK(partner.has_value());
+    if (!partner) {
+        return;
+    }
+    CHECK_EQ(partner->groupIndex, std::size_t(0));
+    CHECK_EQ(partner->sourceDeviceId, std::string("ir"));
+}
+
+TEST(camera_selection_partner_reasons_name_each_outcome)
+{
+    const std::vector<telaviva::CameraGroupRecord> lenovo = lenovoGroups();
+    const telaviva::InfraredPairing combined = telaviva::explainInfraredPartner(lenovo, "lenovo-color");
+    CHECK(combined.partner.has_value());
+    CHECK_EQ(combined.reason, std::string("same group"));
+
+    const std::vector<telaviva::CameraGroupRecord> withoutCombined = {lenovo[0], lenovo[1]};
+    const telaviva::InfraredPairing byContainer = telaviva::explainInfraredPartner(withoutCombined, "lenovo-color");
+    CHECK(byContainer.partner.has_value());
+    CHECK_EQ(byContainer.reason, std::string("same container"));
+
+    const telaviva::InfraredPairing missing = telaviva::explainInfraredPartner(lenovo, "missing");
+    CHECK(!missing.partner.has_value());
+    CHECK_EQ(missing.reason, std::string("no color source"));
+
+    // A color source with a container id and no infrared source anywhere.
+    const std::vector<telaviva::CameraGroupRecord> colorOnly = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "{CAM-R}")})};
+    const telaviva::InfraredPairing noInfrared = telaviva::explainInfraredPartner(colorOnly, "rgb");
+    CHECK(!noInfrared.partner.has_value());
+    CHECK_EQ(noInfrared.reason, std::string("no infrared source"));
+
+    // A color source without a container id: the container rule cannot match.
+    const std::vector<telaviva::CameraGroupRecord> noContainer = {
+        groupRecord(L"RGB", {pairedSource(telaviva::CameraSourceKind::Color, "rgb", "")}),
+        groupRecord(L"IR", {pairedSource(telaviva::CameraSourceKind::Infrared, "ir", "")})};
+    const telaviva::InfraredPairing noContainerPairing = telaviva::explainInfraredPartner(noContainer, "rgb");
+    CHECK(!noContainerPairing.partner.has_value());
+    CHECK_EQ(noContainerPairing.reason, std::string("no container id"));
+
+    // Two distinct infrared devices in the combined group.
+    std::vector<telaviva::CameraGroupRecord> several = lenovoGroups();
+    several[2].sources.push_back(pairedSource(telaviva::CameraSourceKind::Infrared, "lenovo-ir-2", kLenovoContainer));
+    const telaviva::InfraredPairing ambiguous = telaviva::explainInfraredPartner(several, "lenovo-color");
+    CHECK(!ambiguous.partner.has_value());
+    CHECK_EQ(ambiguous.reason, std::string("ambiguous: several infrared devices"));
+}
+
+TEST(camera_selection_merge_lenovo_topology_marks_color_and_hides_infrared)
+{
+    // The device names equal their group names, as on the hardware, so the infrared device is read from its own group 0.
+    const std::vector<telaviva::CameraDeviceRecord> devices = {
+        deviceRecord("lenovo-color", L"RGB Camera"), deviceRecord("lenovo-ir", L"IR Camera")};
+    const std::vector<telaviva::CameraInfo> cameras = telaviva::mergeCameraLists(devices, lenovoGroups());
+    CHECK_EQ(cameras.size(), std::size_t(2));
+    if (cameras.size() != 2) {
+        return;
+    }
+    CHECK_EQ(cameras[0].id, std::string("lenovo-color"));
+    CHECK(!cameras[0].infrared);
+    CHECK(cameras[0].hasInfraredPartner);
+    CHECK_EQ(cameras[1].id, std::string("lenovo-ir"));
+    CHECK(cameras[1].infrared);
+    CHECK(!cameras[1].hasInfraredPartner);
+
+    // The infrared-only entry is not offered in the picker.
+    const std::vector<telaviva::CameraInfo> picker = telaviva::selectableCameras(cameras);
+    CHECK_EQ(picker.size(), std::size_t(1));
+}

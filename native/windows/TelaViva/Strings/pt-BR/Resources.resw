@@ -670,6 +670,36 @@
   <data name="cameraPrivacyLink" xml:space="preserve">
     <value>Abrir configurações de privacidade</value>
   </data>
+  <data name="infrared.toggle" xml:space="preserve">
+    <value>Usar o sensor infravermelho</value>
+  </data>
+  <data name="infrared.help" xml:space="preserve">
+    <value>Quando a câmera tem um sensor infravermelho, a presença funciona no escuro. A luz dele pode brilhar.</value>
+  </data>
+  <data name="infraredStatus.ready" xml:space="preserve">
+    <value>Sensor infravermelho pronto</value>
+  </data>
+  <data name="infraredStatus.active" xml:space="preserve">
+    <value>Sensor infravermelho em uso</value>
+  </data>
+  <data name="infraredStatus.unusable" xml:space="preserve">
+    <value>Imagens infravermelhas inutilizáveis, usando cores</value>
+  </data>
+  <data name="infraredStatus.permission" xml:space="preserve">
+    <value>Sensor infravermelho bloqueado pelas configurações de privacidade, usando cores</value>
+  </data>
+  <data name="infraredStatus.busy" xml:space="preserve">
+    <value>Sensor infravermelho em uso ou reservado pelo Windows Hello, usando cores</value>
+  </data>
+  <data name="infraredStatus.unsupported" xml:space="preserve">
+    <value>Sensor infravermelho não suportado, usando cores</value>
+  </data>
+  <data name="infraredStatus.error" xml:space="preserve">
+    <value>Erro no sensor infravermelho, usando cores</value>
+  </data>
+  <data name="cameraSensor.infrared" xml:space="preserve">
+    <value>infravermelho</value>
+  </data>
   <data name="statusItem.presence.detected" xml:space="preserve">
     <value>TelaViva OLED: rosto detectado</value>
   </data>
