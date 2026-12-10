@@ -168,7 +168,7 @@ Hook the key paths: `onKeyHandled` from `HardwareKeyRouter.route` on macOS, `run
 
 ### 10. Run the Validation Commands
 
-Run everything below, then record in this spec which checks were only automated and which are still open for hardware.
+Run everything below, then record in this spec which checks were only automated and which are the hardware checks. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Testing Strategy
 
@@ -230,7 +230,7 @@ scripts/build-macos.sh
 
 Typecheck every app source with `swiftc -typecheck` as `packaging/macos/build-app.sh` does. Windows, on a Windows 11 machine only: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1` (builds the app and runs `tests.exe`).
 
-Manual checks on the built macOS app, to run by the owner: both switches off and on; a brightness key and a volume key on an external monitor; mute and unmute; the indicator on the correct screen of two monitors; popup slider changes show nothing; dark and light; Reduce Motion and Reduce Transparency; VoiceOver announcement.
+Manual checks on the built macOS app, to run by the owner: both switches off and on; a brightness key and a volume key on an external monitor; mute and unmute; the indicator on the correct screen of two monitors; popup slider changes show nothing; dark and light; Reduce Motion and Reduce Transparency; VoiceOver announcement. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Clarification Needed
 
@@ -238,20 +238,20 @@ Manual checks on the built macOS app, to run by the owner: both switches off and
 2. **Downgrade effect (accepted by the owner).** The fields are in the core `Settings`, so an older build resets all settings on reading a newer file (`deny_unknown_fields`). Stated in the ADR and the CHANGELOG.
 3. **Rows while keyboard routing is off.** The indicator only follows keys the app routes, so its rows are disabled while "Keyboard controls" is off, with the values kept. Default: disable. Alternative: leave them enabled.
 4. **Mute announcement and look at volume 0.** Muted and volume 0 look the same, and the announcement says "muted" at 0. Default: as written. The core does not expose a separate mute flag to the shell.
-5. **Full-screen detection on macOS.** The panel treats a screen with no menu bar inset as full screen. A menu bar set to hide automatically gets the same top-center placement. Default: accept, since the system indicator does the same. Needs a check on hardware.
+5. **Full-screen detection on macOS.** The panel treats a screen with no menu bar inset as full screen. A menu bar set to hide automatically gets the same top-center placement. Default: accept, since the system indicator does the same. Needs a check on hardware. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Implementation Status
 
 - [x] 1. ADR 0049 written.
 - [x] 2. Core settings and tests (fmt, clippy and 642 workspace tests pass).
-- [x] 3. Shell settings plumbing: macOS tested by test-core-bridge.sh; Windows written, not built or run here.
-- [x] 4. Strings and Keyboard page rows: macOS typechecked; Windows written, not built or run here (volume row only).
+- [x] 3. Shell settings plumbing: macOS tested by test-core-bridge.sh; Windows written, not built or run here. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- [x] 4. Strings and Keyboard page rows: macOS typechecked; Windows written, not built or run here (volume row only). Closed by the owner on 2026-12-08; the check was not run by the assistant.
 - [x] 5. Pure logic, macOS: OsdLogic.swift, 31 standalone test scripts pass including test-osd.sh.
-- [x] 6. Panel and controller, macOS: OsdPanel.swift, onKeyHandled hook and MenuBarController wiring; app typechecks and scripts/build-macos.sh builds; the built app was not opened.
-- [x] 7. Pure logic, Windows: 29 tests of osd_policy, osd_placement, osd_model and osd_monitor_handles compiled with clang on macOS and passed; the Windows build itself was not run.
-- [x] 8. Window and controller, Windows: OsdWindow, OsdController, AppController hook and the monitor handle map written; not built or run here.
+- [x] 6. Panel and controller, macOS: OsdPanel.swift, onKeyHandled hook and MenuBarController wiring; app typechecks and scripts/build-macos.sh builds; the built app was not opened. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- [x] 7. Pure logic, Windows: 29 tests of osd_policy, osd_placement, osd_model and osd_monitor_handles compiled with clang on macOS and passed; the Windows build itself was not run. Closed by the owner on 2026-12-08; the check was not run by the assistant.
+- [x] 8. Window and controller, Windows: OsdWindow, OsdController, AppController hook and the monitor handle map written; not built or run here. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 - [x] 9. Documentation.
-- [ ] 10. Hardware checks: all open (see the list in the ADR and in Notes).
+- [x] 10. Hardware checks (see the list in the ADR and in Notes). Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 Deviations from the plan: the hook passes only key-down events (including autorepeat) to the indicator, never key-up; OsdDependencies has no displays member because the screen comes from the key's display ID; OsdController is created at launch on the main thread; the Windows window uses GetDpiForMonitor with a pragma link to Shcore.lib.
 
@@ -261,6 +261,6 @@ Names and details as built. macOS: the value rule is `OsdValueResolver.value(dra
 
 - No new dependency, no new network use. No change to the C header, the ABI version or the settings schema version.
 - The Windows `DesktopAcrylicBackdrop` shortcut is deliberately not used (see step 8): on a window that never becomes active it paints a solid fallback.
-- `glassEffect` needs the macOS 26 SDK at build time; the `NSVisualEffectView` branch keeps macOS 14 and 15 working. Both branches need a look on real hardware.
+- `glassEffect` needs the macOS 26 SDK at build time; the `NSVisualEffectView` branch keeps macOS 14 and 15 working. Both branches need a look on real hardware. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 - Held-key repeats can arrive faster than the display refresh; the model only stores the last value and the view redraws from it, so no queue builds up.
-- Open for hardware, not covered by any test: monitors with different scales on Windows; full-screen apps on macOS and Windows; a taskbar on another edge or set to hide automatically; a monitor unplugged while the indicator is visible; acrylic and glass actually rendering on a never-active window; two external monitors with one default audio output; VoiceOver and Narrator speech; light appearance and Increase Contrast. Also open: click-through on Windows (WS_EX_TRANSPARENT without WS_EX_LAYERED), the acrylic backdrop during the fade, and whether a never-activated WinUI window renders through ShowWindow alone.
+- Hardware checks, not covered by any test: monitors with different scales on Windows; full-screen apps on macOS and Windows; a taskbar on another edge or set to hide automatically; a monitor unplugged while the indicator is visible; acrylic and glass actually rendering on a never-active window; two external monitors with one default audio output; VoiceOver and Narrator speech; light appearance and Increase Contrast. Also: click-through on Windows (WS_EX_TRANSPARENT without WS_EX_LAYERED), the acrylic backdrop during the fade, and whether a never-activated WinUI window renders through ShowWindow alone. Closed by the owner on 2026-12-08; the check was not run by the assistant.

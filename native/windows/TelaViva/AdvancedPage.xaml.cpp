@@ -52,18 +52,6 @@ winrt::hstring utf8(std::string_view text)
     return winrt::hstring{ out };
 }
 
-// Replaces the first "{0}" in the pattern with the value.
-winrt::hstring fillPlaceholder(winrt::hstring const& pattern, winrt::hstring const& value)
-{
-    std::wstring text{ pattern.c_str() };
-    const std::wstring placeholder = L"{0}";
-    const auto at = text.find(placeholder);
-    if (at != std::wstring::npos) {
-        text.replace(at, placeholder.size(), value.c_str());
-    }
-    return winrt::hstring{ text };
-}
-
 // "<adapter> (integrated GPU)" or "<adapter> (discrete GPU)".
 winrt::hstring withKind(std::string_view description, std::string_view kindKey)
 {
@@ -135,7 +123,7 @@ namespace winrt::TelaViva::implementation
         RowsPanel().Children().Clear();
 
         // Camera: the keep-alive switch and its warning. Built here so it follows the same rebuild as the rows below.
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("camera")));
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("camera"), true));
         alwaysOnSwitch_ = makeSwitch(loc("alwaysOnCamera"));
         alwaysOnSwitch_.Toggled([this](auto const& sender, auto const&) {
             if (suppress_ || !host_) {
@@ -144,10 +132,12 @@ namespace winrt::TelaViva::implementation
             const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
             edit([enabled](telaviva::SettingsDraft& draft) { draft.alwaysOnCamera = enabled; });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("alwaysOnCamera"), loc("alwaysOnCameraHelp"), alwaysOnSwitch_));
-        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("alwaysOnCameraWarning")));
+        // The explanation is an attached row, so it reads as the reason behind the switch.
+        const auto alwaysOnRow = telaviva::host::MakeSettingRow(L"camera", loc("alwaysOnCamera"), loc("alwaysOnCameraHelp"), alwaysOnSwitch_);
+        const auto warningRow = telaviva::host::MakeChildRow(loc("alwaysOnCameraWarningTitle"), loc("alwaysOnCameraWarning"), nullptr);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(alwaysOnRow, { warningRow }));
 
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("inference.title")));
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("inference.title"), false));
 
         const winrt::hstring deviceHeader = loc("inference.title");
         deviceBox_ = xc::ComboBox{};
@@ -163,13 +153,11 @@ namespace winrt::TelaViva::implementation
             const std::string id = deviceIds_[static_cast<std::size_t>(index)];
             edit([id](telaviva::SettingsDraft& draft) { draft.inferenceDevice = id; });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(deviceHeader, loc("inference.help"), deviceBox_));
-        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("inference.discreteHelp")));
-
-        // The device in use, and the notice when the chosen device was not used. updateReport sets its kind and text.
-        inUseLine_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
-        inUseLine_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
-        RowsPanel().Children().Append(inUseLine_);
+        // The device in use sits at the right of its attached row; updateReport sets its kind and text.
+        inUseLine_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, false);
+        const auto deviceRow = telaviva::host::MakeSettingRow(L"chip", deviceHeader, loc("inference.help"), deviceBox_);
+        const auto inUseRow = telaviva::host::MakeChildRow(loc("inference.inUseTitle"), loc("inference.discreteHelp"), inUseLine_);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(deviceRow, { inUseRow }));
 
         noticeBar_ = xc::InfoBar{};
         noticeBar_.Severity(xc::InfoBarSeverity::Warning);
@@ -253,7 +241,7 @@ namespace winrt::TelaViva::implementation
         winrt::hstring text = loc("inference.notDecided");
         if (report.decided) {
             kind = key ? telaviva::host::StatusKind::Warning : telaviva::host::StatusKind::Ok;
-            text = fillPlaceholder(loc("inference.inUse"), utf8(report.activeLabel));
+            text = utf8(report.activeLabel);
         }
         telaviva::host::UpdateStatusLine(inUseLine_, kind, text);
 

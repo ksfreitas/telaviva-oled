@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cwctype>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -92,35 +93,6 @@ winrt::hstring utf8(std::string_view text)
     return winrt::hstring{ out };
 }
 
-// Numeric entry with the core's range. Step buttons move by one step; typing outside the range is clamped.
-xc::NumberBox makeNumberBox(double minimum, double maximum, double step, double value)
-{
-    xc::NumberBox box;
-    box.Minimum(minimum);
-    box.Maximum(maximum);
-    box.SmallChange(step);
-    box.LargeChange(step * 10);
-    box.Value(value);
-    box.SpinButtonPlacementMode(xc::NumberBoxSpinButtonPlacementMode::Compact);
-    box.ValidationMode(xc::NumberBoxValidationMode::InvalidInputOverwritten);
-    box.Width(120);
-    return box;
-}
-
-// Places a unit caption after a control. The unit carries its own space where the spec has one ("N s"), and none for "N%".
-xaml::FrameworkElement withUnit(xaml::UIElement const& control, std::wstring_view unit)
-{
-    xc::TextBlock label;
-    label.Text(winrt::hstring{ unit });
-    label.VerticalAlignment(xaml::VerticalAlignment::Center);
-
-    xc::StackPanel row;
-    row.Orientation(xc::Orientation::Horizontal);
-    row.Children().Append(control);
-    row.Children().Append(label);
-    return row;
-}
-
 // Switch with empty On and Off text; the row header already names the setting.
 xc::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name)
 {
@@ -130,22 +102,6 @@ xc::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name)
     toggle.IsOn(on);
     xaml::Automation::AutomationProperties::SetName(toggle, name);
     return toggle;
-}
-
-xc::Slider makeSlider(double value)
-{
-    xc::Slider slider;
-    slider.Minimum(telaviva::protectionSliderMinimum());
-    slider.Maximum(telaviva::protectionSliderMaximum());
-    slider.StepFrequency(1.0);
-    slider.Value(value);
-    slider.Width(160);
-    return slider;
-}
-
-std::wstring percentText(double value)
-{
-    return std::to_wstring(static_cast<int>(std::lround(value))) + L"%";
 }
 
 // Return interval with up to two decimals, so 1.25 shows as "1.25" (pt-BR "1,25"). Auto uses the user's regional
@@ -193,33 +149,18 @@ winrt::Windows::Globalization::NumberFormatting::INumberFormatter2 intervalForma
     }
 }
 
-// The built-in screen's protection brightness row: listed under the visibility rule, and shown under the monitor rule.
-bool builtinTargetShown(const telaviva::Snapshot& snapshot)
-{
-    const auto& settings = snapshot.settings;
-    return telaviva::builtinEntryVisible(snapshot.builtinProtection) && telaviva::showProtectionBrightnessRow(
-        settings.presence_protection_enabled, settings.screensaver_protection_enabled,
-        telaviva::isMonitorProtected(settings.protection_disabled, telaviva::kBuiltinDisplayId));
-}
-
-// Identity of the connected monitors, and whether each one shows a target row. A change rebuilds the monitor rows.
+// Identity of the connected monitors. A change rebuilds the monitor rows.
 std::string monitorSignature(const telaviva::Snapshot& snapshot)
 {
     std::string signature;
-    const auto& settings = snapshot.settings;
     for (const auto& monitor : snapshot.monitors) {
         signature += monitor.id;
         signature.push_back('\n');
         signature += monitor.name;
         signature.push_back('\n');
-        const bool targetShown = telaviva::showProtectionBrightnessRow(settings.presence_protection_enabled,
-            settings.screensaver_protection_enabled, telaviva::isMonitorProtected(settings.protection_disabled, monitor.id));
-        signature.push_back(targetShown ? '1' : '0');
-        signature.push_back('\n');
     }
-    // The built-in rows appear and disappear with the visibility rule, so a change rebuilds them too.
+    // The built-in row appears and disappears with the visibility rule, so a change rebuilds it too.
     signature += telaviva::builtinEntryVisible(snapshot.builtinProtection) ? "builtin:1\n" : "builtin:0\n";
-    signature += builtinTargetShown(snapshot) ? "builtinTarget:1\n" : "builtinTarget:0\n";
     return signature;
 }
 
@@ -374,10 +315,9 @@ namespace winrt::TelaViva::implementation
         const telaviva::SettingsSnapshot& settings = snapshot.settings;
         builtRevision_ = snapshot.revision;
         monitorSignature_.clear();
-        targets_.clear();
 
-        // General: language and launch at login.
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("general")));
+        // General: language and launch at login. The first section has no top gap.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("general"), true));
 
         const winrt::hstring languageHeader = loc("language");
         xc::ComboBox languageBox;
@@ -403,7 +343,7 @@ namespace winrt::TelaViva::implementation
             telaviva::host::setLanguage(locale);
             notifyLanguageChanged();
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(languageHeader, winrt::hstring{}, languageBox));
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"globe", languageHeader, winrt::hstring{}, languageBox));
 
         const winrt::hstring launchHeader = loc("launch");
         xc::ToggleSwitch launchSwitch = makeSwitch(launchAtLogin_, launchHeader);
@@ -435,7 +375,7 @@ namespace winrt::TelaViva::implementation
             dialog.XamlRoot(XamlRoot());
             dialog.ShowAsync();
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(launchHeader, winrt::hstring{}, launchSwitch));
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"rocket", launchHeader, loc("launchHelp"), launchSwitch));
 
         // OLED protection. Camera problems sit at the top, where the presence controls start.
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("protection.title")));
@@ -463,12 +403,26 @@ namespace winrt::TelaViva::implementation
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.presenceProtectionEnabled = enabled; });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(presenceHeader, loc("presenceHelp"), presenceSwitch));
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"face", presenceHeader, loc("presenceHelp"), presenceSwitch));
+
+        const winrt::hstring saverHeader = loc("saver");
+        xc::ToggleSwitch saverSwitch = makeSwitch(settings.screensaver_protection_enabled, saverHeader);
+        saverSwitch.Toggled([this](auto const& sender, auto const&) {
+            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+            edit([enabled](telaviva::SettingsDraft& draft) { draft.screensaverProtectionEnabled = enabled; });
+        });
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"monitor-moon", saverHeader, loc("saverHelp"), saverSwitch));
+
+        // Presence check: the threshold, the monitored display, and the camera timing.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("presenceCheck.title")));
 
         // Brightness at or below which the camera stays off. Editable only while presence protection is on.
         // It edits the monitored display's own value, or the global value when no display resolves.
         thresholdTarget_ = telaviva::thresholdTargetId(snapshot.monitoredDisplay);
-        thresholdBox_ = makeNumberBox(kMinBrightnessMin, kMinBrightnessMax, 1.0, presenceThresholdFor(settings, thresholdTarget_));
+        auto threshold = telaviva::host::MakeNumberBox(kMinBrightnessMin, kMinBrightnessMax,
+            presenceThresholdFor(settings, thresholdTarget_), 1.0, L"%");
+        thresholdBox_ = threshold.box;
+        thresholdBox_.LargeChange(10.0);
         thresholdBox_.IsEnabled(presenceOn);
         xaml::Automation::AutomationProperties::SetName(thresholdBox_, loc("presenceMinBrightness"));
         thresholdBox_.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
@@ -490,8 +444,8 @@ namespace winrt::TelaViva::implementation
                 }
             });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
-            loc("presenceMinBrightness"), loc("presenceMinBrightnessHelp"), withUnit(thresholdBox_, L"%")));
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"sun", loc("presenceMinBrightness"),
+            loc("presenceMinBrightnessHelp"), threshold.element));
 
         // Monitored display: the display whose brightness decides when the camera runs. Directly below the threshold.
         monitoredBox_ = xc::ComboBox{};
@@ -508,10 +462,50 @@ namespace winrt::TelaViva::implementation
             host_->submit(telaviva::buildSelectMonitoredDisplayPayload(telaviva::monitoredDisplayIdForIndex(monitoredItems_, index)));
         });
         fillMonitoredBox(snapshot);
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("monitoredDisplay"), loc("monitoredDisplayHelp"), monitoredBox_));
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"monitor", loc("monitoredDisplay"), loc("monitoredDisplayHelp"), monitoredBox_));
 
-        // Keep awake while a face is detected. Its status line follows the host and is refreshed by a timer while on.
+        const winrt::hstring batteryHeader = loc("battery");
+        xc::ToggleSwitch batterySwitch = makeSwitch(settings.suspend_presence_on_battery, batteryHeader);
+        batterySwitch.Toggled([this](auto const& sender, auto const&) {
+            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+            edit([enabled](telaviva::SettingsDraft& draft) { draft.suspendPresenceOnBattery = enabled; });
+        });
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"battery", batteryHeader, loc("batteryHelp"), batterySwitch));
+
+        auto checkInterval = telaviva::host::MakeNumberBox(kPresenceIntervalMin, kPresenceIntervalMax,
+            settings.presence_sampling_interval_s, 1.0, L"s");
+        checkInterval.box.LargeChange(10.0);
+        xaml::Automation::AutomationProperties::SetName(checkInterval.box, loc("check"));
+        checkInterval.box.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+            const double value = args.NewValue();
+            if (std::isnan(value)) {
+                return;
+            }
+            edit([value](telaviva::SettingsDraft& draft) { draft.presenceSamplingIntervalS = value; });
+        });
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"timer", loc("check"), loc("checkHelp"), checkInterval.element));
+
+        auto returnInterval = telaviva::host::MakeNumberBox(kReturnIntervalMin, kReturnIntervalMax,
+            settings.return_sampling_interval_s, 0.25, L"s");
+        returnInterval.box.LargeChange(2.5);
+        if (const auto formatter = intervalFormatter(localeIndex_)) {
+            returnInterval.box.NumberFormatter(formatter);
+        }
+        xaml::Automation::AutomationProperties::SetName(returnInterval.box, loc("return"));
+        returnInterval.box.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+            const double value = args.NewValue();
+            if (std::isnan(value)) {
+                return;
+            }
+            edit([value](telaviva::SettingsDraft& draft) { draft.returnSamplingIntervalS = value; });
+        });
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"eye", loc("return"), loc("returnHelp"), returnInterval.element));
+
+        // Keep awake while a face is detected. Its status line sits inside the switch row and follows the host,
+        // refreshed by a timer while on.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("keepAwake.title")));
         const bool keepAwakeOn = settings.keep_awake_with_presence;
+        keepAwakeStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, true);
         const winrt::hstring keepAwakeHeader = loc("keepAwake.toggle");
         xc::ToggleSwitch keepAwakeSwitch = makeSwitch(keepAwakeOn, keepAwakeHeader);
         keepAwakeSwitch.Toggled([this](auto const& sender, auto const&) {
@@ -526,18 +520,17 @@ namespace winrt::TelaViva::implementation
             }
             setKeepAwakeTimerRunning(enabled);
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(keepAwakeHeader, loc("keepAwake.help"), keepAwakeSwitch));
-        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("keepAwake.monitoring")));
-
-        // Status line under the switch. updateKeepAwakeStatus sets its kind and text from the host state.
-        keepAwakeStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
-        RowsPanel().Children().Append(keepAwakeStatus_);
+        const auto keepAwakeRow = telaviva::host::MakeSettingRow(L"coffee", keepAwakeHeader, loc("keepAwake.help"), keepAwakeSwitch, keepAwakeStatus_);
+        const auto keepAwakeMonitoring = telaviva::host::MakeChildRow(loc("keepAwake.monitoringTitle"), loc("keepAwake.monitoring"), nullptr);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(keepAwakeRow, { keepAwakeMonitoring }));
+        // updateKeepAwakeStatus sets its kind and text from the host state.
         updateKeepAwakeStatus(keepAwakeOn);
         // Only while the page is shown; a rebuild before the page loads starts the refresh from Loaded.
         setKeepAwakeTimerRunning(keepAwakeOn && IsLoaded());
 
         // Lock after confirmed absence: the switch, and the wait before the locking check. The wait is editable
         // only while the switch is on, as the presence threshold is only editable while presence protection is on.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("lock.title")));
         const bool lockOn = settings.lock_on_absence;
         const winrt::hstring lockHeader = loc("lock.toggle");
         xc::ToggleSwitch lockSwitch = makeSwitch(lockOn, lockHeader);
@@ -548,11 +541,14 @@ namespace winrt::TelaViva::implementation
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.lockOnAbsence = enabled; });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(lockHeader, loc("lock.help"), lockSwitch));
+        const auto lockRow = telaviva::host::MakeSettingRow(L"lock", lockHeader, loc("lock.help"), lockSwitch);
 
-        lockDelayBox_ = telaviva::host::MakeNumberBox(kLockDelayMin, kLockDelayMax, settings.lock_delay_s, 1.0);
+        auto lockDelay = telaviva::host::MakeNumberBox(kLockDelayMin, kLockDelayMax, settings.lock_delay_s, 1.0, L"s");
+        lockDelayBox_ = lockDelay.box;
         lockDelayBox_.IsEnabled(lockOn);
         xaml::Automation::AutomationProperties::SetName(lockDelayBox_, loc("lock.delay"));
+        // The explanation is only a help text: the attached row shows the wait by its title alone.
+        xaml::Automation::AutomationProperties::SetHelpText(lockDelayBox_, loc("lock.delayHelp"));
         lockDelayBox_.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
             const double value = args.NewValue();
             // Not a number: the box keeps its last valid value and nothing is saved.
@@ -564,65 +560,23 @@ namespace winrt::TelaViva::implementation
             const double seconds = static_cast<double>(std::lround(std::clamp(value, kLockDelayMin, kLockDelayMax)));
             edit([seconds](telaviva::SettingsDraft& draft) { draft.lockDelayS = seconds; });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("lock.delay"), loc("lock.delayHelp"), lockDelayBox_));
+        const auto lockDelayRow = telaviva::host::MakeChildRow(loc("lock.delay"), winrt::hstring{}, lockDelay.element);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(lockRow, { lockDelayRow }));
 
-        const winrt::hstring saverHeader = loc("saver");
-        xc::ToggleSwitch saverSwitch = makeSwitch(settings.screensaver_protection_enabled, saverHeader);
-        saverSwitch.Toggled([this](auto const& sender, auto const&) {
-            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
-            edit([enabled](telaviva::SettingsDraft& draft) { draft.screensaverProtectionEnabled = enabled; });
-        });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(saverHeader, winrt::hstring{}, saverSwitch));
-        // One target row per connected monitor, filled by buildMonitorRows.
-        targetsPanel_ = xc::StackPanel{};
-        targetsPanel_.Spacing(8);
-        RowsPanel().Children().Append(targetsPanel_);
-
-        const winrt::hstring batteryHeader = loc("battery");
-        xc::ToggleSwitch batterySwitch = makeSwitch(settings.suspend_presence_on_battery, batteryHeader);
-        batterySwitch.Toggled([this](auto const& sender, auto const&) {
-            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
-            edit([enabled](telaviva::SettingsDraft& draft) { draft.suspendPresenceOnBattery = enabled; });
-        });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(batteryHeader, winrt::hstring{}, batterySwitch));
-
-        xc::NumberBox checkBox = makeNumberBox(kPresenceIntervalMin, kPresenceIntervalMax, 1.0, settings.presence_sampling_interval_s);
-        xaml::Automation::AutomationProperties::SetName(checkBox, loc("check"));
-        checkBox.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
-            const double value = args.NewValue();
-            if (std::isnan(value)) {
-                return;
-            }
-            edit([value](telaviva::SettingsDraft& draft) { draft.presenceSamplingIntervalS = value; });
-        });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("check"), winrt::hstring{}, withUnit(checkBox, L" s")));
-
-        xc::NumberBox returnBox = makeNumberBox(kReturnIntervalMin, kReturnIntervalMax, 0.25, settings.return_sampling_interval_s);
-        if (const auto formatter = intervalFormatter(localeIndex_)) {
-            returnBox.NumberFormatter(formatter);
-        }
-        xaml::Automation::AutomationProperties::SetName(returnBox, loc("return"));
-        returnBox.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
-            const double value = args.NewValue();
-            if (std::isnan(value)) {
-                return;
-            }
-            edit([value](telaviva::SettingsDraft& draft) { draft.returnSamplingIntervalS = value; });
-        });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("return"), winrt::hstring{}, withUnit(returnBox, L" s")));
-
-        // Monitors in protection: one switch per connected monitor, filled by buildMonitorRows.
+        // Monitors in protection: one row per monitor and the Laptop screen, filled by buildMonitorRows.
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("protection.monitors.title")));
-        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("protection.monitors.help")));
         monitorsPanel_ = xc::StackPanel{};
-        monitorsPanel_.Spacing(8);
+        monitorsPanel_.Spacing(4);
         RowsPanel().Children().Append(monitorsPanel_);
+        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("protection.monitors.help")));
 
-        // Availability: the camera picker, its status, and the two help captions.
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("availability")));
+        // Camera: the picker with its status in the row, filled below from the latest snapshot.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("camera")));
 
         cameraBox_ = xc::ComboBox{};
         xaml::Automation::AutomationProperties::SetName(cameraBox_, loc("camera"));
+        // The display note has no caption on this page now, so it stays on the picker as help text.
+        xaml::Automation::AutomationProperties::SetHelpText(cameraBox_, loc("displayHelp"));
         cameraBox_.SelectionChanged([this](auto const& sender, auto const&) {
             if (suppress_ || !host_) {
                 return;
@@ -638,30 +592,22 @@ namespace winrt::TelaViva::implementation
             }
             host_->submit(telaviva::buildSelectCameraPayload(id));
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(loc("camera"), winrt::hstring{}, cameraBox_));
 
-        // Camera status line: a dot and the camera state. updateCameraStatus sets its kind and text on every poll.
-        cameraStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
-        cameraStatus_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
-        RowsPanel().Children().Append(cameraStatus_);
+        // Camera status line inside the row: a dot and the status. updateCameraStatus sets its kind and text on every poll.
+        cameraStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, true);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"camera", loc("camera"), loc("cameraHelp"), cameraBox_, cameraStatus_));
 
-        // Infrared presence: the switch, shown only while the camera has an infrared sensor (updateInfrared).
+        // Infrared presence: its own row after the camera, shown only while the camera has an infrared sensor (updateInfrared).
         const winrt::hstring infraredHeader = loc("infrared.toggle");
         xc::ToggleSwitch infraredSwitch = makeSwitch(settings.infrared_presence, infraredHeader);
         infraredSwitch.Toggled([this](auto const& sender, auto const&) {
             const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
             edit([enabled](telaviva::SettingsDraft& draft) { draft.infraredPresence = enabled; });
         });
-        infraredRow_ = telaviva::host::MakeSettingRow(infraredHeader, loc("infrared.help"), infraredSwitch);
+        // Infrared status line inside the row: a dot and the infrared state. updateInfrared sets its kind and text and hides it when there is none.
+        infraredStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, true);
+        infraredRow_ = telaviva::host::MakeSettingRow(L"eye", infraredHeader, loc("infrared.help"), infraredSwitch, infraredStatus_);
         RowsPanel().Children().Append(infraredRow_);
-
-        // Infrared status line under the switch: a dot and the infrared state. updateInfrared sets it and hides it when there is none.
-        infraredStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{});
-        infraredStatus_.Margin(xaml::Thickness{ 4, 4, 0, 0 });
-        RowsPanel().Children().Append(infraredStatus_);
-
-        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("cameraHelp")));
-        RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("displayHelp")));
 
         // Fills everything from the latest snapshot, the same data the poll reads from.
         cameras_ = pickerCameras(host_ ? host_->cameras() : std::vector<telaviva::CameraInfo>{});
@@ -716,8 +662,6 @@ namespace winrt::TelaViva::implementation
         updateInfrared(snapshot);
         if (monitorSignature(snapshot) != monitorSignature_) {
             buildMonitorRows(snapshot);
-        } else {
-            updateTargets(snapshot);
         }
         syncMonitoredDisplay(snapshot);
     }
@@ -766,16 +710,22 @@ namespace winrt::TelaViva::implementation
     {
         // The status key, the kind and the sensor suffix come from the helper, which the flyout's camera line also uses.
         const telaviva::CameraStatusText status = telaviva::cameraStatusText(snapshot.camera);
-        // "Camera: <status>", the same line the status row and the warning show. A face or absence read from
-        // infrared ends with the sensor name in parentheses.
-        std::wstring text = telaviva::host::Str("camera") + L": " + telaviva::host::Str("cameraStatus." + status.statusKey);
+        const std::wstring statusText = telaviva::host::Str("cameraStatus." + status.statusKey);
+        // A face or absence read from infrared ends with the sensor name in parentheses.
+        std::wstring suffix;
         if (status.sensorSuffixKey) {
-            text += L" (" + telaviva::host::Str(*status.sensorSuffixKey) + L")";
+            suffix = L" (" + telaviva::host::Str(*status.sensorSuffixKey) + L")";
         }
-        const winrt::hstring line{ text };
+        // The warning shows the full "Camera: status" line; the camera row shows the status alone, capitalized.
+        const winrt::hstring line{ telaviva::host::Str("camera") + L": " + statusText + suffix };
+        std::wstring rowText = statusText;
+        if (!rowText.empty()) {
+            rowText[0] = static_cast<wchar_t>(std::towupper(rowText[0]));
+        }
+        rowText += suffix;
 
         // Denied, busy, unavailable and error open the warning; only denial links to the Windows setting.
-        telaviva::host::UpdateStatusLine(cameraStatus_, hostStatusKind(status.statusKind), line);
+        telaviva::host::UpdateStatusLine(cameraStatus_, hostStatusKind(status.statusKind), winrt::hstring{ rowText });
         cameraInfoBar_.Message(line);
         cameraInfoBar_.IsOpen(status.attention);
         cameraLink_.Visibility(status.statusKey == "permission" ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
@@ -803,8 +753,6 @@ namespace winrt::TelaViva::implementation
     {
         monitorSignature_ = monitorSignature(snapshot);
         monitorsPanel_.Children().Clear();
-        targetsPanel_.Children().Clear();
-        targets_.clear();
         if (snapshot.monitors.empty()) {
             monitorsPanel_.Children().Append(telaviva::host::MakeCaption(loc("protection.monitors.none")));
         }
@@ -826,23 +774,10 @@ namespace winrt::TelaViva::implementation
                     }
                 });
             });
-            monitorsPanel_.Children().Append(telaviva::host::MakeSettingRow(name, winrt::hstring{}, toggle));
-
-            // Protection brightness for this monitor, shown only while it is protected and presence or
-            // screensaver protection dims it.
-            const auto& settings = snapshot.settings;
-            if (!telaviva::showProtectionBrightnessRow(settings.presence_protection_enabled,
-                    settings.screensaver_protection_enabled, telaviva::isMonitorProtected(disabled, id))) {
-                continue;
-            }
-
-            // Screensaver target for this monitor, shown clamped to 1..50. The core clamps it when applied.
-            const auto& targets = settings.screensaver_targets;
-            const auto found = targets.find(id);
-            addTargetRow(id, name, found == targets.end() ? 0.0 : found->second, monitor.brightness.supported);
+            monitorsPanel_.Children().Append(telaviva::host::MakeSettingRow(L"monitor", name, loc("protection.monitor.subtitle"), toggle));
         }
 
-        // The built-in screen, listed only under the visibility rule. Its switch, option and target row sit after the monitors.
+        // The built-in screen, listed only under the visibility rule. Its automatic brightness option is an attached row.
         if (telaviva::builtinEntryVisible(snapshot.builtinProtection)) {
             const auto& settings = snapshot.settings;
             const std::string builtinId = telaviva::kBuiltinDisplayId;
@@ -861,7 +796,7 @@ namespace winrt::TelaViva::implementation
                     }
                 });
             });
-            monitorsPanel_.Children().Append(telaviva::host::MakeSettingRow(builtinName, loc("builtin.protection.toggle.help"), builtinToggle));
+            const auto builtinRow = telaviva::host::MakeSettingRow(L"laptop", builtinName, loc("builtin.protection.toggle.help"), builtinToggle);
 
             // Turns automatic brightness off while the built-in screen is protected. It is its own setting, not part of the monitor set.
             xc::ToggleSwitch optionToggle = makeSwitch(settings.builtin_auto_brightness_off_on_protection, loc("builtin.protection.option.title"));
@@ -869,64 +804,9 @@ namespace winrt::TelaViva::implementation
                 const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
                 edit([enabled](telaviva::SettingsDraft& draft) { draft.builtinAutoBrightnessOffOnProtection = enabled; });
             });
-            monitorsPanel_.Children().Append(telaviva::host::MakeSettingRow(
-                loc("builtin.protection.option.title"), loc("builtin.protection.option.help"), optionToggle));
-
-            // Protection brightness for the built-in screen, under the same rule as the monitor rows.
-            if (builtinTargetShown(snapshot)) {
-                const auto& targets = settings.screensaver_targets;
-                const auto found = targets.find(builtinId);
-                addTargetRow(builtinId, builtinName, found == targets.end() ? 0.0 : found->second, true);
-            }
-        }
-    }
-
-    void GeneralPage::addTargetRow(const std::string& id, const winrt::hstring& name, double stored, bool brightnessSupported)
-    {
-        TargetRow row;
-        row.monitorId = id;
-        row.slider = makeSlider(telaviva::clampProtectionBrightness(stored).value);
-        // A monitor without DDC brightness has no level to set.
-        row.slider.IsEnabled(telaviva::protectionSliderEnabled(brightnessSupported));
-        // Named after the display, so the slider reads as its target; the percent is its item status.
-        const std::wstring sliderName = telaviva::host::Str("protectionBrightness") + L", " + name.c_str();
-        xaml::Automation::AutomationProperties::SetName(row.slider, winrt::hstring{ sliderName });
-        xaml::Automation::AutomationProperties::SetItemStatus(row.slider, winrt::hstring{ percentText(row.slider.Value()) });
-        row.readout = xc::TextBlock{};
-        row.readout.Text(percentText(row.slider.Value()));
-        row.readout.MinWidth(48);
-        row.readout.VerticalAlignment(xaml::VerticalAlignment::Center);
-        xaml::Automation::AutomationProperties::SetAccessibilityView(row.readout, xaml::Automation::Peers::AccessibilityView::Raw);
-
-        xc::StackPanel line;
-        line.Orientation(xc::Orientation::Horizontal);
-        line.Spacing(8);
-        line.Children().Append(row.slider);
-        line.Children().Append(row.readout);
-
-        row.slider.ValueChanged([this, id, readout = row.readout](auto const& sender, auto const&) {
-            const double value = sender.as<xc::Slider>().Value();
-            readout.Text(percentText(value));
-            xaml::Automation::AutomationProperties::SetItemStatus(sender.as<xc::Slider>(), winrt::hstring{ percentText(value) });
-            if (suppress_) {
-                return;
-            }
-            edit([id, value](telaviva::SettingsDraft& draft) { draft.screensaverTargets[id] = value; });
-        });
-        targets_.push_back(row);
-        targetsPanel_.Children().Append(telaviva::host::MakeSettingRow(loc("protectionBrightness"), name, line));
-    }
-
-    void GeneralPage::updateTargets(const telaviva::Snapshot& snapshot)
-    {
-        for (auto& row : targets_) {
-            const auto monitor = std::find_if(snapshot.monitors.begin(), snapshot.monitors.end(),
-                [&row](const telaviva::MonitorSnapshot& candidate) { return candidate.id == row.monitorId; });
-            if (monitor == snapshot.monitors.end()) {
-                continue;
-            }
-            // Brightness support can change after the row is built; the stored target stays as the user set it.
-            row.slider.IsEnabled(telaviva::protectionSliderEnabled(monitor->brightness.supported));
+            const auto optionRow = telaviva::host::MakeChildRow(
+                loc("builtin.protection.option.title"), loc("builtin.protection.option.help"), optionToggle);
+            monitorsPanel_.Children().Append(telaviva::host::MakeSettingGroup(builtinRow, { optionRow }));
         }
     }
 

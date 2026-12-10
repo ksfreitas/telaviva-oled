@@ -14,13 +14,14 @@ namespace telaviva {
 // Matches PopupMetrics::maxVisibleCards; the measured layout below uses it directly.
 inline constexpr std::size_t kMeasuredVisibleCards = 3;
 
-// Placeholder values. Tune them against real Windows 11 flyouts in a later prototype.
+// Width, header, footer and card-area padding are the Windows flyout board's measurements (DIP).
+// The card heights and the empty state are not yet checked against the board.
 struct PopupMetrics {
     double width = 360;
-    double headerHeight = 0;
-    double footerHeight = 56;
+    double headerHeight = 64;
+    double footerHeight = 48;
     double cardSpacing = 8;
-    double outerPadding = 12;
+    double outerPadding = 8;  // vertical margin of the card area
     double emptyStateHeight = 96;
     double cardHeightBrightnessAndVolume = 132;
     double cardHeightFollowedWithProtection = 132;

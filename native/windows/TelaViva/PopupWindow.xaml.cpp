@@ -4,6 +4,7 @@
 #include "pch.h"
 #include "PopupWindow.xaml.h"
 #include "MonitorCard.xaml.h"
+#include "Host/LineIcon.h"
 #include "Host/Strings.h"
 #include "microsoft.ui.xaml.window.h"
 
@@ -15,6 +16,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Graphics.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 
 #include <dwmapi.h>
@@ -51,6 +53,25 @@ namespace winrt::TelaViva::implementation
             return winrt::hstring{ telaviva::host::Str(key) };
         }
 
+        // Application resources resolve theme keys for the active theme, so the brush follows it.
+        Microsoft::UI::Xaml::Media::Brush themeBrush(std::wstring_view key)
+        {
+            return Microsoft::UI::Xaml::Application::Current().Resources()
+                .Lookup(winrt::box_value(winrt::hstring{ key })).as<Microsoft::UI::Xaml::Media::Brush>();
+        }
+
+        // Detected and low light use the styleguide colors; the other states follow the theme.
+        Microsoft::UI::Xaml::Media::Brush cameraDotBrush(telaviva::host::PresenceIcon presence)
+        {
+            if (presence == telaviva::host::PresenceIcon::Detected) {
+                return Microsoft::UI::Xaml::Media::SolidColorBrush{ winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x5E, 0xC8, 0xF2) };
+            }
+            if (presence == telaviva::host::PresenceIcon::LowLight) {
+                return Microsoft::UI::Xaml::Media::SolidColorBrush{ winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0xF0, 0xB4, 0x29) };
+            }
+            return themeBrush(L"TextFillColorSecondaryBrush");
+        }
+
         // The Windows flyout stroke is subtle; the bright default border was the S11 defect.
         bool isDarkTheme()
         {
@@ -78,7 +99,7 @@ namespace winrt::TelaViva::implementation
 
         void applyBorderColor(HWND hwnd)
         {
-            COLORREF color = isDarkTheme() ? RGB(58, 58, 58) : RGB(200, 200, 200);
+            COLORREF color = isDarkTheme() ? RGB(61, 61, 61) : RGB(200, 200, 200);
             // DWM takes a COLORREF, not a theme resource, so high contrast uses the system frame color.
             if (isHighContrast()) {
                 color = GetSysColor(COLOR_WINDOWFRAME);
@@ -105,12 +126,23 @@ namespace winrt::TelaViva::implementation
         }
 
         // Keep in step with the RootGrid Padding in PopupWindow.xaml.
-        constexpr double kRootPadding = 12;
+        constexpr double kRootPadding = 0;
+        // Keep in step with the CardsPanel side margin in PopupWindow.xaml.
+        constexpr double kCardSideMargin = 12;
+        // Slack added to each measured card height: at fractional scales (125%, 150%) the laid-out card is up to ~3 DIP taller than its measured desired height, which clipped the bottom of the card in the scroll viewport.
+        constexpr double kCardMeasureSlack = 4.0;
     }
 
     PopupWindow::PopupWindow()
     {
         InitializeComponent();
+
+        // Line icons fill the buttons and Border hosts declared in the XAML; the markup itself carries no icon glyphs.
+        RefreshButton().Content(telaviva::host::MakeLineIcon(L"refresh", 16, 1.5));
+        QuitButton().Content(telaviva::host::MakeLineIcon(L"power", 16, 1.5));
+        NoticeIcon().Child(telaviva::host::MakeLineIcon(L"warning", 16, 1.5));
+        CameraBannerIcon().Child(telaviva::host::MakeLineIcon(L"warning", 16, 1.5));
+        SettingsIcon().Child(telaviva::host::MakeLineIcon(L"gear", 16, 1.4));
 
         // Unpackaged WinUI gives the window its HWND only through IWindowNative.
         Window window = *this;
@@ -147,6 +179,9 @@ namespace winrt::TelaViva::implementation
         NoticeText().Text(localized("flyout.coreunavailable"));
         AppTitleText().Text(localized("app"));
 
+        // The header mark is drawn in code, so there is no image file that can fail to load.
+        AppMarkHost().Child(telaviva::host::MakeAppMark(32));
+
         const winrt::hstring refreshText = localized("flyout.refresh");
         Microsoft::UI::Xaml::Controls::ToolTipService::SetToolTip(RefreshButton(), winrt::box_value(refreshText));
         Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(RefreshButton(), refreshText);
@@ -157,6 +192,7 @@ namespace winrt::TelaViva::implementation
         });
 
         const winrt::hstring settingsText = localized("flyout.button.settings");
+        SettingsButtonText().Text(settingsText);
         Microsoft::UI::Xaml::Controls::ToolTipService::SetToolTip(SettingsButton(), winrt::box_value(settingsText));
         Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(SettingsButton(), settingsText);
         SettingsButton().Click([this](auto const&, auto const&) {
@@ -220,13 +256,40 @@ namespace winrt::TelaViva::implementation
 
     void PopupWindow::UpdateState(const telaviva::host::FlyoutState& state)
     {
-        // The footer camera line is always shown; the warning above the cards only while the core is up.
+        // The header camera line is always shown; the banner above the cards only while the core is up.
         CameraStatusText().Text(winrt::hstring{ state.cameraText });
-        const bool showNotice = state.coreAvailable && state.cameraNotice.visible;
-        CameraInfoBar().Message(winrt::hstring{ state.cameraNotice.text });
-        CameraInfoBar().Content(state.cameraNotice.permission ? cameraLink_
-            : winrt::Windows::Foundation::IInspectable{ nullptr });
-        CameraInfoBar().IsOpen(showNotice);
+        CameraDot().Fill(cameraDotBrush(state.presence));
+
+        // The banner is one labelled region for screen readers: the title, then the message. The title line
+        // collapses while empty, and the name is then the message alone.
+        auto setBanner = [this](winrt::hstring const& title, winrt::hstring const& message) {
+            CameraBannerTitle().Text(title);
+            CameraBannerTitle().Visibility(title.empty() ? Microsoft::UI::Xaml::Visibility::Collapsed
+                : Microsoft::UI::Xaml::Visibility::Visible);
+            CameraBannerMessage().Text(message);
+
+            std::wstring name;
+            if (!title.empty()) {
+                name.append(title.data(), title.size()).append(L". ");
+            }
+            name.append(message.data(), message.size());
+            Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(CameraBanner(), winrt::hstring{ name });
+        };
+
+        // Low light replaces the attention text: it is the one state with its own wording.
+        if (state.coreAvailable && state.cameraLowLight) {
+            setBanner(localized("flyout.lowLight.title"), localized("flyout.lowLight.text"));
+            CameraBannerAction().Content(winrt::Windows::Foundation::IInspectable{ nullptr });
+            CameraBanner().Visibility(Microsoft::UI::Xaml::Visibility::Visible);
+        }
+        else {
+            const bool showNotice = state.coreAvailable && state.cameraNotice.visible;
+            setBanner(winrt::hstring{}, winrt::hstring{ state.cameraNotice.text });
+            CameraBannerAction().Content(state.cameraNotice.permission ? cameraLink_
+                : winrt::Windows::Foundation::IInspectable{ nullptr });
+            CameraBanner().Visibility(showNotice ? Microsoft::UI::Xaml::Visibility::Visible
+                : Microsoft::UI::Xaml::Visibility::Collapsed);
+        }
 
         // Drop cards for monitors that are gone, detaching their elements from the panel.
         auto children = CardsPanel().Children();
@@ -296,7 +359,8 @@ namespace winrt::TelaViva::implementation
         flag(CardsScroll().Visibility() == Microsoft::UI::Xaml::Visibility::Visible);
         flag(EmptyPanel().Visibility() == Microsoft::UI::Xaml::Visibility::Visible);
         flag(NoticePanel().Visibility() == Microsoft::UI::Xaml::Visibility::Visible);
-        flag(CameraInfoBar().IsOpen());
+        flag(CameraBanner().Visibility() == Microsoft::UI::Xaml::Visibility::Visible);
+        flag(state.cameraLowLight);
         layoutKey.push_back(hash(state.cameraText));
         layoutKey.push_back(hash(state.cameraNotice.text));
         for (const auto& entry : ordered) {
@@ -316,12 +380,14 @@ namespace winrt::TelaViva::implementation
         const double scale = (dpi != 0 ? dpi : 96) / 96.0;
         const telaviva::PopupMetrics metrics = flyoutMetrics();
 
-        // Measured at the width the RootGrid gives the content, with no height limit, so the
-        // desired height includes text scale and wrapping.
-        const double contentWidth = metrics.width - 2 * kRootPadding;
-        const winrt::Windows::Foundation::Size available{
-            static_cast<float>(contentWidth), std::numeric_limits<float>::infinity() };
-        auto measure = [&](Microsoft::UI::Xaml::UIElement const& element) {
+        // Measured with no height limit, so the desired height includes text scale and wrapping.
+        // Cards sit inside the side margins; the header, banner, footer and empty/notice rows span the width.
+        const double cardWidth = metrics.width - 2 * kCardSideMargin;
+        auto measure = [](Microsoft::UI::Xaml::UIElement const& element, double width) {
+            const winrt::Windows::Foundation::Size available{
+                static_cast<float>(width), std::numeric_limits<float>::infinity() };
+            // Applies the control templates (ToggleSwitch, Slider), so the desired height is the final one and not a smaller pre-template value.
+            element.UpdateLayout();
             element.Measure(available);
             return std::max(0.0, static_cast<double>(element.DesiredSize().Height));
         };
@@ -330,24 +396,24 @@ namespace winrt::TelaViva::implementation
         std::vector<double> rows;
         if (CardsScroll().Visibility() == Microsoft::UI::Xaml::Visibility::Visible) {
             for (auto const& child : CardsPanel().Children()) {
-                rows.push_back(measure(child));
+                rows.push_back(measure(child, cardWidth) + kCardMeasureSlack);
             }
         }
         else if (EmptyPanel().Visibility() == Microsoft::UI::Xaml::Visibility::Visible) {
-            rows.push_back(measure(EmptyPanel()));
+            rows.push_back(measure(EmptyPanel(), metrics.width));
         }
         else if (NoticePanel().Visibility() == Microsoft::UI::Xaml::Visibility::Visible) {
-            rows.push_back(measure(NoticePanel()));
+            rows.push_back(measure(NoticePanel(), metrics.width));
         }
 
         // The camera warning sits above the list and adds its own top margin.
         double notice = 0;
-        if (CameraInfoBar().IsOpen()) {
-            notice = CameraInfoBar().Margin().Top + measure(CameraInfoBar());
+        if (CameraBanner().Visibility() == Microsoft::UI::Xaml::Visibility::Visible) {
+            notice = CameraBanner().Margin().Top + measure(CameraBanner(), metrics.width);
         }
 
-        const double header = measure(HeaderRow());
-        const double footer = measure(FooterPanel());
+        const double header = measure(HeaderRow(), metrics.width);
+        const double footer = measure(FooterPanel(), metrics.width);
 
         // The work area is in pixels; the layout works in DIP.
         double workAreaHeight = std::numeric_limits<double>::infinity();
@@ -356,8 +422,9 @@ namespace winrt::TelaViva::implementation
             workAreaHeight = (info.rcWork.bottom - info.rcWork.top) / scale;
         }
 
+        // The root has no padding; the card area's top margin is the only vertical padding left.
         const telaviva::PopupHeight layout = telaviva::computePopupHeight(rows, header, footer, notice,
-            metrics.cardSpacing, 2 * kRootPadding, metrics.maxHeight, workAreaHeight);
+            metrics.cardSpacing, 2 * kRootPadding + metrics.outerPadding, metrics.maxHeight, workAreaHeight);
         CardsScroll().VerticalScrollBarVisibility(layout.needsScroll
             ? Microsoft::UI::Xaml::Controls::ScrollBarVisibility::Auto
             : Microsoft::UI::Xaml::Controls::ScrollBarVisibility::Disabled);

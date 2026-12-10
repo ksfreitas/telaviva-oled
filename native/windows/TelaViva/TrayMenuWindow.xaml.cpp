@@ -3,6 +3,7 @@
 
 #include "pch.h"
 #include "TrayMenuWindow.xaml.h"
+#include "Host/LineIcon.h"
 #include "Host/Strings.h"
 #include "microsoft.ui.xaml.window.h"
 
@@ -136,6 +137,11 @@ namespace winrt::TelaViva::implementation
     TrayMenuWindow::TrayMenuWindow()
     {
         InitializeComponent();
+
+        // Line icons of the three rows, drawn by the shared helper in Host/LineIcon.h.
+        SettingsItemIcon().Child(telaviva::host::MakeLineIcon(L"gear", 16, 1.5));
+        AboutItemIcon().Child(telaviva::host::MakeLineIcon(L"info", 16, 1.5));
+        QuitItemIcon().Child(telaviva::host::MakeLineIcon(L"power", 16, 1.5));
 
         // Unpackaged WinUI gives the window its HWND only through IWindowNative.
         Window window = *this;

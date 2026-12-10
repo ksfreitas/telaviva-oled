@@ -266,7 +266,7 @@ fn directml_runtime_detects_face_like_cpu_runtime() {
         1
     );
     assert_eq!(result.status, 1);
-    assert!(result.confidence >= 0.8);
+    assert!(result.confidence >= 0.5);
     eprintln!(
         "directml runtime: fixture status={} confidence={:.6} provider={selected}",
         result.status, result.confidence

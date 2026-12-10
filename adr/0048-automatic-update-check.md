@@ -1,9 +1,9 @@
 # ADR-0048: Automatic update check, on by default
 
-**Status:** Accepted; implemented on macOS and Windows; Windows hand check pending
+**Status:** Accepted; implemented on macOS and Windows. Windows hand check: Closed by the owner on 2026-12-08; the check was not run by the assistant.
 **Date:** 2026-12-08
 **Feature:** automatic-update-check
-**Spec:** [Spec](../specs/automatic-update-check.md)
+**Spec:** [Spec](../specs/archived/automatic-update-check/spec.md)
 
 ## Context
 
@@ -25,7 +25,7 @@ The owner wants the app to look for a new release by itself, with one switch to 
 - Turning the switch off stops new background requests and cancels the pending timer, so none is sent until the switch is turned on again. A request already in flight finishes and shows its result. Turning it on arms the timer again.
 - Opening About and "Check now" behave as in ADR 0026, whatever the switch says. Opening About still reuses a settled result younger than 6 hours, and "Check now" still waits 30 seconds between presses.
 - The result is shown only in the About page. There is no notification, badge or menu item.
-- macOS was implemented first, because the owner scoped this change to macOS only. Windows follows these same rules and was implemented on 2026-12-08 (checks 7.1 to 7.6 in the plan `specs/automatic-update-check.md`); its hand check on Windows 11 is pending, see Consequences.
+- macOS was implemented first, because the owner scoped this change to macOS only. Windows follows these same rules and was implemented on 2026-12-08 (checks 7.1 to 7.6 in the plan `specs/archived/automatic-update-check/spec.md`). Its hand check on Windows 11: Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Alternatives Considered
 
@@ -44,4 +44,4 @@ The owner wants the app to look for a new release by itself, with one switch to 
 - An available update is seen only after the user opens About. The menu bar and the tray show nothing.
 - Nothing new is written to `settings.json`, so an older build still reads the settings of a newer one and opens the file untouched.
 - The network rule in AGENTS.md, and the other documents that say the check runs only from About, are updated in the same change.
-- Windows (2026-12-08): implemented under the same rules. `RegistryUpdatePreferences` keeps `AutoUpdateCheck` (DWORD, default on) and `LastUpdateAttempt` (QWORD, Unix seconds) under `HKCU\Software\TelaVivaOLED`. `AutoUpdateScheduler` applies the same policy as macOS (6 hours, due at launch, a clock moved back counts as due, one-shot timer, attempt stored before the request), driven by a UI-thread timer in `AppController`. The switch is the first row of the Updates section, directly above the update card, and the "Last checked" line uses `UpdateChecker::lastSettledUnixSeconds`. The statement above that Windows checks only from About is superseded. The Windows hand check is pending.
+- Windows (2026-12-08): implemented under the same rules. `RegistryUpdatePreferences` keeps `AutoUpdateCheck` (DWORD, default on) and `LastUpdateAttempt` (QWORD, Unix seconds) under `HKCU\Software\TelaVivaOLED`. `AutoUpdateScheduler` applies the same policy as macOS (6 hours, due at launch, a clock moved back counts as due, one-shot timer, attempt stored before the request), driven by a UI-thread timer in `AppController`. The switch is the first row of the Updates section, directly above the update card, and the "Last checked" line uses `UpdateChecker::lastSettledUnixSeconds`. The statement above that Windows checks only from About is superseded. The Windows hand check of the About page on Windows 11 (visual, Narrator and installed-package checks; the Release build of the Windows solution and `tests.exe` pass): Closed by the owner on 2026-12-08; the check was not run by the assistant.

@@ -9,45 +9,48 @@
     mc:Ignorable="d">
 
     <!-- Text, tooltips and automation names are set in code from Str(key) (ADR 0015). -->
+    <!-- Padding is left,top,right,bottom: 12 top and bottom, 16 left and right. -->
     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
             CornerRadius="8"
-            Padding="12">
-        <StackPanel Spacing="8">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBlock x:Name="NameText" Grid.Column="0"
-                           Style="{StaticResource BodyStrongTextBlockStyle}"
-                           TextWrapping="Wrap" />
-                <TextBlock x:Name="StatusText" Grid.Column="1"
-                           Style="{StaticResource CaptionTextBlockStyle}"
-                           HorizontalAlignment="Right" VerticalAlignment="Center"
-                           TextWrapping="Wrap" />
+            Padding="16,12,16,12">
+        <StackPanel Spacing="6">
+            <!-- Display icon, name with the optional subtitle, then the protection label and switch. -->
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                <Border x:Name="DisplayIcon" Grid.Column="0" Width="20" Height="20" Background="Transparent"
+                        VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="NameText"
+                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                               TextWrapping="Wrap" />
+                    <TextBlock x:Name="SubtitleText"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" Visibility="Collapsed" />
+                </StackPanel>
+
+                <!-- Shown only while presence or screensaver protection is on. -->
+                <!-- The switch template is about 41 DIP high; the board's row is 20 DIP, so the row is fixed at 20 and the switch overflows it evenly at the top and bottom and by 12 DIP at the right (negative margins) instead of stretching the card. The template reserves 12 DIP at the right, so the track lines up with the card padding. -->
+                <Grid x:Name="ProtectionToggleRow" Grid.Column="2" ColumnDefinitions="Auto,Auto" ColumnSpacing="8"
+                      VerticalAlignment="Center" Height="20" Visibility="Collapsed">
+                    <TextBlock x:Name="ProtectionToggleText" Grid.Column="0" VerticalAlignment="Center"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <ToggleSwitch x:Name="ProtectionToggle" Grid.Column="1" MinWidth="0"
+                                  OnContent="" OffContent="" VerticalAlignment="Center" Margin="0,-12,-12,-12" />
+                </Grid>
             </Grid>
 
-            <!-- Shown only while presence or screensaver protection is on. -->
-            <Grid x:Name="ProtectionToggleRow" ColumnDefinitions="*,Auto" ColumnSpacing="8" Visibility="Collapsed">
-                <TextBlock x:Name="ProtectionToggleText" Grid.Column="0" VerticalAlignment="Center"
-                           Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
-                <ToggleSwitch x:Name="ProtectionToggle" Grid.Column="1" MinWidth="0"
-                              OnContent="" OffContent="" />
-            </Grid>
-
-            <!-- Shown instead of the brightness row while the Laptop panel drives this monitor. -->
-            <Grid x:Name="FollowedRow" ColumnDefinitions="Auto,*" ColumnSpacing="12" Visibility="Collapsed">
-                <FontIcon Grid.Column="0" Glyph="&#xE706;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" />
-                <TextBlock x:Name="FollowedText" Grid.Column="1" VerticalAlignment="Center"
-                           Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
-            </Grid>
-
-            <Grid x:Name="BrightnessRow" ColumnDefinitions="24,*" ColumnSpacing="12">
-                <FontIcon x:Name="BrightnessIcon" Grid.Column="0" Glyph="&#xE706;" FontFamily="Segoe Fluent Icons"
-                          VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+            <!-- Each slider row is at least 32 DIP high, so the card height measured before the slider template loads is not too short. -->
+            <Grid x:Name="BrightnessRow" ColumnDefinitions="20,*" ColumnSpacing="12" MinHeight="32">
+                <Border x:Name="BrightnessIcon" Grid.Column="0" Width="16" Height="16" HorizontalAlignment="Center"
+                        Background="Transparent" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                 <StackPanel Grid.Column="1" Spacing="2">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <Slider x:Name="BrightnessSlider" Grid.Column="0" Minimum="0" Maximum="100" StepFrequency="1" />
-                        <TextBlock x:Name="BrightnessValue" Grid.Column="1" MinWidth="44"
-                                   Style="{StaticResource CaptionTextBlockStyle}"
+                        <TextBlock x:Name="BrightnessValue" Grid.Column="1" Width="36"
+                                   Style="{StaticResource BodyTextBlockStyle}"
                                    TextAlignment="Right" VerticalAlignment="Center"
                                    Typography.NumeralAlignment="Tabular"
                                    AutomationProperties.AccessibilityView="Raw" />
@@ -60,18 +63,14 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Shown under the brightness row only when a card has a note, such as the built-in screen. -->
-            <TextBlock x:Name="NoticeText" Style="{StaticResource CaptionTextBlockStyle}"
-                       TextWrapping="Wrap" Visibility="Collapsed" />
-
-            <Grid x:Name="VolumeRow" ColumnDefinitions="24,*" ColumnSpacing="12">
-                <FontIcon x:Name="VolumeIcon" Grid.Column="0" Glyph="&#xE767;" FontFamily="Segoe Fluent Icons"
-                          VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+            <Grid x:Name="VolumeRow" ColumnDefinitions="20,*" ColumnSpacing="12" MinHeight="32">
+                <Border x:Name="VolumeIcon" Grid.Column="0" Width="16" Height="16" HorizontalAlignment="Center"
+                        Background="Transparent" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                 <StackPanel Grid.Column="1" Spacing="2">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <Slider x:Name="VolumeSlider" Grid.Column="0" Minimum="0" Maximum="100" StepFrequency="1" />
-                        <TextBlock x:Name="VolumeValue" Grid.Column="1" MinWidth="44"
-                                   Style="{StaticResource CaptionTextBlockStyle}"
+                        <TextBlock x:Name="VolumeValue" Grid.Column="1" Width="36"
+                                   Style="{StaticResource BodyTextBlockStyle}"
                                    TextAlignment="Right" VerticalAlignment="Center"
                                    Typography.NumeralAlignment="Tabular"
                                    AutomationProperties.AccessibilityView="Raw" />
@@ -84,20 +83,35 @@
                 </StackPanel>
             </Grid>
 
+            <!-- Caption above the protection slider; collapsed together with ProtectionPanel. -->
+            <TextBlock x:Name="ProtectionCaption" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Margin="32,4,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+
             <!-- Protection brightness: the cap and the disabled state come from ProtectionRules. -->
-            <Grid x:Name="ProtectionPanel" ColumnDefinitions="24,*" ColumnSpacing="12" Visibility="Collapsed">
-                <FontIcon x:Name="ProtectionIcon" Grid.Column="0" Glyph="&#xE83D;" FontFamily="Segoe Fluent Icons"
-                          VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+            <Grid x:Name="ProtectionPanel" ColumnDefinitions="20,*" ColumnSpacing="12" MinHeight="32" Visibility="Collapsed">
+                <Border x:Name="ProtectionIcon" Grid.Column="0" Width="16" Height="16" HorizontalAlignment="Center"
+                        Background="Transparent" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                 <StackPanel Grid.Column="1" Spacing="2">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <Slider x:Name="ProtectionSlider" Grid.Column="0" Minimum="0" Maximum="100" StepFrequency="1" />
-                        <TextBlock x:Name="ProtectionValue" Grid.Column="1" MinWidth="44"
-                                   Style="{StaticResource CaptionTextBlockStyle}"
+                        <TextBlock x:Name="ProtectionValue" Grid.Column="1" Width="36"
+                                   Style="{StaticResource BodyTextBlockStyle}"
                                    TextAlignment="Right" VerticalAlignment="Center"
                                    Typography.NumeralAlignment="Tabular"
                                    AutomationProperties.AccessibilityView="Raw" />
                     </Grid>
                 </StackPanel>
+            </Grid>
+
+            <!-- The note comes last; shown only when a card has one, such as the locked Laptop screen. -->
+            <Grid x:Name="NoticeRow" ColumnDefinitions="Auto,*" ColumnSpacing="8" Visibility="Collapsed">
+                <Border x:Name="NoticeIcon" Grid.Column="0" Width="14" Height="14" Background="Transparent"
+                        VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="NoticeText" Grid.Column="1" VerticalAlignment="Center"
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" />
             </Grid>
         </StackPanel>
     </Border>

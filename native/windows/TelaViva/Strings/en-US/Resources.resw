@@ -112,6 +112,18 @@
   <data name="flyout.volume" xml:space="preserve">
     <value>Volume</value>
   </data>
+  <data name="flyout.protect" xml:space="preserve">
+    <value>Protect</value>
+  </data>
+  <data name="flyout.followsLaptop" xml:space="preserve">
+    <value>Follows the Laptop screen</value>
+  </data>
+  <data name="flyout.lowLight.title" xml:space="preserve">
+    <value>Low light</value>
+  </data>
+  <data name="flyout.lowLight.text" xml:space="preserve">
+    <value>The camera cannot see enough to confirm presence. Protection waits for the light to return.</value>
+  </data>
   <data name="flyout.button.settings" xml:space="preserve">
     <value>Settings</value>
   </data>
@@ -169,6 +181,9 @@
   <data name="launch" xml:space="preserve">
     <value>Start when I sign in</value>
   </data>
+  <data name="launchHelp" xml:space="preserve">
+    <value>TelaViva opens in the tray when you sign in to Windows.</value>
+  </data>
   <data name="protection.title" xml:space="preserve">
     <value>OLED protection</value>
   </data>
@@ -178,17 +193,26 @@
   <data name="presenceHelp" xml:space="preserve">
     <value>Face detection is enabled only when the local detector is available.</value>
   </data>
+  <data name="presenceCheck.title" xml:space="preserve">
+    <value>Presence check</value>
+  </data>
   <data name="presenceMinBrightness" xml:space="preserve">
     <value>Check presence only above brightness</value>
   </data>
   <data name="presenceMinBrightnessHelp" xml:space="preserve">
     <value>The camera stays off while the monitored display is at or below this brightness.</value>
   </data>
+  <data name="keepAwake.title" xml:space="preserve">
+    <value>Keep awake</value>
+  </data>
   <data name="keepAwake.toggle" xml:space="preserve">
     <value>Keep awake while a face is detected</value>
   </data>
   <data name="keepAwake.help" xml:space="preserve">
     <value>Keeps monitoring active on battery and at any brightness. The camera and local face detection use power while this option is on. Windows policies and manual lock, screen saver or sleep actions still take precedence.</value>
+  </data>
+  <data name="keepAwake.monitoringTitle" xml:space="preserve">
+    <value>Presence monitoring</value>
   </data>
   <data name="keepAwake.monitoring" xml:space="preserve">
     <value>Presence monitoring is active independently of OLED protection and the saved battery preference.</value>
@@ -217,17 +241,26 @@
   <data name="alwaysOnCameraHelp" xml:space="preserve">
     <value>Keeps the camera on between checks while respecting battery and display sleep pauses.</value>
   </data>
+  <data name="alwaysOnCameraWarningTitle" xml:space="preserve">
+    <value>If you turn this off</value>
+  </data>
   <data name="alwaysOnCameraWarning" xml:space="preserve">
-    <value>Turning this off can cause detection problems, depending on the camera, and can produce "insufficient light" events, because the camera is then opened only for each check.</value>
+    <value>Some cameras start having detection problems and "low light" events, because the camera is opened only for each check.</value>
   </data>
   <data name="saver" xml:space="preserve">
     <value>Dim while the screensaver is active</value>
+  </data>
+  <data name="saverHelp" xml:space="preserve">
+    <value>Dims the protected screens while the screensaver is active.</value>
   </data>
   <data name="protectionBrightness" xml:space="preserve">
     <value>Protection brightness</value>
   </data>
   <data name="protection.monitor.toggle" xml:space="preserve">
     <value>Protect this monitor</value>
+  </data>
+  <data name="protection.monitor.subtitle" xml:space="preserve">
+    <value>External monitor · DDC/CI</value>
   </data>
   <data name="protection.monitors.title" xml:space="preserve">
     <value>Monitors in protection</value>
@@ -236,16 +269,25 @@
     <value>No monitors connected</value>
   </data>
   <data name="protection.monitors.help" xml:space="preserve">
-    <value>Monitors you turn off are never dimmed by presence or screensaver protection.</value>
+    <value>Monitors you turn off are never dimmed by presence or screensaver protection. Support depends on the monitor, cable, dock, hub, adapter and connection path.</value>
   </data>
   <data name="battery" xml:space="preserve">
     <value>Suspend presence checks on battery</value>
   </data>
+  <data name="batteryHelp" xml:space="preserve">
+    <value>Pauses the camera while the laptop is not plugged in.</value>
+  </data>
   <data name="check" xml:space="preserve">
     <value>Check interval</value>
   </data>
+  <data name="checkHelp" xml:space="preserve">
+    <value>Time between checks while someone is in front of the screen.</value>
+  </data>
   <data name="return" xml:space="preserve">
     <value>Return check interval</value>
+  </data>
+  <data name="returnHelp" xml:space="preserve">
+    <value>Time between checks while the screen is dimmed, to restore brightness quickly.</value>
   </data>
   <data name="availability" xml:space="preserve">
     <value>Availability</value>
@@ -257,7 +299,7 @@
     <value>Use default camera</value>
   </data>
   <data name="cameraHelp" xml:space="preserve">
-    <value>Camera access is requested only after a validated local detector is available and protection is enabled.</value>
+    <value>Only requested when a validated local detector exists and protection is on.</value>
   </data>
   <data name="monitoredDisplay" xml:space="preserve">
     <value>Monitored display</value>
@@ -302,7 +344,7 @@
     <value>Leave this off if the monitor already shows the volume on its own screen.</value>
   </data>
   <data name="osd.footer" xml:space="preserve">
-    <value>Appears on the adjusted monitor. The laptop screen keeps the Windows indicator.</value>
+    <value>Appears in the center, above the taskbar, on the adjusted monitor. The Laptop screen keeps the Windows indicator.</value>
   </data>
   <data name="osd.label.volume" xml:space="preserve">
     <value>Volume</value>
@@ -358,6 +400,9 @@
   <data name="inference.inUse" xml:space="preserve">
     <value>In use: {0}</value>
   </data>
+  <data name="inference.inUseTitle" xml:space="preserve">
+    <value>In use</value>
+  </data>
   <data name="inference.notDecided" xml:space="preserve">
     <value>The device is chosen when detection starts.</value>
   </data>
@@ -369,6 +414,9 @@
   </data>
   <data name="about.version" xml:space="preserve">
     <value>Version</value>
+  </data>
+  <data name="about.versionLicense" xml:space="preserve">
+    <value>Version {0} · MIT License</value>
   </data>
   <data name="about.update.title" xml:space="preserve">
     <value>Updates</value>
@@ -392,13 +440,13 @@
     <value>Could not check for updates</value>
   </data>
   <data name="about.update.checkNow" xml:space="preserve">
-    <value>Check now</value>
+    <value>Check for updates</value>
   </data>
   <data name="about.update.openRelease" xml:space="preserve">
     <value>Open release page</value>
   </data>
   <data name="about.copyright" xml:space="preserve">
-    <value>© 2026 Cássio de Freitas e Silva. MIT License.</value>
+    <value>© 2026 Cássio de Freitas e Silva</value>
   </data>
   <data name="about.update.lastChecked" xml:space="preserve">
     <value>Last checked: {0}</value>
@@ -409,14 +457,29 @@
   <data name="about.update.autoHelp" xml:space="preserve">
     <value>Checks for a new version at most every 6 hours and tells you here. It never installs anything.</value>
   </data>
+  <data name="about.trayHint.title" xml:space="preserve">
+    <value>Keep TelaViva visible</value>
+  </data>
+  <data name="about.trayHint.body" xml:space="preserve">
+    <value>Windows 11 can hide new icons in the hidden icons menu. Turn TelaViva on under Other system tray icons.</value>
+  </data>
+  <data name="about.trayHint.open" xml:space="preserve">
+    <value>Open taskbar settings</value>
+  </data>
   <data name="about.section.title" xml:space="preserve">
     <value>About</value>
+  </data>
+  <data name="about.project.title" xml:space="preserve">
+    <value>Project</value>
   </data>
   <data name="about.site.title" xml:space="preserve">
     <value>Project site</value>
   </data>
   <data name="about.site.open" xml:space="preserve">
     <value>Open</value>
+  </data>
+  <data name="about.licenses.title" xml:space="preserve">
+    <value>Licenses</value>
   </data>
   <data name="about.thirdParty.title" xml:space="preserve">
     <value>Third-party components</value>
@@ -457,6 +520,9 @@
   <data name="about.thirdParty.findPlaceholder" xml:space="preserve">
     <value>Find in notices</value>
   </data>
+  <data name="lock.title" xml:space="preserve">
+    <value>Lock</value>
+  </data>
   <data name="lock.toggle" xml:space="preserve">
     <value>Lock the screen after confirmed absence</value>
   </data>
@@ -470,7 +536,7 @@
     <value>Between 1 and 60 seconds (for example, 5 s).</value>
   </data>
   <data name="hardwareKeys.step.help" xml:space="preserve">
-    <value>The step goes from 1 to 15 points per press.</value>
+    <value>From 1 to 15 points per press. With Shift: 1 point.</value>
   </data>
   <data name="ambient.toggle" xml:space="preserve">
     <value>Follow the Laptop screen brightness</value>
@@ -578,13 +644,13 @@
     <value>Laptop screen</value>
   </data>
   <data name="builtin.protection.toggle.help" xml:space="preserve">
-    <value>Dims the Laptop screen while presence or screensaver protection is on.</value>
+    <value>Dims the Laptop screen while protection is active.</value>
   </data>
   <data name="builtin.protection.option.title" xml:space="preserve">
-    <value>Turn off the Windows setting "Change brightness automatically when lighting changes" during protection</value>
+    <value>Turn off Windows automatic brightness during protection</value>
   </data>
   <data name="builtin.protection.option.help" xml:space="preserve">
-    <value>TelaViva turns this Windows setting off while it dims the Laptop screen and turns it back on afterwards. It is not the Automatic brightness page of TelaViva.</value>
+    <value>Turns off "Change brightness automatically when lighting changes" while the Laptop screen is dimmed and turns it back on afterwards.</value>
   </data>
   <data name="builtin.notice.autoBrightnessUnknown" xml:space="preserve">
     <value>TelaViva could not check the Windows setting "Change brightness automatically when lighting changes". The Laptop screen may change brightness while it is dimmed.</value>

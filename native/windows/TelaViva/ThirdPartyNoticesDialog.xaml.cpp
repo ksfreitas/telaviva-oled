@@ -169,7 +169,22 @@ namespace winrt::TelaViva::implementation
             return;
         }
 
-        NoticesBox().Document().SetText(winrt::Microsoft::UI::Text::TextSetOptions::None, utf8ToHstring(notices));
+        // A read-only box rejects programmatic SetText with E_ACCESSDENIED, so the box is made writable
+        // only while the text is set and is read-only again right after.
+        NoticesBox().IsReadOnly(false);
+        try {
+            NoticesBox().Document().SetText(winrt::Microsoft::UI::Text::TextSetOptions::None,
+                                            utf8ToHstring(notices));
+        } catch (const winrt::hresult_error&) {
+            NoticesBox().IsReadOnly(true);
+            // The text could not be set, so show the same note as for missing notices.
+            StatusText().Text(loc("about.thirdParty.missing"));
+            StatusPanel().Visibility(xaml::Visibility::Visible);
+            NoticesBorder().Visibility(xaml::Visibility::Collapsed);
+            setFindEnabled(false);
+            return;
+        }
+        NoticesBox().IsReadOnly(true);
         StatusPanel().Visibility(xaml::Visibility::Collapsed);
         NoticesBorder().Visibility(xaml::Visibility::Visible);
         setFindEnabled(true);

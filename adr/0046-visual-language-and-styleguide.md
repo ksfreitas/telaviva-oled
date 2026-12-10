@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-08
 - Feature: update-styleguide-and-apply-macos-27-design
-- Spec: [Chore plan](../specs/update-styleguide-and-apply-macos-27-design.md)
+- Spec: [Chore plan](../specs/archived/update-styleguide-and-apply-macos-27-design/spec.md)
 
 ## Context
 
@@ -23,7 +23,7 @@ The owner scoped the implementation to macOS on 2026-12-08. Windows follows late
 - "Last checked" shows the time of the last settled update check. `UpdateChecker` exposes that time read-only.
 - Behavior does not change. No setting, core, C ABI, `api.md`, dependency or network behavior changes, and the value ranges stay: lock wait 1 to 60 s, key steps 1 to 15 pt, new calibration point 1 to 100 %, protection brightness 1 to 50 %.
 - All new text goes into the macOS `Localization.swift` in en-US and pt-BR, with the pt-BR wording from the board.
-- macOS comes first. Windows is partly implemented: the owner scoped it to a later step on 2026-12-08, and its steps are Step 6 of the [chore plan](../specs/update-styleguide-and-apply-macos-27-design.md). The Windows status lines, number boxes, About page and notices dialog are in place; the flyout, the General page's full-scroll layout and the other rows marked Pending in the styleguide are not.
+- macOS comes first. Windows was scoped to a later step by the owner on 2026-12-08, and its steps are Step 6 of the [chore plan](../specs/archived/update-styleguide-and-apply-macos-27-design/spec.md). Windows is implemented: its layout is recorded in [ADR 0050](0050-windows-layout-from-design-board.md), and the Windows column of the platform mapping in [docs/styleguide.md](../docs/styleguide.md) names the implementation of each row.
 
 ## Alternatives Considered
 
@@ -33,11 +33,12 @@ The owner scoped the implementation to macOS on 2026-12-08. Windows follows late
 ## Consequences
 
 - macOS is the first platform to use the language. Its popup, Settings pages and status lines change together, under one CHANGELOG entry.
-- Windows is partly done. Its column in [docs/styleguide.md](../docs/styleguide.md) names the implementation of each implemented row, and the flyout and the rows still marked Pending keep their current look until the Step 6 work is done. No visual, Narrator, hardware or installed-package check of the Windows part has been run. This ADR is updated when that work lands.
+- Windows is implemented, as recorded in [ADR 0050](0050-windows-layout-from-design-board.md). Its column in [docs/styleguide.md](../docs/styleguide.md) names the implementation of each row, including a row that is only partly implemented. The visual, Narrator, hardware and installed-package checks of the Windows part: Closed by the owner on 2026-12-08; the check was not run by the assistant.
 - The board is matched by tokens and anatomy, not by pixels. System controls can differ from the board's sizes; the sizes in the styleguide are exact for the custom pieces.
 - The board does not show some states: error and empty states of Settings pages, the not-granted permission state, an update-available state, the multi-monitor and no-monitor popup, light appearance and Reduce Transparency. These keep today's behavior and use the styleguide tokens. A new visual decision for them goes into the styleguide.
-- Interactive checks are not done. Comparing each page with the board in light and dark appearance, VoiceOver on the custom sliders and stepper rows, keyboard-only use of the popup, and Increase Contrast and Reduce Transparency stay pending until they are run and recorded.
+- Interactive checks: comparing each page with the board in light and dark appearance and keyboard-only use of the popup. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 - Every later UI change updates the styleguide and applies to both platforms, as AGENTS.md requires.
+- 2026-12-08: Windows follows the design board's Windows boards (the Settings window and its pages, the About page, the flyout and the on-screen indicator spacing), with the system controls kept. This supersedes the Windows statements in the Decision and in the earlier Consequences, which said that the flyout and the General page were not in place. Two board items are not applied: the brightness indicator and its Keyboard switch, because [ADR 0049](0049-on-screen-indicator.md) records that the Windows shell cannot tell a follow change from other brightness writes; and the board's fixed `#4CC2FF` slider accent, which the system accent replaces. The per-monitor protection brightness sliders are in the Windows flyout only. Not hand-checked: the visual comparison with the boards, Narrator, 100, 150 and 200 % scaling, and the light and high-contrast themes. Closed by the owner on 2026-12-08; the check was not run by the assistant.
 
 ## Non-Obvious Constraints
 

@@ -3,6 +3,7 @@
 
 #include "pch.h"
 #include "MonitorCard.xaml.h"
+#include "Host/LineIcon.h"
 #include "Host/Strings.h"
 #include "Platform/ProtectionRules.h"
 
@@ -134,18 +135,26 @@ namespace winrt::TelaViva::implementation
     {
         InitializeComponent();
 
+        // Line icons fill the Border hosts declared in the XAML; the markup itself carries no icon glyphs.
+        DisplayIcon().Child(telaviva::host::MakeLineIcon(L"monitor", 20, 1.4));
+        BrightnessIcon().Child(telaviva::host::MakeLineIcon(L"sun", 16, 1.5));
+        VolumeIcon().Child(telaviva::host::MakeLineIcon(L"speaker", 16, 1.5));
+        ProtectionIcon().Child(telaviva::host::MakeLineIcon(L"shield", 16, 1.5));
+        NoticeIcon().Child(telaviva::host::MakeLineIcon(L"info", 14, 1.6));
+
         // Static text is set in code, not in XAML (ADR 0015).
         const winrt::hstring failedText{ telaviva::host::Str("flyout.failed") };
         BrightnessFailed().Text(failedText);
         VolumeFailed().Text(failedText);
 
+        // The visible label is short; the tooltip and automation name keep the longer monitor wording.
         const winrt::hstring protectionText{ telaviva::host::Str("protection.monitor.toggle") };
-        ProtectionToggleText().Text(protectionText);
+        ProtectionToggleText().Text(winrt::hstring{ telaviva::host::Str("flyout.protect") });
         xc::ToolTipService::SetToolTip(ProtectionToggle(), winrt::box_value(protectionText));
+        ProtectionCaption().Text(winrt::hstring{ telaviva::host::Str("protectionBrightness") });
         xc::ToolTipService::SetToolTip(BrightnessIcon(), winrt::box_value(winrt::hstring{ telaviva::host::Str("control.brightness.help") }));
         xc::ToolTipService::SetToolTip(VolumeIcon(), winrt::box_value(winrt::hstring{ telaviva::host::Str("control.volume.help") }));
         xc::ToolTipService::SetToolTip(ProtectionIcon(), winrt::box_value(winrt::hstring{ telaviva::host::Str("control.protectionBrightness.help") }));
-        FollowedText().Text(winrt::hstring{ telaviva::host::Str("ambient.toggle") });
 
         hookBusy(BrightnessSlider(), brightnessPointer_, brightnessKey_, lastReleaseTick_);
         hookBusy(VolumeSlider(), volumePointer_, volumeKey_, lastReleaseTick_);
@@ -200,16 +209,17 @@ namespace winrt::TelaViva::implementation
         name_ = state.name;
         builtin_ = state.isBuiltin;
         NameText().Text(winrt::hstring{ name_ });
-        StatusText().Text(winrt::hstring{ state.status });
+        DisplayIcon().Child(telaviva::host::MakeLineIcon(builtin_ ? L"laptop" : L"monitor", 20, 1.4));
+        SubtitleText().Text(winrt::hstring{ state.subtitle });
+        SubtitleText().Visibility(state.subtitle.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
 
         // The built-in screen has no volume, so its volume row is left out.
         VolumeRow().Visibility(state.hideVolume ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
         NoticeText().Text(winrt::hstring{ state.notice });
-        NoticeText().Visibility(state.notice.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+        NoticeRow().Visibility(state.notice.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
 
-        // A followed monitor is driven by the Laptop panel, so the brightness row gives way to a caption.
+        // A followed monitor is driven by the Laptop panel, so the brightness row is hidden; the subtitle says why.
         BrightnessRow().Visibility(state.followed ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
-        FollowedRow().Visibility(state.followed ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
 
         // Each control names its monitor after its label, as "Brightness, <monitor>", so Narrator tells cards apart.
         const std::wstring brightnessLabel = telaviva::host::Str("flyout.brightness");
@@ -233,6 +243,7 @@ namespace winrt::TelaViva::implementation
         ProtectionToggle().IsOn(state.protectionOn);
         xaml::Automation::AutomationProperties::SetName(ProtectionToggle(),
             winrt::hstring{ telaviva::host::Str("protection.monitor.toggle") + L", " + name_ });
+        ProtectionCaption().Visibility(state.protectionRowVisible ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
         ProtectionPanel().Visibility(state.protectionRowVisible ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
         if (state.protectionRowVisible) {
             applyProtectionSlider(state, telaviva::host::Str("protectionBrightness") + L", " + name_);
@@ -268,7 +279,7 @@ namespace winrt::TelaViva::implementation
         size_t bits = 0;
         auto bit = [&bits](bool on) { bits = (bits << 1) | (on ? 1u : 0u); };
         bit(BrightnessRow().Visibility() == xaml::Visibility::Visible);
-        bit(FollowedRow().Visibility() == xaml::Visibility::Visible);
+        bit(SubtitleText().Visibility() == xaml::Visibility::Visible);
         bit(ProtectionToggleRow().Visibility() == xaml::Visibility::Visible);
         bit(ProtectionPanel().Visibility() == xaml::Visibility::Visible);
         bit(BrightnessFailed().Visibility() == xaml::Visibility::Visible);
@@ -276,17 +287,17 @@ namespace winrt::TelaViva::implementation
         bit(BrightnessReason().Visibility() == xaml::Visibility::Visible);
         bit(VolumeReason().Visibility() == xaml::Visibility::Visible);
         bit(VolumeRow().Visibility() == xaml::Visibility::Visible);
-        bit(NoticeText().Visibility() == xaml::Visibility::Visible);
+        bit(NoticeRow().Visibility() == xaml::Visibility::Visible);
 
         // Wrapping depends on the text, so the texts that can wrap are folded in as well.
         const winrt::hstring name = NameText().Text();
-        const winrt::hstring status = StatusText().Text();
+        const winrt::hstring subtitle = SubtitleText().Text();
         const winrt::hstring brightnessReason = BrightnessReason().Text();
         const winrt::hstring volumeReason = VolumeReason().Text();
         const winrt::hstring notice = NoticeText().Text();
         const std::hash<std::wstring_view> hash;
         size_t key = bits;
-        for (const std::wstring_view text : { std::wstring_view{ name }, std::wstring_view{ status },
+        for (const std::wstring_view text : { std::wstring_view{ name }, std::wstring_view{ subtitle },
                  std::wstring_view{ brightnessReason }, std::wstring_view{ volumeReason },
                  std::wstring_view{ notice } }) {
             key = key * 31 + hash(text);

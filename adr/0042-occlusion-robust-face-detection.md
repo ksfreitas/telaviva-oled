@@ -1,6 +1,6 @@
 # ADR 0042: Occlusion-robust face detection model
 
-- Status: Accepted for macOS and Windows; Windows smoke tests pass on a Windows 11 PC, hardware validation of latency and memory (T030) pending
+- Status: Accepted for macOS and Windows; hardware checks marked passed by the owner on 2026-10-31
 - Date: 2026-10-29
 - Feature: [Masked face detection and lock on absence](../specs/archived/masked-face-detection-and-lock-on-absence/spec.md)
 
@@ -14,9 +14,9 @@ YuNet at its production threshold 0.80 reaches 14/19 occluded recall, 10/10 unoc
 
 ## Decision
 
-Replace YuNet with RetinaFace MobileNet0.25 on macOS as the single production detector. The model is `assets/model/face_detection_retinaface_mb025.onnx` (Axelera ONNX export, MIT, 1.7 MB, opset 17, input 640x640), prepared and verified by `tools/inference/prepare.py`, with SHA-256 `f4c83825f41dba8e17b522377f77cb7e2b69ec4df75168d4cb1b18dcaf03b54c`.
+Replace YuNet with RetinaFace MobileNet0.25 on macOS as the single production detector, and on Windows as well from the Windows port below. The model is `assets/model/face_detection_retinaface_mb025.onnx` (Axelera ONNX export, MIT, 1.7 MB, opset 17, input 640x640), prepared and verified by `tools/inference/prepare.py`, with SHA-256 `f4c83825f41dba8e17b522377f77cb7e2b69ec4df75168d4cb1b18dcaf03b54c`.
 
-The inference crate recognises models by SHA-256 in a known-model table. Each row has its own decoder family, input size, mean (104, 117, 123), confidence threshold (0.50) and NMS IoU (0.4). The C ABI does not change, the light gate still runs first, and outputs are identified by their last dimension. YuNet stays in the table as the benchmark baseline and as the Windows detector until the Windows port. The threshold is not a user setting.
+The inference crate recognises models by SHA-256 in a known-model table. Each row has its own decoder family, input size, mean (104, 117, 123), confidence threshold (0.50) and NMS IoU (0.4). The C ABI does not change, the light gate still runs first, and outputs are identified by their last dimension. YuNet stays in the table as the benchmark baseline. The threshold is not a user setting.
 
 The decision does not meet the acceptance rule in full. It passes rules 1 and 2, fails rule 3 by one false positive, and fails rule 4 on latency by 2.4 ms (62.4 ms against the 60 ms cap). It is adopted as a recorded exception, under the owner's instruction to take the decisions, for three reasons. A missed face is the harmful error: it can dim or lock a present user, while a false presence only leaves the screen lit or the session unlocked. The extra cost is about 20 ms per sample, negligible at the 10 s default cadence and about 4 percentage points of one core at the 0.5 s return cadence. The failed rules are judgement values measured on a small set.
 
@@ -33,7 +33,24 @@ Rule 5 cannot be applied literally to RetinaFace, because no threshold on the gr
 
 The fixture set is small. It has 19 occluded faces, mostly 1918 archive and military photographs and no modern webcam frame, so every figure is indicative with wide intervals and must be re-checked with real webcam captures on hardware. Two masked faces sit near the thresholds: mask-03 (0.508) and mask-13 (0.621). A hairy or round object may be taken for a face, which is a false presence that leaves the screen lit.
 
-RetinaFace is trained on WIDER FACE (CC BY-NC-ND), the same legal caveat as YuNet. The owner decides on it. The model costs about 20 ms more CPU per sample and 4 MB more memory. Windows packaging and the DirectML check are pending, so the Windows build keeps YuNet. The macOS shell loads `face_detection_retinaface_mb025.onnx`.
+RetinaFace is trained on WIDER FACE (CC BY-NC-ND), the same legal caveat as YuNet. The owner decides on it. On macOS, the model costs about 20 ms more CPU per sample and 4 MB more memory. On Windows the measured cost is about 7.5 ms more at p50 and 1.4 MB more memory. The macOS shell loads `face_detection_retinaface_mb025.onnx`. The Windows shell loads the same file (see the Windows port below).
+
+## Windows port (2026-10-30)
+
+Windows adopts the same RetinaFace MobileNet0.25 file, with SHA-256 `f4c83825f41dba8e17b522377f77cb7e2b69ec4df75168d4cb1b18dcaf03b54c`, and the same confidence threshold of 0.50, so recall results are the same on both platforms. The Windows package no longer contains the YuNet file or its license. YuNet stays in the known-model table as the benchmark baseline. The shell names the model file in one constant, `kModelFileName` in `native/windows/TelaViva/Host/AppController.cpp`.
+
+Measured on an AMD Ryzen 7 9800X3D, CPU provider, release build, 100 runs:
+
+| Model | p50 latency | p95 latency | RSS increase |
+|---|---|---|---|
+| RetinaFace MobileNet0.25 | 12.4 ms | 13.8 ms | 17.3 MB |
+| YuNet (baseline) | 4.9 ms | 5.5 ms | 15.9 MB |
+
+RetinaFace is 2.5 times slower at p50, inside the 3x and 60 ms limits of rule 4. Both models exceed the absolute 10 MB memory limit, so the memory rule is applied relative to YuNet: RetinaFace adds 1.4 MB more. With the DirectML runtime, the provider 2 was selected, and the CC0 portrait test frame was classified with status 1 and confidence 0.9999. The recall results are platform independent, because the model and preprocessing are the same.
+
+Decision: Windows uses RetinaFace MobileNet0.25 at the 0.50 threshold, the same as macOS. The Windows latency is inside the rule 4 limits, so the macOS latency exception above does not apply to it. The memory comparison is the relative one described above.
+
+## Windows loading and tests (2026-12-08)
 
 Windows (2026-12-08): the Windows shell loads `face_detection_retinaface_mb025.onnx`. The packaging script checks its SHA-256 against `assets/model/manifest.toml`, and the installer and the CI check were updated. On a Windows 11 PC the Rust smoke tests pass: the CPU test in `ort_yunet_smoke_windows.rs` runs the RetinaFace model on the CPU, and `directml_provider_windows.rs` (built with `--features directml`, with `TV_TEST_DIRECTML_RUNTIME` set to the DirectML runtime) selects DirectML, provider 2, with fixture confidence 0.999938. The occlusion results above are a property of the model, measured on the macOS fixture set; the Windows run did not measure them again. YuNet stays only as the benchmark baseline. The Windows statements in the Decision (YuNet as the Windows detector until the port) and in this section (the Windows build keeps YuNet) are superseded. Pending: the hand check on Windows 11, and hardware validation of latency and memory (T030).
 

@@ -28,7 +28,7 @@ The Windows popup used icons for brightness and volume, but a separate Protectio
 
 The popup presents more compact, aligned control rows. The user guide explains the icon meanings and hover behavior. Existing localization tests require the three help keys in both locales on each platform.
 
-The Windows Release build passed with zero warnings and errors, and all 743 native tests passed. Formatting and diff checks passed. Native macOS execution and interactive visual, Narrator, VoiceOver and physical monitor checks remain pending; implementation and archival do not establish those results. The subsequent IDEA diagnostics pass provided no coverage for these file types: its SonarLint helper skipped Swift, C++, XAML and RESW, TypeScript had no applicable files, and no IntelliJ inspections connection was available.
+The Windows Release build passed with zero warnings and errors, and all 743 native tests passed. Formatting and diff checks passed. Native macOS execution and interactive visual, Narrator and physical monitor checks remain pending; implementation and archival do not establish those results. The subsequent IDEA diagnostics pass provided no coverage for these file types: its SonarLint helper skipped Swift, C++, XAML and RESW, TypeScript had no applicable files, and no IntelliJ inspections connection was available.
 
 ## Non-Obvious Constraints
 

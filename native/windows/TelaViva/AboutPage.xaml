@@ -9,28 +9,34 @@
     mc:Ignorable="d">
 
     <!-- Text is set in code from Str(key) (ADR 0015). -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,8,24,24"
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="36,28,36,36"
                   AutomationProperties.LandmarkType="Main">
-        <StackPanel Spacing="8">
+        <StackPanel Spacing="4">
             <TextBlock x:Name="PageTitle" Style="{StaticResource TitleTextBlockStyle}"
-                       TextWrapping="Wrap" Margin="0,0,0,8"
+                       TextWrapping="Wrap" Margin="0,0,0,16"
                        AutomationProperties.HeadingLevel="Level1" />
-            <!-- Centered identity block: icon, product name, version and copyright. -->
-            <StackPanel HorizontalAlignment="Center" Spacing="6" Margin="0,8,0,16">
-                <Image x:Name="AppIconImage" Width="96" Height="96"
-                       AutomationProperties.AccessibilityView="Raw" />
-                <TextBlock x:Name="ProductName" FontSize="22" FontWeight="Bold"
-                           HorizontalAlignment="Center" TextAlignment="Center" />
-                <TextBlock x:Name="VersionText" Style="{StaticResource BodyTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           HorizontalAlignment="Center" TextAlignment="Center"
-                           IsTextSelectionEnabled="True" />
-                <TextBlock x:Name="CopyrightText" Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           HorizontalAlignment="Center" TextAlignment="Center"
-                           TextWrapping="Wrap" />
-            </StackPanel>
-            <StackPanel x:Name="RowsPanel" Spacing="8" />
+            <!-- Identity card: the 40 px vector app mark beside the product name, version and copyright.
+                 The mark is built in code (MakeAppMark) and set as the child of AppMarkHost. -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="4" Padding="16" MinHeight="96">
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <Border x:Name="AppMarkHost" Width="40" Height="40"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AccessibilityView="Raw" />
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="ProductName" FontSize="20" FontWeight="SemiBold"
+                                   TextWrapping="Wrap" />
+                        <TextBlock x:Name="VersionText" Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="CopyrightText" Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <StackPanel x:Name="RowsPanel" Spacing="4" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

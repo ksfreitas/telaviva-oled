@@ -9,13 +9,13 @@
     mc:Ignorable="d">
 
     <!-- Text is set in code from Str(key) (ADR 0015). -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,8,24,24"
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="36,28,36,36"
                   AutomationProperties.LandmarkType="Main">
-        <StackPanel Spacing="8">
+        <StackPanel Spacing="4">
             <TextBlock x:Name="PageTitle" Style="{StaticResource TitleTextBlockStyle}"
-                       TextWrapping="Wrap" Margin="0,0,0,8"
+                       TextWrapping="Wrap" Margin="0,0,0,16"
                        AutomationProperties.HeadingLevel="Level1" />
-            <StackPanel x:Name="RowsPanel" Spacing="8" />
+            <StackPanel x:Name="RowsPanel" Spacing="4" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

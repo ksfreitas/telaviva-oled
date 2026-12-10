@@ -25,7 +25,7 @@ This complements ADR 0038 without changing its icon design, control bindings, ra
 
 The standard Apple Silicon build and packaged smoke test passed, as did popup layout and camera/localization tests. Both packaged and installed signatures verified. The installed executable matched the build byte for byte and the app was reopened from `/Applications/TelaViva OLED.app`. This local installation does not change the application version or constitute a release.
 
-IntelliJ inspections returned no findings for the two changed Swift files. The headless SonarLint helper skipped Swift; TypeScript had no applicable files. A preexisting `Sendable` warning in `MenuBarController.swift` remains outside this correction. Interactive visual, tooltip hover, VoiceOver and physical monitor checks remain pending; build and inspection results do not establish those outcomes.
+IntelliJ inspections returned no findings for the two changed Swift files. The headless SonarLint helper skipped Swift; TypeScript had no applicable files. A preexisting `Sendable` warning in `MenuBarController.swift` remains outside this correction. Interactive visual, tooltip hover and physical monitor checks remain pending; build and inspection results do not establish those outcomes.
 
 ## Non-Obvious Constraints
 

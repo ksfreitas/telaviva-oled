@@ -4,6 +4,7 @@
 #include "pch.h"
 #include "AboutPage.xaml.h"
 #include "ThirdPartyNoticesDialog.xaml.h"
+#include "Host/LineIcon.h"
 #include "Host/SettingRow.h"
 #include "Host/Strings.h"
 
@@ -11,8 +12,6 @@
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
-#include <winrt/Microsoft.UI.Xaml.Media.h>
-#include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Globalization.DateTimeFormatting.h>
 #include <winrt/Windows.System.h>
@@ -23,7 +22,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #if __has_include("AboutPage.g.cpp")
 #include "AboutPage.g.cpp"
@@ -61,38 +59,21 @@ std::wstring utf8ToWide(const std::string& value)
     return out;
 }
 
-// Application resources resolve theme keys for the active theme, so the page follows
-// light, dark and high contrast without a palette of its own.
-xaml::Media::Brush themeBrush(std::wstring_view key)
+// Replaces the first placeholder in text, such as {0}. Text without the placeholder is returned unchanged.
+std::wstring fillPlaceholder(std::wstring text, const std::wstring& placeholder, const std::wstring& value)
 {
-    return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Media::Brush>();
+    const std::size_t at = text.find(placeholder);
+    if (at != std::wstring::npos) {
+        text.replace(at, placeholder.size(), value);
+    }
+    return text;
 }
 
+// Application resources resolve theme keys for the active theme, so the page follows
+// light, dark and high contrast without a palette of its own.
 xaml::Style themeStyle(std::wstring_view key)
 {
     return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ key })).as<xaml::Style>();
-}
-
-// file:/// URI of Assets\AppIcon256.png beside the executable, with backslashes turned into slashes
-// and spaces escaped, so the folder may sit anywhere.
-std::wstring appIconUri()
-{
-    std::vector<wchar_t> buffer(32768);
-    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    const std::wstring path(buffer.data(), length);
-    const std::wstring folder = path.substr(0, path.find_last_of(L'\\'));
-
-    std::wstring uri = L"file:///";
-    for (const wchar_t c : folder + L"\\Assets\\AppIcon256.png") {
-        if (c == L'\\') {
-            uri += L'/';
-        } else if (c == L' ') {
-            uri += L"%20";
-        } else {
-            uri += c;
-        }
-    }
-    return uri;
 }
 
 // The project address without its scheme, as the macOS About page shows it.
@@ -111,6 +92,33 @@ std::wstring formatUnixTime(std::int64_t unixSeconds)
     return std::wstring(text.c_str(), text.size());
 }
 
+// MakeSettingRow puts the header and the description in a stack of two TextBlocks inside the card's
+// grid. They are read back here, so the status row can change its text without being rebuilt, since a
+// rebuild would move the buttons and drop keyboard focus.
+void findRowText(xaml::FrameworkElement const& row, xc::TextBlock& title, xc::TextBlock& description)
+{
+    xc::Grid grid{ nullptr };
+    if (auto card = row.try_as<xc::Border>()) {
+        grid = card.Child().try_as<xc::Grid>();
+    }
+    if (!grid) {
+        return;
+    }
+    for (auto const& child : grid.Children()) {
+        auto labels = child.try_as<xc::StackPanel>();
+        if (!labels || labels.Children().Size() != 2) {
+            continue;
+        }
+        auto first = labels.Children().GetAt(0).try_as<xc::TextBlock>();
+        auto second = labels.Children().GetAt(1).try_as<xc::TextBlock>();
+        if (first && second) {
+            title = first;
+            description = second;
+            return;
+        }
+    }
+}
+
 }  // namespace
 
 namespace winrt::TelaViva::implementation
@@ -120,16 +128,8 @@ namespace winrt::TelaViva::implementation
         InitializeComponent();
         ProductName().Text(winrt::hstring{ kProductName });
 
-        // The icon is optional: if it cannot be loaded, the image collapses and the page still works.
-        xc::Image icon = AppIconImage();
-        try {
-            xaml::Media::Imaging::BitmapImage bitmap;
-            bitmap.UriSource(winrt::Windows::Foundation::Uri{ appIconUri() });
-            bitmap.ImageFailed([icon](auto const&, auto const&) { icon.Visibility(xaml::Visibility::Collapsed); });
-            icon.Source(bitmap);
-        } catch (winrt::hresult_error const&) {
-            icon.Visibility(xaml::Visibility::Collapsed);
-        }
+        // The 40 px app mark is drawn from vector shapes in code, so it needs no image file beside the executable.
+        AppMarkHost().Child(telaviva::host::MakeAppMark(40));
 
         Loaded([this](auto const&, auto const&) { startChecking(); });
         Unloaded([this](auto const&, auto const&) { stopChecking(); });
@@ -158,8 +158,17 @@ namespace winrt::TelaViva::implementation
         // Rebuilt rather than edited in place, so the labels follow the language.
         RowsPanel().Children().Clear();
 
+        // Note under the identity card. The button opens a page of Windows Settings, which is local, so no network is used.
+        xaml::FrameworkElement trayHint = telaviva::host::MakeNoteBar(
+            loc("about.trayHint.title"), loc("about.trayHint.body"), loc("about.trayHint.open"), []() {
+                static_cast<void>(winrt::Windows::System::Launcher::LaunchUriAsync(
+                    winrt::Windows::Foundation::Uri{ L"ms-settings:taskbar" }));
+            });
+        trayHint.Margin(xaml::Thickness{ 0, 4, 0, 0 });
+        RowsPanel().Children().Append(trayHint);
+
         // Updates. The automatic check switch is the first row, as on macOS.
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("about.update.title")));
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("about.update.title"), false));
 
         // The switch shows the saved preference. It is set before the handler is attached, so
         // showing the preference does not call back into the host.
@@ -183,24 +192,12 @@ namespace winrt::TelaViva::implementation
             }
         });
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
-            loc("about.update.auto"), loc("about.update.autoHelp"), autoSwitch));
+            L"update", loc("about.update.auto"), loc("about.update.autoHelp"), autoSwitch));
 
-        RowsPanel().Children().Append(buildUpdateCard());
+        RowsPanel().Children().Append(buildUpdateRow());
 
-        // About. The notices open in a dialog inside the app, and the site opens in the browser.
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("about.section.title")));
-
-        xc::Button licenses;
-        licenses.Content(winrt::box_value(loc("about.thirdParty.licenses")));
-        xaml::Automation::AutomationProperties::SetName(licenses, loc("about.thirdParty.title"));
-        xaml::Automation::AutomationProperties::SetHelpText(licenses, loc("about.thirdParty.hint"));
-        licenses.Click([this](auto const&, auto const&) {
-            auto dialog = winrt::make<winrt::TelaViva::implementation::ThirdPartyNoticesDialog>();
-            dialog.XamlRoot(XamlRoot());
-            dialog.ShowAsync();
-        });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
-            loc("about.thirdParty.title"), loc("about.thirdParty.detail"), licenses));
+        // Project. The site opens in the browser.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("about.project.title"), false));
 
         xc::Button site;
         site.Content(winrt::box_value(loc("about.site.open")));
@@ -210,51 +207,41 @@ namespace winrt::TelaViva::implementation
                 winrt::Windows::Foundation::Uri{ kProjectUrl }));
         });
         RowsPanel().Children().Append(telaviva::host::MakeSettingRow(
-            loc("about.site.title"), projectDisplay(), site));
+            L"link", loc("about.site.title"), projectDisplay(), site));
+
+        // Licenses. The notices open in a dialog inside the app.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("about.licenses.title"), false));
+
+        xaml::FrameworkElement licenses = telaviva::host::MakeChevronRow(
+            L"code", loc("about.thirdParty.title"), loc("about.thirdParty.detail"), [this]() {
+                auto dialog = winrt::make<winrt::TelaViva::implementation::ThirdPartyNoticesDialog>();
+                dialog.XamlRoot(XamlRoot());
+                dialog.ShowAsync();
+            });
+        // The chevron row uses its description as help text; the page's hint is the help text instead.
+        if (auto card = licenses.try_as<xc::Border>()) {
+            if (auto button = card.Child().try_as<xc::Button>()) {
+                xaml::Automation::AutomationProperties::SetHelpText(button, loc("about.thirdParty.hint"));
+            }
+        }
+        RowsPanel().Children().Append(licenses);
 
         refreshUpdate();
     }
 
-    xaml::FrameworkElement AboutPage::buildUpdateCard()
+    xaml::FrameworkElement AboutPage::buildUpdateRow()
     {
         // The rows are rebuilt, so the open button of the previous build is gone with them.
         openButton_ = nullptr;
 
-        // The status line is a dot and text. refreshUpdate updates it in place.
-        statusLine_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, loc("about.update.checking"));
-
-        // While a check runs, a ring and the checking text show instead of the status line. There is no dot.
+        // The ring shows while a check runs, next to the buttons. refreshUpdate sets its visibility.
         statusRing_ = xc::ProgressRing();
-        statusRing_.IsActive(true);
         statusRing_.Width(16);
         statusRing_.Height(16);
         statusRing_.VerticalAlignment(xaml::VerticalAlignment::Center);
+        statusRing_.Visibility(xaml::Visibility::Collapsed);
 
-        checkingText_ = xc::TextBlock();
-        checkingText_.Style(themeStyle(L"BodyTextBlockStyle"));
-        checkingText_.TextWrapping(xaml::TextWrapping::Wrap);
-        checkingText_.VerticalAlignment(xaml::VerticalAlignment::Center);
-
-        checkingRow_ = xc::StackPanel();
-        checkingRow_.Orientation(xc::Orientation::Horizontal);
-        checkingRow_.Spacing(8);
-        checkingRow_.Children().Append(statusRing_);
-        checkingRow_.Children().Append(checkingText_);
-
-        // The last checked line. Its text is set by refreshUpdate, and it stays collapsed until a check settles.
-        lastCheckedText_ = xc::TextBlock();
-        lastCheckedText_.Style(themeStyle(L"CaptionTextBlockStyle"));
-        lastCheckedText_.Foreground(themeBrush(L"TextFillColorSecondaryBrush"));
-        lastCheckedText_.TextWrapping(xaml::TextWrapping::Wrap);
-        lastCheckedText_.Visibility(xaml::Visibility::Collapsed);
-
-        xc::StackPanel statusArea;
-        statusArea.Spacing(2);
-        statusArea.Children().Append(statusLine_);
-        statusArea.Children().Append(checkingRow_);
-        statusArea.Children().Append(lastCheckedText_);
-
-        // Check now is kept for the life of the card, so it keeps focus while the check runs.
+        // Check now is kept for the life of the built page, so it keeps its place while the check runs.
         checkButton_ = xc::Button();
         checkButton_.Content(winrt::box_value(loc("about.update.checkNow")));
         checkButton_.Click([this](auto const&, auto const&) {
@@ -264,24 +251,18 @@ namespace winrt::TelaViva::implementation
         });
         xaml::Automation::AutomationProperties::SetName(checkButton_, loc("about.update.checkNow"));
 
+        // The buttons are the row's control. Open release is appended to this panel by refreshUpdate.
         actionsPanel_ = xc::StackPanel();
         actionsPanel_.Orientation(xc::Orientation::Horizontal);
         actionsPanel_.Spacing(8);
+        actionsPanel_.Children().Append(statusRing_);
         actionsPanel_.Children().Append(checkButton_);
 
-        xc::StackPanel body;
-        body.Spacing(12);
-        body.Children().Append(statusArea);
-        body.Children().Append(actionsPanel_);
-
-        xc::Border card;
-        card.Background(themeBrush(L"CardBackgroundFillColorDefaultBrush"));
-        card.BorderBrush(themeBrush(L"CardStrokeColorDefaultBrush"));
-        card.BorderThickness(xaml::Thickness{ 1, 1, 1, 1 });
-        card.CornerRadius(xaml::CornerRadius{ 4, 4, 4, 4 });
-        card.Padding(xaml::Thickness{ 16, 12, 16, 12 });
-        card.Child(body);
-        return card;
+        // The title starts with the checking text and the description is empty; refreshUpdate sets both.
+        statusRow_ = telaviva::host::MakeSettingRow(
+            L"update", loc("about.update.checking"), winrt::hstring{}, actionsPanel_);
+        findRowText(statusRow_, statusTitle_, statusDescription_);
+        return statusRow_;
     }
 
     void AboutPage::startChecking()
@@ -315,56 +296,42 @@ namespace winrt::TelaViva::implementation
 
     void AboutPage::refreshUpdate()
     {
-        if (!statusLine_) {
+        if (!statusTitle_) {
             return;
         }
         const telaviva::UpdateState state = host_ ? host_->updateChecker().state() : telaviva::UpdateState{};
 
         const bool checking = state.kind == telaviva::UpdateKind::Idle || state.kind == telaviva::UpdateKind::Checking;
-        checkingRow_.Visibility(checking ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
-        statusLine_.Visibility(checking ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+        statusRing_.IsActive(checking);
+        statusRing_.Visibility(checking ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
         checkButton_.IsEnabled(state.kind != telaviva::UpdateKind::Checking);
 
         std::wstring label;
-        telaviva::host::StatusKind kind = telaviva::host::StatusKind::Neutral;
         switch (state.kind) {
         case telaviva::UpdateKind::Idle:
         case telaviva::UpdateKind::Checking:
             label = wstr("about.update.checking");
             break;
         case telaviva::UpdateKind::UpToDate:
-            kind = telaviva::host::StatusKind::Ok;
             label = wstr("about.update.upToDate");
             break;
-        case telaviva::UpdateKind::UpdateAvailable: {
-            kind = telaviva::host::StatusKind::Ok;
-            label = wstr("about.update.available");
-            const std::wstring placeholder = L"{version}";
-            const std::size_t at = label.find(placeholder);
-            if (at != std::wstring::npos) {
-                label.replace(at, placeholder.size(), utf8ToWide(state.remoteVersion));
-            }
+        case telaviva::UpdateKind::UpdateAvailable:
+            label = fillPlaceholder(wstr("about.update.available"), L"{version}", utf8ToWide(state.remoteVersion));
             break;
-        }
         case telaviva::UpdateKind::NoRelease:
             label = wstr("about.update.noRelease");
             break;
         case telaviva::UpdateKind::RateLimited:
-            kind = telaviva::host::StatusKind::Warning;
             label = wstr("about.update.rateLimited");
             break;
         case telaviva::UpdateKind::Failed:
-            kind = telaviva::host::StatusKind::Error;
             label = wstr("about.update.failed");
             break;
         }
 
-        if (checking) {
-            checkingText_.Text(winrt::hstring{ label });
-            xaml::Automation::AutomationProperties::SetName(checkingText_, winrt::hstring{ label });
-        } else {
-            telaviva::host::UpdateStatusLine(statusLine_, kind, winrt::hstring{ label });
-        }
+        // The status text is the row title; the row's automation name follows it.
+        statusTitle_.Text(winrt::hstring{ label });
+        xaml::Automation::AutomationProperties::SetName(statusRow_, winrt::hstring{ label });
 
         // The last checked line appears once a check has settled, and stays hidden before that.
         std::optional<std::int64_t> settled;
@@ -372,16 +339,11 @@ namespace winrt::TelaViva::implementation
             settled = host_->updateChecker().lastSettledUnixSeconds();
         }
         if (settled) {
-            std::wstring line = wstr("about.update.lastChecked");
-            const std::wstring placeholder = L"{0}";
-            const std::size_t at = line.find(placeholder);
-            if (at != std::wstring::npos) {
-                line.replace(at, placeholder.size(), formatUnixTime(*settled));
-            }
-            lastCheckedText_.Text(winrt::hstring{ line });
-            lastCheckedText_.Visibility(xaml::Visibility::Visible);
+            statusDescription_.Text(winrt::hstring{
+                fillPlaceholder(wstr("about.update.lastChecked"), L"{0}", formatUnixTime(*settled)) });
+            statusDescription_.Visibility(xaml::Visibility::Visible);
         } else {
-            lastCheckedText_.Visibility(xaml::Visibility::Collapsed);
+            statusDescription_.Visibility(xaml::Visibility::Collapsed);
         }
 
         // The open button is added and removed here, so the Check now button keeps its place.
@@ -414,10 +376,7 @@ namespace winrt::TelaViva::implementation
 
     void AboutPage::setVersionText()
     {
-        std::wstring line = wstr("about.version");
-        if (host_) {
-            line += L" " + utf8ToWide(host_->appVersion());
-        }
-        VersionText().Text(winrt::hstring{ line });
+        const std::wstring version = host_ ? utf8ToWide(host_->appVersion()) : std::wstring{};
+        VersionText().Text(winrt::hstring{ fillPlaceholder(wstr("about.versionLicense"), L"{0}", version) });
     }
 }
