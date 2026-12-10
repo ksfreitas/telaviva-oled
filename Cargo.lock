@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "telaviva-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "telaviva-inference"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "image",
  "ndarray",
