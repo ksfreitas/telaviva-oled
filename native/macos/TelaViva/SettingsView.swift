@@ -268,7 +268,10 @@ struct SettingsView: View {
             } header: {
                 Text(AppText.string("protection.section.lock", locale: locale))
             } footer: {
-                Text(AppText.string("lockOnAbsence.help", locale: locale))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AppText.string("lockOnAbsence.help", locale: locale))
+                    Text(AppText.string("lockOnAbsence.delayHelp", locale: locale))
+                }
             }
             Section {
                 if connectedMonitors.isEmpty && !showsBuiltInProtection {

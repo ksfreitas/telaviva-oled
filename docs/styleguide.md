@@ -22,7 +22,7 @@ The board shows dark appearance only. Use these tokens, and add a row here befor
 | Primary text | `rgba(255,255,255,.9)` | Design target, not applied. Labels use `.primary`. |
 | Secondary text | `rgba(235,235,245,.62)` | Design target, not applied. Descriptions, captions and neutral status text use `.secondary`. |
 | Positive status | `#5EC8F2` | Positive status dot (see [Status](#status)): `Theme.statusOK`, `StatusKind.ok`. |
-| Warning | system orange (`systemOrange`) | `StatusKind.warning`, drawn with `.orange`: warning dots and the orange triangle of the notices. |
+| Warning | system orange (`systemOrange`) | `StatusKind.warning`, drawn with `.orange`: warning dots, including the popup header's camera dot in low light, and the orange triangle of the notices and of the macOS low-light banner. |
 | Error | system red (`systemRed`) | `StatusKind.error`, drawn with `.red`: error dots and the rejected-write line in the popup. |
 | Circle fill | `Color.primary.opacity(0.12)` | The 26 pt display icon circle (`PopupCardIcon`) and the 28 pt refresh button. |
 | Indicator track | `Color.primary.opacity(0.2)` | Track of each of the 16 segments in `OsdSegment` (macOS on-screen indicator). Windows draws its track with the system `Slider` and sets no color. |
@@ -44,6 +44,7 @@ The board shows dark appearance only. Use these tokens, and add a row here befor
 | Windows low-light status | `#F0B429` | Camera dot in the flyout header in low light. The text beside it always states the camera state. |
 | Windows flyout footer | `TelaVivaFlyoutFooterBrush`: `#1C1C1C` in dark, `#F3F3F3` in light; the system window color with high contrast | Fill of the flyout footer (`App.xaml`). |
 | Windows low-light banner | `#433519` | The flyout's low-light banner (`CameraBanner`) uses the system caution background; the board's value is not set in code. |
+| macOS low-light banner | System orange (`.orange`) at 14 % opacity; not a hex token | Fill of the popup's low-light banner (`LowLightBanner` in `MonitorPopup.swift`), with the card radius (14 pt). Its warning triangle is `.orange`. |
 
 The Automatic brightness tile keeps `#FFB224`, the app icon amber; the board shows `#E39A0B`. Light appearance and Increase Contrast are not in the board, and they keep today's behavior.
 
@@ -114,25 +115,26 @@ A status line is a dot followed by text, drawn by `StatusLabel`. The text is alw
 | --- | --- | --- |
 | Positive | `#5EC8F2`, 8 pt (`StatusKind.ok`) | Something is confirmed: a face is detected, keep awake or keyboard routing is in use, a permission is granted, the app is up to date or an update is available, a monitor is calibrated, the inference device is in use, the infrared sensor is in use |
 | Neutral | Secondary text color | The other states of the same line, for example no face detected, keep awake off, not granted, not calibrated, no release published, or the infrared sensor is ready |
-| Warning | System orange (`StatusKind.warning`) | The feature still works, but the user should look: a rate-limited update check, a monitor whose identity is not stable, or a chosen inference device that failed and fell back to the CPU, which shows the In use line in orange. The notices on the Advanced page keep their orange triangle. An infrared sensor that cannot be used (unusable images, blocked by privacy settings, in use or reserved by Windows Hello, not supported, or error) also shows in orange, because color is used instead. |
+| Warning | System orange (`StatusKind.warning`) | The feature still works, but the user should look: a rate-limited update check, a monitor whose identity is not stable, the camera in low light (the popup header's camera dot), or a chosen inference device that failed and fell back to the CPU, which shows the In use line in orange. The notices on the Advanced page keep their orange triangle. An infrared sensor that cannot be used (unusable images, blocked by privacy settings, in use or reserved by Windows Hello, not supported, or error) also shows in orange, because color is used instead. |
 | Error | System red (`StatusKind.error`) | A requested action failed; the text says what failed: a failed update check, or a rejected DDC write, shown under the popup slider |
 
-Positive replaces the green checkmark and `xmark` symbols used before. The camera dot in the popup header and on the Advanced page is positive only while the camera reports a face (`camera.presence` is `present`, through `AppText.cameraReportsFace`). Every other camera state is neutral, and the text beside the dot always shows the full camera state.
+Positive replaces the green checkmark and `xmark` symbols used before. The camera dot in the popup header and on the Advanced page is positive only while the camera reports a face (`camera.presence` is `present`, through `AppText.cameraReportsFace`). In the popup header, the dot is warning (system orange) in low light, through `AppText.cameraInLowLight`; the Advanced page dot stays neutral in low light. Every other camera state is neutral, and the text beside the dot always shows the full camera state.
 
-On Windows, the flyout header's camera dot is `#5EC8F2` when a face is detected, `#F0B429` in low light, and secondary text otherwise; the text beside it always states the camera state. A status line in a Settings row sits 4 DIP below the row description, with an 8 DIP dot and 12 px text.
+On Windows, the flyout header's camera dot is `#5EC8F2` when a face is detected, `#F0B429` in low light, and secondary text otherwise; on macOS the popup header's dot is system orange in low light. The text beside it always states the camera state. A status line in a Settings row sits 4 DIP below the row description, with an 8 DIP dot and 12 px text.
 
 ## Popup anatomy
 
 The macOS menu-bar popup is an `NSPopover` 344 pt wide, with the system popover shape and material. The board's 18 pt panel radius is a design target, not applied. From top to bottom:
 
-1. **Header.** The 36 pt app icon (`NSApplication.applicationIconImage`, hidden from accessibility), the title "TelaViva OLED", the camera state as a status line (`StatusLabel`, one accessibility element), and a 28 pt circular refresh button with its help text, "Refresh status".
-2. **One card per display.** The built-in screen's card is listed first, when it is protectable and available. Each card has a 14 pt radius and the card fill from the palette, with no stroke. The popup shows up to three cards and scrolls beyond that. Inside a card:
+1. **Header.** The 36 pt app icon (`NSApplication.applicationIconImage`, hidden from accessibility), the title "TelaViva OLED", the camera state as a status line (`StatusLabel`, one accessibility element; its dot is system orange in low light), and a 28 pt circular refresh button with its help text, "Refresh status".
+2. **Low-light banner.** Under the header and the first divider, shown only while the camera reports insufficient light (`AppText.cameraInLowLight`). It has a system orange warning triangle (`exclamationmark.triangle.fill`, 14 pt), the title "Low light" (13 pt semibold) and the text "The camera cannot see enough to confirm presence. Protection waits for the light to return." (caption, secondary text). It has 10 pt padding and a fill of system orange at 14 % opacity with the card radius, and it is one accessibility element. Not hand-checked: the banner on the running app, in light and dark appearance and with VoiceOver; that check is pending.
+3. **One card per display.** The built-in screen's card is listed first, when it is protectable and available. Each card has a 14 pt radius and the card fill from the palette, with no stroke. The popup shows up to three cards and scrolls beyond that. Inside a card:
    - The name row: a 26 pt circular icon, the name (13 pt semibold) and, on an external monitor that follows the built-in screen, the subtitle "Brightness follows the MacBook screen". A followed monitor has no brightness row. The protect control, when shown, sits at the right of this row.
    - The protect control, only when presence or screensaver protection is on: a shield glyph, the "Protect" label and the system mini switch. The board's 24 pt hit area is not applied.
    - The brightness row: a 28 pt capsule slider with the sun symbol inside the track and the percentage at the right. External displays also have a volume row, with the speaker symbol in the same capsule. The built-in screen card has no volume row. A monitor that does not report a value shows "Brightness unavailable" or "Volume unavailable" in its place.
    - The protection brightness row, while protection is on for that display: the caption "Protection brightness" with its value, over a small system slider from 1 to 50 %.
    - Lines under a slider: a locked built-in slider is dimmed and followed by "Locked while the screen is protected." A monitor whose write was rejected shows "Could not apply; showing confirmed value" in red with its icon (the error kind). The built-in card shows its notice, with an orange triangle, at its foot.
-3. **Footer.** Two full-width menu-style rows: "TelaViva Settings…" with the ⌘, shortcut and the gear symbol, and "Quit TelaViva" with the ⌘Q shortcut and the power symbol.
+4. **Footer.** Two full-width menu-style rows: "TelaViva Settings…" with the ⌘, shortcut and the gear symbol, and "Quit TelaViva" with the ⌘Q shortcut and the power symbol.
 
 ### Windows flyout
 
@@ -154,7 +156,7 @@ Not hand-checked: the comparison with the board, the placement, and the renderin
 - **Permission rows.** Each permission row shows a status line, "Granted" or "Not granted". Its request button appears only until the permission is granted. Its Open Settings button stays, and is disabled once the permission is granted.
 - **Pages.**
   - General: the language picker (system language, English, Português) and the "Launch at login" switch.
-  - Protection: "OLED protection" (dim when no face is detected, dim while the screensaver is active), "Presence checks" (the presence threshold slider, the monitored display picker, the battery switch, and the check and return interval sliders), "Keep awake" (its switch, a status line, and the permission buttons only while permission is missing), "Lock" (the lock switch and a stepper row, 1 to 60 s) and "Monitors in protection" (a switch per monitor and, when protectable, the MacBook screen with its option and notice).
+  - Protection: "OLED protection" (dim when no face is detected, dim while the screensaver is active), "Presence checks" (the presence threshold slider, the monitored display picker, the battery switch, and the check and return interval sliders), "Keep awake" (its switch, a status line, and the permission buttons only while permission is missing), "Lock" (the lock switch and a stepper row, 1 to 60 s, with the delay help in the section footer) and "Monitors in protection" (a switch per monitor and, when protectable, the MacBook screen with its option and notice).
   - Keyboard: "Keyboard controls" (the routing switch, its status line, and stepper rows for the brightness and volume key steps, 1 to 15 pt). "On-screen indicator" (macOS: two switches, brightness with the sun symbol and volume with the speaker symbol, each with its help text, and a footer; Windows: the volume switch only; the switches are disabled while keyboard routing is off and keep their values). A "Permissions" section, with Accessibility and Input Monitoring rows, appears only while routing is on.
   - Automatic brightness: the follow switch with its help and, when unavailable, the reason. "External monitors" lists each monitor with its follow status line (Calibrated, Not calibrated and so on). A monitor that can be calibrated also shows its calibration points, with Calibrate and Remove, and an add row with a stepper row in percent. Calibration runs in a sheet with a slider.
   - Advanced: "Camera" (the camera picker, the camera status line, the Keep camera on switch with its help and warning, and the camera help) and "Inference device" (the device picker, its help, the In use or not-decided line, and the notice when the chosen device is unavailable or failed).
@@ -244,6 +246,9 @@ Reference pairs:
 | Presence checks | Verificação de presença |
 | Open release page | Abrir página da versão |
 | On-screen indicator | Indicador na tela |
+| Low light | Pouca iluminação |
+| The camera cannot see enough to confirm presence. Protection waits for the light to return. | A câmera não enxerga o suficiente para confirmar presença. A proteção espera a luz voltar. |
+| Between 1 and 60 seconds (for example, 5 s). | Entre 1 e 60 segundos (por exemplo, 5 s). |
 
 ## Accessibility rules
 
@@ -279,6 +284,7 @@ The macOS column names the Swift types. The Windows column names the WinUI 3 typ
 | Popup footer rows | Menu-style rows in `MonitorPopup` | Implemented in the flyout footer (`PopupWindow.xaml`): a `Button` for Settings with a gear icon, and a 32 x 32 DIP power button for Quit, on `TelaVivaFlyoutFooterBrush` |
 | Sidebar tile colors | `SettingsTab.tileColor`, drawn by `SettingsSidebarTile` | Not applied on Windows: the Windows boards show no tiles, and the navigation items keep the system look |
 | Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Implemented: a 360 DIP wide flyout (`PopupWindow.xaml`) with the header, low-light banner, cards and footer. Its placement, corner radius and backdrop are unchanged and not hand-checked |
+| Low-light banner | `LowLightBanner` in `MonitorPopup.swift`: the orange warning triangle, the title and the text, on system orange at 14 % opacity with the card radius; shown while `AppText.cameraInLowLight` is true | Implemented: `CameraBanner` in the flyout (`PopupWindow.xaml`), with the system caution background, a 16 DIP warning icon, the title and the text. The board's `#433519` is not set in code (see [Palette](#palette)) |
 | Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Implemented: a WinUI window at 1100 x 800 DIP by default and 640 x 480 DIP minimum (`SettingsWindow.xaml.cpp`), a 320 DIP navigation pane and a 16 DIP app icon in the title bar. The board's 32 DIP title bar is not checked against the system title bar |
 | Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Implemented: `ThirdPartyNoticesDialog`, a `ContentDialog` 600 DIP wide with a read-only Consolas 11 `RichEditBox`, a find row with Previous and Next, Close as the default button, and Ctrl+F to focus the find field |
 | On-screen indicator window | `OsdPanel` (`NSPanel`) and `OsdController` in `OsdPanel.swift` | Implemented: `OsdWindow`, a WinUI window with extra Win32 styles (tool window, no activation, topmost, click-through) and acrylic, and `OsdController` (`Host/OsdWindow.cpp`, `Host/OsdController.cpp`); its hand, UI and hardware checks were not run. Closed by the owner on 2026-12-08; the check was not run by the assistant. |

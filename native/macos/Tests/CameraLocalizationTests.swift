@@ -36,6 +36,30 @@ enum CameraLocalizationTests {
                equals: "Unavailable device: gpu:1002:164e:0")
         expect(AppText.inferenceUnavailableLabel(id: "gpu:1002:164e:0", locale: "pt-BR"),
                equals: "Dispositivo indisponível: gpu:1002:164e:0")
+        expect(AppText.string("popup.lowLight.title", locale: "en-US"), equals: "Low light")
+        expect(AppText.string("popup.lowLight.title", locale: "pt-BR"), equals: "Pouca iluminação")
+        expect(AppText.string("popup.lowLight.text", locale: "en-US"),
+               equals: "The camera cannot see enough to confirm presence. Protection waits for the light to return.")
+        expect(AppText.string("popup.lowLight.text", locale: "pt-BR"),
+               equals: "A câmera não enxerga o suficiente para confirmar presença. A proteção espera a luz voltar.")
+        expect(AppText.string("lockOnAbsence.delayHelp", locale: "en-US"),
+               equals: "Between 1 and 60 seconds (for example, 5 s).")
+        expect(AppText.string("lockOnAbsence.delayHelp", locale: "pt-BR"),
+               equals: "Entre 1 e 60 segundos (por exemplo, 5 s).")
+        expect(AppText.string("about.thirdParty.detail", locale: "en-US"),
+               equals: "ONNX Runtime and RetinaFace model")
+        expect(AppText.string("about.thirdParty.detail", locale: "pt-BR"),
+               equals: "ONNX Runtime e modelo RetinaFace")
+        expect(AppText.cameraInLowLight(snapshot(presence: "insufficient_light")), equals: true)
+        expect(AppText.cameraInLowLight(snapshot(presence: "present")), equals: false)
+        expect(AppText.cameraInLowLight(snapshot(presence: "absent")), equals: false)
+        expect(AppText.cameraInLowLight(snapshot(presence: nil)), equals: false)
+        expect(AppText.cameraInLowLight(snapshot(presence: nil, hasCamera: false)), equals: false)
+        expect(AppText.cameraStatusKind(snapshot(presence: "insufficient_light")), equals: .warning)
+        expect(AppText.cameraStatusKind(snapshot(presence: "present")), equals: .ok)
+        expect(AppText.cameraStatusKind(snapshot(presence: "absent")), equals: .neutral)
+        expect(AppText.cameraStatusKind(snapshot(presence: nil)), equals: .neutral)
+        expect(AppText.cameraStatusKind(snapshot(presence: nil, hasCamera: false)), equals: .neutral)
         expectAdvancedInferenceKeys()
         expectMonitorControlHelpKeys()
         expectMatchingMessageKeys()
@@ -134,6 +158,31 @@ enum CameraLocalizationTests {
                     exit(1)
                 }
             }
+        }
+    }
+
+    /// Decodes a core snapshot whose camera reports `presence`; a nil presence omits the field,
+    /// and `hasCamera: false` omits the camera object altogether.
+    private static func snapshot(presence: String?, hasCamera: Bool = true) -> CoreSnapshot {
+        var json = "{}"
+        if hasCamera {
+            let field = presence.map { ", \"presence\": \"\($0)\"" } ?? ""
+            json = "{\"camera\": {\"status\": \"ready\"\(field)}}"
+        }
+        return try! JSONDecoder().decode(CoreSnapshot.self, from: Data(json.utf8))
+    }
+
+    private static func expect(_ actual: Bool, equals expected: Bool) {
+        guard actual == expected else {
+            fputs("Expected `\(expected)`, received `\(actual)`\n", stderr)
+            exit(1)
+        }
+    }
+
+    private static func expect(_ actual: StatusKind, equals expected: StatusKind) {
+        guard actual == expected else {
+            fputs("Expected `\(expected)`, received `\(actual)`\n", stderr)
+            exit(1)
         }
     }
 

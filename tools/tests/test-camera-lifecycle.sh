@@ -18,6 +18,7 @@ swiftc "$ROOT/native/macos/TelaViva/DiagnosticLog.swift" \
   "$ROOT/native/macos/TelaViva/ControlsBridge.swift" \
   "$ROOT/native/macos/TelaViva/ControlsDriver.swift" \
   "$ROOT/native/macos/TelaViva/HardwareKeyRouter.swift" \
+  "$ROOT/native/macos/TelaViva/Theme.swift" \
   "$ROOT/native/macos/TelaViva/Localization.swift" \
   "$ROOT/native/macos/Tests/CameraLocalizationTests.swift" \
   -o "$TMP/camera-localization-tests"

@@ -22,6 +22,7 @@ private struct PopupLayoutTests {
         nonPositiveScreenCapClampsToZero()
         listCapLeavesRoomForChromeAndMenuBar()
         listCapHasMinimumOnTinyScreens()
+        listCapReservesRoomForExtraChrome()
         print("Popup layout tests passed")
     }
 
@@ -93,5 +94,15 @@ private struct PopupLayoutTests {
                "list cap never drops below 120 on a zero-height screen")
         expect(PopupLayout.listCap(visibleScreenHeight: 100) == 120,
                "list cap floors at 120 when chrome exceeds the screen")
+    }
+
+    private static func listCapReservesRoomForExtraChrome() {
+        let withBanner = PopupLayout.listCap(visibleScreenHeight: 900, extraChrome: PopupLayout.lowLightBannerHeight)
+        expect(withBanner == 900 - PopupLayout.chromeHeight - PopupLayout.lowLightBannerHeight - 100,
+               "extra chrome such as the low-light banner is subtracted from the list cap")
+        expect(PopupLayout.listCap(visibleScreenHeight: 900) - withBanner == PopupLayout.lowLightBannerHeight,
+               "list cap with the low-light banner is smaller by exactly the banner height")
+        expect(PopupLayout.listCap(visibleScreenHeight: 100, extraChrome: PopupLayout.lowLightBannerHeight) == 120,
+               "list cap still floors at 120 on a tiny screen with the low-light banner")
     }
 }

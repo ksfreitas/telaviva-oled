@@ -28,6 +28,10 @@ struct MonitorPopup: View {
         VStack(alignment: .leading, spacing: 14) {
             header
             Divider()
+            if AppText.cameraInLowLight(core.snapshot) {
+                LowLightBanner(title: AppText.string("popup.lowLight.title", locale: core.snapshot.settings?.locale),
+                               text: AppText.string("popup.lowLight.text", locale: core.snapshot.settings?.locale))
+            }
             if showsBuiltIn || !monitors.isEmpty {
                 ScrollView {
                     VStack(spacing: 12) {
@@ -38,10 +42,12 @@ struct MonitorPopup: View {
                         ForEach(monitors) { MonitorControls(monitor: $0, core: core, controls: controls).reportPopupCardHeight(id: $0.id) }
                     }
                 }
+                // The low-light banner sits outside the list and takes room from it.
                 .frame(height: PopupLayout.listHeight(
                     cardHeights: cardIDs.map { cardHeights[$0] ?? PopupLayout.estimatedCardHeight },
                     spacing: 12,
-                    screenCap: PopupLayout.listCap(visibleScreenHeight: NSScreen.main?.visibleFrame.height ?? 800)))
+                    screenCap: PopupLayout.listCap(visibleScreenHeight: NSScreen.main?.visibleFrame.height ?? 800,
+                                                   extraChrome: AppText.cameraInLowLight(core.snapshot) ? PopupLayout.lowLightBannerHeight : 0)))
                 .onPreferenceChange(PopupCardHeightsKey.self) { cardHeights = $0 }
             } else {
                 ContentUnavailableView(AppText.string("noDisplays", locale: core.snapshot.settings?.locale), systemImage: "display", description: Text(AppText.string("ddcUnavailable", locale: core.snapshot.settings?.locale)))
@@ -100,9 +106,9 @@ struct MonitorPopup: View {
         "\(AppText.string("camera", locale: core.snapshot.settings?.locale)): \(AppText.cameraStatus(core.snapshot, locale: core.snapshot.settings?.locale))"
     }
 
-    /// Cyan only while the camera reports a face; the rule lives in `AppText.cameraReportsFace`, shared with Settings.
+    /// The status dot's kind. The rule lives in `AppText.cameraStatusKind`, shared with tests.
     private var cameraStatusKind: StatusKind {
-        AppText.cameraReportsFace(core.snapshot) ? .ok : .neutral
+        AppText.cameraStatusKind(core.snapshot)
     }
 
     /// A full-width footer row: icon, title, and the shortcut at the right. The title is the tooltip and accessibility label.
@@ -297,5 +303,33 @@ extension View {
     func popupCardSurface() -> some View {
         padding(12)
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+    }
+}
+
+/// The low-light notice shown under the header while the camera reports low light: an orange warning icon,
+/// a short title and an explanation. It is one accessibility element, so VoiceOver reads it as a single message.
+private struct LowLightBanner: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Color.orange.opacity(0.14)))
+        .accessibilityElement(children: .combine)
     }
 }

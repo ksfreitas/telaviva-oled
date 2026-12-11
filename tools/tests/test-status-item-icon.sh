@@ -10,6 +10,7 @@ swiftc "$ROOT/native/macos/TelaViva/StatusItemIcon.swift" \
   "$ROOT/native/macos/TelaViva/ControlsBridge.swift" \
   "$ROOT/native/macos/TelaViva/ControlsDriver.swift" \
   "$ROOT/native/macos/TelaViva/HardwareKeyRouter.swift" \
+  "$ROOT/native/macos/TelaViva/Theme.swift" \
   "$ROOT/native/macos/TelaViva/Localization.swift" \
   "$ROOT/native/macos/Tests/StatusItemIconTests.swift" \
   -o "$TEMP_DIR/status-item-icon-tests"
