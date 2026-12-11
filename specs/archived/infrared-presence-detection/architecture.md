@@ -167,7 +167,7 @@ The same probe produces the SC-001, SC-002, SC-003 and SC-007 counts for the val
 - `crates/telaviva-core/tests/infrared_presence_contract.rs`: JSON contract tests (command validation, sensor choice, fallback cadence, low-light gating, effects parity, settings default and round-trip, generation handling, macOS-like shell that never reports).
 - `native/windows/Platform/InfraredProbe.h/.cpp` (or an extension of `TelaViva/Host/DisplayDiagnostics.cpp`, following the existing diagnostics entry point): the Phase 0 and validation probe.
 - `native/windows/Tests/infrared_pairing.cpp` (or new cases in `camera_selection.cpp`): partner rules.
-- `specs/infrared-presence-detection/validation/spike.md` and `validation/results.md`: spike answers, tuned constants, SC measurements, Hello coexistence, illuminator observations.
+- `specs/archived/infrared-presence-detection/validation/spike.md` and `validation/results.md`: spike answers, tuned constants, SC measurements, Hello coexistence, illuminator observations.
 
 **Modified Files:**
 - `crates/telaviva-core/src/settings.rs`: `infrared_presence: bool` with `#[serde(default = "default_true")]`, `Default` true.

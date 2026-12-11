@@ -8,8 +8,8 @@ Story map: US1 dark-room detection (Phases 2, 3, 7), US2 unchanged without infra
 
 ## Phase 1: Setup ✅ (~0.5h)
 
-- [x] T001 [P] Create `specs/infrared-presence-detection/validation/spike.md` with one section per spike question (architecture Decision 10: shared read-only access, format and illumination metadata, illuminator for a non-Hello reader, dark-room accuracy for replicate and stretch preprocessing, Hello and video-call coexistence), a "tuned constants" table (`IR_MIN_MEAN`, `IR_MAX_SATURATED_FRACTION`, preprocessing choice), and a "gate decision" line.
-- [x] T002 [P] Create `specs/infrared-presence-detection/validation/results.md` with tables for SC-001 to SC-007 (bar, measured value, sample count, date, pass/fail) and sections for illuminator behavior with **Keep camera on** and known limits (ESS, face classes).
+- [x] T001 [P] Create `specs/archived/infrared-presence-detection/validation/spike.md` with one section per spike question (architecture Decision 10: shared read-only access, format and illumination metadata, illuminator for a non-Hello reader, dark-room accuracy for replicate and stretch preprocessing, Hello and video-call coexistence), a "tuned constants" table (`IR_MIN_MEAN`, `IR_MAX_SATURATED_FRACTION`, preprocessing choice), and a "gate decision" line.
+- [x] T002 [P] Create `specs/archived/infrared-presence-detection/validation/results.md` with tables for SC-001 to SC-007 (bar, measured value, sample count, date, pass/fail) and sections for illuminator behavior with **Keep camera on** and known limits (ESS, face classes).
 - [x] T003 Find and record in the Phase 2 notes below: the Windows command-line diagnostics entry point (`native/windows/TelaViva/Host/DisplayDiagnostics.cpp` and how `AppController.cpp` dispatches it), how files are registered in `native/windows/Platform/*.vcxproj` and `native/windows/Tests/Tests.vcxproj`, the existing `System.Devices.ContainerId` read pattern in `native/windows/Platform/AudioOwner.cpp`, and the value of `RESUME_FIRST_SAMPLE_MS` in `crates/telaviva-core/src/core.rs`.
 
 **Notes**:

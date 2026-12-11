@@ -120,3 +120,10 @@ This dated amendment changes the default of the `always_on_camera` setting that 
 
 - A saved `false` is never rewritten to `true`. Only a missing key takes the new default.
 - Battery suspension, display sleep, camera errors and shutdown still take priority over the retained session.
+
+## Amendment 2026-12-10: darkness and infrared on Windows
+
+**Feature:** infrared-presence-detection
+**Spec:** [Archived specification](../specs/archived/infrared-presence-detection/spec.md)
+
+This dated amendment changes the low-light rule of the Decision above, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) records. Darkness suspends presence only when the sensor being read is the color camera: on Windows, while the infrared sensor works, darkness does not suspend presence, and color still does. The other decisions of this record remain in force.

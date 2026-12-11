@@ -603,3 +603,18 @@ When `lock_on_absence` or `keep_awake_with_presence` is on, each shell reports `
 - ABI version stays `1`. The C headers do not change, and no function signature changes. The settings, the `lock` block and `lock_result` are JSON.
 - Settings schema stays `1`. Both keys are optional with defaults. An older build that rejects unknown fields treats a `settings.json` that contains them as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults, as it does for the earlier additive keys.
 - With the option off (the default) the stage is always `idle`, and the snapshot differs from the previous release only by the `lock` block with `enabled: false`.
+
+## infrared-presence-detection
+
+Windows only. The decision is recorded in [ADR 0053](adr/0053-infrared-presence-detection-on-windows.md). The field and command rules are in the paragraphs after the camera snapshot and in the `presence_observation` and inference entries above. This section lists the interfaces that other modules and consumers may depend on.
+
+| Interface | Kind | Consumer | Purpose |
+|---|---|---|---|
+| `infrared_presence` | Boolean setting, schema 1, default `true` | Windows shell (the macOS shell carries it through its codec) | Turns infrared presence on or off. A change bumps the camera generation. |
+| `camera.sensor`, `camera.presence_sensor`, `camera.infrared_available`, `camera.infrared_status` | Snapshot fields | Native UI | The sensor for the next sample, the sensor behind the latest presence result, whether a partner exists, and the infrared state. |
+| `infrared_status` | Command through `tv_submit` | Windows shell | Reports the outcome of the shell's infrared attempt. |
+| `presence_observation.sensor` | Optional key | Windows shell | `color` (the default) or `infrared`. Infrared accepts only `present` and `absent`. |
+| `reconcile.sensor` | Optional key of the lifecycle `reconcile` event | Windows shell | The sensor of the camera session. A change restarts the session. |
+| `tv_inference_detect_gray8` and `TV_INFERENCE_UNUSABLE` (`4`) | Inference C ABI export and status | Windows shell | Face detection on a top-down 8-bit single-channel frame. A dark or saturated frame returns `TV_INFERENCE_UNUSABLE`. |
+
+The additions are additive: `TV_CORE_ABI_VERSION` stays `1`, the settings schema stays `1`, and the inference ABI gets no version constant. The macOS shell never reports an infrared capability, so its `camera.sensor` stays `color`. The pairing of an infrared source with the selected camera is internal to the Windows shell and is not a public interface. These interfaces do not establish dark-room detection or Windows Hello coexistence, which are pending hardware checks.

@@ -33,3 +33,10 @@ The policy and inference logic can be exercised without physical devices, while 
 - Insufficient illumination is unknown presence, not absence. Low-light recovery uses periodic light-only observations and requires two usable samples before resuming face inference.
 - No webcam frames, images, biometric templates, or identity data are persisted or sent through the core ABI.
 - The first implementation targets Apple Silicon macOS. M1 support is connection-specific; Intel Macs are deferred. Windows and physical hardware acceptance remain deferred or incomplete as documented in the archived validation reports.
+
+## Amendment 2026-12-10: darkness and infrared on Windows
+
+- Feature: infrared-presence-detection
+- Spec: [Archived feature specification](../specs/archived/infrared-presence-detection/spec.md)
+
+This dated amendment changes the low-light rule stated in the Decision and in the Non-Obvious Constraints above, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) records. Darkness suspends presence only when the sensor being read is the color camera. On Windows, while the infrared sensor works, darkness does not suspend presence, and an unusable infrared frame is a non-result that changes no presence state. The other decisions of this record remain in force.

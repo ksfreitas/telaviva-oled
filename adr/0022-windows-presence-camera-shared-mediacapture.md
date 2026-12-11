@@ -1,6 +1,6 @@
 # ADR-0022: Windows presence camera: shared read-only MediaCapture, infrared sources excluded
 
-**Status:** Accepted
+**Status:** Accepted; partially superseded by [ADR 0053](0053-infrared-presence-detection-on-windows.md) for the infrared exclusion, and the rest of this record remains in force
 **Date:** 2026-10-17
 **Feature:** windows-version
 **Spec:** [Archived spec](../specs/archived/windows-version/spec.md)
@@ -41,3 +41,10 @@ Presence detection must not interfere with video calls. Infrared cameras must no
 **Plan:** [Bug plan](../specs/archived/camera-stuck-busy-after-usb-stall/spec.md)
 
 This dated amendment corrects the Consequences line above. The text "could not start" never matched the shipped build: the shells showed `busy` as "busy" in English and "ocupada" in Portuguese. From 2026-10-23 it reads "no image" in English and "sem imagem" in Portuguese on macOS and Windows, because the status is reported whenever no frame arrives in time or the start fails with the device present, and it does not mean that another app holds the camera. The core status code stays `busy`. The retry for `busy` and `unavailable` is recorded in [ADR 0036](0036-camera-failure-retry-in-the-core.md). The accepted decisions in this record remain in force.
+
+## Amendment 2026-12-10: infrared sensor on Windows
+
+**Feature:** infrared-presence-detection
+**Spec:** [Archived spec](../specs/archived/infrared-presence-detection/spec.md)
+
+This dated amendment partially supersedes the infrared exclusion in the Decision above, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) decides: on Windows, presence is read from the paired infrared source of the selected camera while it works, with color as the fallback. The color source stays shared and read-only, and the infrared source is opened in the same shared read-only mode. Infrared-only groups still stay out of the camera picker, the history and the default fallback, and the rest of this record remains in force.
