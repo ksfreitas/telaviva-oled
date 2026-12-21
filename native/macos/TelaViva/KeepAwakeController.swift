@@ -571,7 +571,7 @@ final class MacKeepAwakeBackend: KeepAwakeBackend {
 
     /// Isolated read-only query through ScreenSaver.framework's runtime selector. This method is not a
     /// documented SDK contract; missing class/selector or an unexpected return type yields unknown.
-    private static let screenSaverIsRunning: (() -> Bool?) = { () -> (() -> Bool?) in
+    static let screenSaverIsRunning: (() -> Bool?) = { () -> (() -> Bool?) in
         guard Bundle(path: "/System/Library/Frameworks/ScreenSaver.framework")?.load() == true,
               let controllerClass = NSClassFromString("ScreenSaverController") else { return { nil } }
         let factorySelector = NSSelectorFromString("controller")

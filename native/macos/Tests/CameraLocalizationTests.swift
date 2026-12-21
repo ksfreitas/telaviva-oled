@@ -40,6 +40,7 @@ enum CameraLocalizationTests {
         expectMonitorControlHelpKeys()
         expectMatchingMessageKeys()
         expectKeepAwakeStrings()
+        expectAbsenceStrings()
         expectOsdKeys()
     }
 
@@ -105,6 +106,24 @@ enum CameraLocalizationTests {
         guard en == pt else {
             fputs("Keep-awake localization keys differ between en-US and pt-BR\n", stderr)
             exit(1)
+        }
+    }
+
+    private static func expectAbsenceStrings() {
+        let expected = [
+            "absence.section", "absence.toggle", "absence.action", "absence.action.lock",
+            "absence.action.screensaver", "absence.delay", "absence.help"
+        ]
+        for locale in ["en-US", "pt-BR"] {
+            for key in expected where AppText.string(key, locale: locale) == key {
+                fputs("Missing absence localization `\(key)` in \(locale)\n", stderr)
+                exit(1)
+            }
+            // The help text states the 1 to 300 second range of the wait, in both languages.
+            guard AppText.string("absence.help", locale: locale).contains("300") else {
+                fputs("Absence help string in \(locale) does not state the 300 second range\n", stderr)
+                exit(1)
+            }
         }
     }
 

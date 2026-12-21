@@ -73,6 +73,8 @@ struct SettingsSnapshot {
     // Lock on absence. The defaults match the core for a snapshot that omits them.
     bool lock_on_absence = false;
     double lock_delay_s = 5.0;
+    // Action taken after a confirmed absence: lock or screensaver. The default matches the core for a snapshot that omits it.
+    std::string absence_action = "lock";
     // Infrared presence detection. The default matches the core for a snapshot that omits it.
     bool infrared_presence = true;
 };
@@ -177,6 +179,8 @@ struct KeepAwakeSnapshot {
 struct LockSnapshot {
     // Mirrors settings.lock_on_absence.
     bool enabled = false;
+    // The action taken after a confirmed absence: lock or screensaver. A missing field means lock.
+    std::string action = "lock";
     // idle, armed, requested, locked or failed; idle when the option is off.
     std::string stage = "idle";
     // True only in stage requested: the shell must lock the session now.

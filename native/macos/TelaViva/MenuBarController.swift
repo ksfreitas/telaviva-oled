@@ -29,9 +29,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     let camera = PresenceCamera()
     private let keepAwakeBackend = MacKeepAwakeBackend()
     private lazy var keepAwakeController = KeepAwakeController(backend: keepAwakeBackend)
+    /// Starts the OS screensaver for the screensaver absence action; confirmed by didstart or by the running query.
+    private lazy var screensaverStarter = ScreensaverStarter(isRunning: { MacKeepAwakeBackend.screenSaverIsRunning() })
     /// Runs the core's lock requests once per token and reports each outcome back to the core.
     private lazy var lockCoordinator = LockCoordinator(
         locker: SessionLocker(isLocked: { [weak self] in self?.keepAwakeController.sessionLockedForLock() }),
+        starter: self.screensaverStarter,
+        saverActive: { [weak self] in self?.screensaverBegan() },
         submit: { [weak core = self.core] token, ok, error in core?.submitLockResult(token: token, ok: ok, error: error) },
         log: { DiagnosticLog.session($0) }
     )
@@ -160,6 +164,11 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     private var unlockedObserver: NSObjectProtocol?
     private var saverStartObserver: NSObjectProtocol?
     private var saverStopObserver: NSObjectProtocol?
+    /// Polls the OS screensaver while the core holds a screensaver absence, as a backstop to didstop. Reports each end once.
+    private lazy var screensaverBackstop = ScreensaverBackstop(
+        probe: { MacKeepAwakeBackend.screenSaverIsRunning() },
+        report: { [weak self] in self?.screensaverEnded() }
+    )
     private var settingsCloseObserver: NSObjectProtocol?
     /// Last state and locale applied to the status item; the icon is only reset when one of them changes.
     private var appliedIconState: PresenceIconState?
@@ -243,7 +252,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.osd.snapshotChanged()
             self.ddc.process(snapshot)
             guard !self.terminating else { return }
-            self.lockCoordinator.observe(requested: snapshot.lock?.requested ?? false, token: snapshot.lock?.token)
+            self.lockCoordinator.observe(requested: snapshot.lock?.requested ?? false, token: snapshot.lock?.token,
+                                         action: snapshot.lock?.action)
+            let lockedByScreensaver = snapshot.lock?.stage == "locked" && snapshot.lock?.action == "screensaver"
+            self.screensaverBackstop.update(lockedByScreensaver: lockedByScreensaver, token: snapshot.lock?.token)
             self.calibration.monitorsChanged()
             self.protection.reconcile(snapshot.builtinProtection)
             self.hardwareKeyRouter.apply(enabled: snapshot.settings?.hardware_keys_enabled ?? false,
@@ -364,6 +376,11 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self?.keepAwakeBackend.setSessionLocked(false)
             self?.keepAwakeBackend.setSessionActive(true)
             self?.reportKeepAwakeSession()
+            // The screensaver is over unless the probe still reports it running; nil counts as over here.
+            if MacKeepAwakeBackend.screenSaverIsRunning() != true {
+                self?.screensaverEnded()
+                self?.screensaverBackstop.stop()
+            }
         }
         observeScreensaver()
         // Started after the camera exists; the first callback sets the lid state the camera starts with.
@@ -576,17 +593,29 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         let center = DistributedNotificationCenter.default()
         saverStartObserver = center.addObserver(forName: Notification.Name("com.apple.screensaver.didstart"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.keepAwakeBackend.setScreensaverActive(true)
-            self.reportKeepAwakeSession()
-            self.core.submit(["type": "screensaver", "state": "active"])
+            // A pending absence start completes here, and its completion runs screensaverBegan; otherwise the start is recorded here.
+            if !self.screensaverStarter.signalStarted() { self.screensaverBegan() }
         }
         saverStopObserver = center.addObserver(forName: Notification.Name("com.apple.screensaver.didstop"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.keepAwakeBackend.setScreensaverActive(false)
-            self.reportKeepAwakeSession()
-            self.core.submit(["type": "screensaver", "state": "inactive"])
+            self.screensaverEnded()
+            self.screensaverBackstop.stop()
         }
         core.submit(["type": "screensaver", "state": "unknown"])
+    }
+
+    /// The OS screensaver has started: keep-awake and the core's screensaver input both become active.
+    private func screensaverBegan() {
+        keepAwakeBackend.setScreensaverActive(true)
+        reportKeepAwakeSession()
+        core.submit(["type": "screensaver", "state": "active"])
+    }
+
+    /// The OS screensaver has ended: keep-awake and the core's screensaver input both become inactive.
+    private func screensaverEnded() {
+        keepAwakeBackend.setScreensaverActive(false)
+        reportKeepAwakeSession()
+        core.submit(["type": "screensaver", "state": "inactive"])
     }
 
     fileprivate func reportPower() {
@@ -603,6 +632,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
         terminating = true
+        screensaverBackstop.stop()
         keepAwakeBackend.setSessionActive(false)
         reportKeepAwakeSession()
         keepAwakeController.shutdown()

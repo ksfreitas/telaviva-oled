@@ -81,7 +81,8 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Controls::ComboBox cameraBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ComboBox monitoredBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox thresholdBox_{ nullptr };
-        // Wait before the lock check, editable only while lock on absence is on.
+        // Action after a confirmed absence, and the wait before it. Both are editable only while the absence switch is on.
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox absenceActionBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox lockDelayBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel monitorsPanel_{ nullptr };
         // Camera status line, a status line built by MakeStatusLine and updated in place by the poll.

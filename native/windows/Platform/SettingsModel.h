@@ -35,8 +35,10 @@ struct SettingsDraft {
     std::set<std::string> protectionDisabled;
     std::string inferenceDevice = "auto";
     bool lockOnAbsence = false;
-    // Seconds between arming and the confirming sample, 1 to 60 in whole seconds.
+    // Seconds between arming and the confirming sample, 1 to 300 in whole seconds.
     double lockDelayS = 5;
+    // Action taken after a confirmed absence: lock or screensaver.
+    std::string absenceAction = "lock";
     // Infrared presence detection, on by default as the core defaults it.
     bool infraredPresence = true;
 };
@@ -47,11 +49,12 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings);
 // field default; NaN screensaver targets are dropped because no default is meaningful.
 // The presence threshold, global and per-display, clamps to 1..90 (a stored 0 is raised
 // to 1), and NaN becomes the default (20 globally). The return interval defaults to 0.5 s.
-// The lock delay rounds to whole seconds, then clamps to 1..60; NaN becomes 5.
+// The lock delay rounds to whole seconds, then clamps to 1..300; NaN becomes 5.
 // Locales other than auto, en-US and pt-BR become auto. Empty or over-512-byte keys
 // are dropped. protection_disabled keeps at most 128 entries, the core's limit.
 // An inference device other than auto, cpu, ane, gpu or a gpu:vvvv:dddd:n selector
 // (lowercase hex, 1-3 digit ordinal, at most 32 bytes) becomes auto.
+// An absence action other than lock or screensaver becomes lock.
 SettingsDraft clampToCoreRanges(SettingsDraft draft);
 
 // Returns the complete update_settings message. Never includes selected_camera_id,

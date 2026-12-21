@@ -520,20 +520,29 @@
   <data name="about.thirdParty.findPlaceholder" xml:space="preserve">
     <value>Localizar nos avisos</value>
   </data>
-  <data name="lock.title" xml:space="preserve">
-    <value>Bloqueio</value>
+  <data name="absence.title" xml:space="preserve">
+    <value>Ausência</value>
   </data>
-  <data name="lock.toggle" xml:space="preserve">
-    <value>Bloquear a tela após ausência confirmada</value>
+  <data name="absence.toggle" xml:space="preserve">
+    <value>Agir após ausência confirmada</value>
   </data>
-  <data name="lock.help" xml:space="preserve">
-    <value>Depois que o brilho diminui porque ninguém está diante da tela, o app espera esse tempo e confere de novo. Se ainda não ver ninguém e a luz for suficiente, bloqueia a sessão. Nunca desbloqueia.</value>
+  <data name="absence.action" xml:space="preserve">
+    <value>Ação</value>
   </data>
-  <data name="lock.delay" xml:space="preserve">
-    <value>Espera antes de bloquear</value>
+  <data name="absence.actionLock" xml:space="preserve">
+    <value>Bloquear a tela</value>
   </data>
-  <data name="lock.delayHelp" xml:space="preserve">
-    <value>Entre 1 e 60 segundos (por exemplo, 5 s).</value>
+  <data name="absence.actionScreensaver" xml:space="preserve">
+    <value>Mostrar a proteção de tela</value>
+  </data>
+  <data name="absence.delay" xml:space="preserve">
+    <value>Espera antes de agir</value>
+  </data>
+  <data name="absence.delayHelp" xml:space="preserve">
+    <value>Entre 1 e 300 segundos (por exemplo, 5 s).</value>
+  </data>
+  <data name="absence.help" xml:space="preserve">
+    <value>Depois que a tela escurece porque ninguém está diante da câmera, o app espera esse tempo e então bloqueia a tela ou inicia a proteção de tela. O bloqueio pede sua senha quando você volta. A proteção de tela segue a configuração do sistema sobre pedir senha, e o brilho continua reduzido sob ela até você ser detectado de novo. O app nunca desbloqueia a sessão. Se nenhuma proteção de tela estiver definida no Windows, é usada uma tela em branco. A espera vai de 1 a 300 segundos.</value>
   </data>
   <data name="hardwareKeys.step.help" xml:space="preserve">
     <value>De 1 a 15 pontos por toque. Com Shift: 1 ponto.</value>

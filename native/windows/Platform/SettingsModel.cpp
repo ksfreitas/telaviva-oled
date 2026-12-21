@@ -18,7 +18,7 @@ constexpr double kReturnIntervalMax = 5.0;
 constexpr double kMinBrightnessMin = 1.0;
 constexpr double kMinBrightnessMax = 90.0;
 constexpr double kLockDelayMin = 1.0;
-constexpr double kLockDelayMax = 60.0;
+constexpr double kLockDelayMax = 300.0;
 constexpr int kKeyStepMin = 1;
 constexpr int kKeyStepMax = 15;
 constexpr double kTargetMin = 0.0;
@@ -202,6 +202,8 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings)
     draft.inferenceDevice = settings.inference_device;
     draft.lockOnAbsence = settings.lock_on_absence;
     draft.lockDelayS = settings.lock_delay_s;
+    // The core accepts only "lock" and "screensaver" and falls back to lock.
+    draft.absenceAction = settings.absence_action == "screensaver" ? "screensaver" : "lock";
     draft.infraredPresence = settings.infrared_presence;
     return draft;
 }
@@ -249,6 +251,10 @@ SettingsDraft clampToCoreRanges(SettingsDraft draft)
     if (!validInferenceDevice(draft.inferenceDevice)) {
         draft.inferenceDevice = "auto";
     }
+    // The core accepts only these two actions and falls back to lock on load, so the draft does the same.
+    if (draft.absenceAction != "lock" && draft.absenceAction != "screensaver") {
+        draft.absenceAction = "lock";
+    }
     return draft;
 }
 
@@ -295,6 +301,7 @@ std::string buildSettingsPayload(const SettingsDraft& input)
     settings.add("presence_min_brightness_by_display", presenceByDisplay);
     settings.add("lock_on_absence", boolText(draft.lockOnAbsence));
     settings.add("lock_delay_s", numberText(draft.lockDelayS));
+    settings.add("absence_action", jsonQuote(draft.absenceAction));
     settings.add("infrared_presence", boolText(draft.infraredPresence));
 
     return buildUpdateSettings(settings.finish());

@@ -40,6 +40,9 @@ private struct CoreBridgeTests {
         cameraRetryDelaySnapshotDecodes()
         lockOnAbsenceSettingsRoundTrip()
         lockOnAbsenceSettingsDefaults()
+        absenceActionSettingsRoundTrip()
+        absenceActionSettingsDefault()
+        absenceDraftLoadsAndGates()
         infraredPresenceSettingRoundTrip()
         infraredPresenceSettingDefault()
         lockSnapshotDecodes()
@@ -798,6 +801,51 @@ private struct CoreBridgeTests {
                "absent lock settings are emitted as the defaults of false and 5 seconds")
     }
 
+    /// The absence action decodes "screensaver" from a snapshot that carries it and survives a decode of the emitted payload.
+    private static func absenceActionSettingsRoundTrip() {
+        let stored = decodeSettings(["absence_action": "screensaver"])
+        expect(stored.absence_action == "screensaver",
+               "absence_action decodes screensaver from a snapshot that carries it")
+        expect((stored.json["absence_action"] as? String) == "screensaver",
+               "absence_action is emitted as stored")
+        let emitted = try! JSONSerialization.data(withJSONObject: stored.json)
+        let again = try! JSONDecoder().decode(CoreSettings.self, from: emitted)
+        expect(again.absence_action == "screensaver",
+               "the emitted absence_action decodes back to screensaver")
+    }
+
+    /// Settings from before the absence action decode it as nil, and every save emits the default of "lock".
+    private static func absenceActionSettingsDefault() {
+        let absent = decodeSettings([:])
+        expect(absent.absence_action == nil, "a snapshot without absence_action decodes with it absent")
+        expect((absent.json["absence_action"] as? String) == "lock",
+               "an absent absence_action is emitted as the default of lock")
+        expect((CoreSettings().json["absence_action"] as? String) == "lock",
+               "a fresh settings value emits absence_action as lock")
+    }
+
+    /// The Absence helpers load the wait clamped to 1 to 300 seconds with 5 as the default, load any other action as lock,
+    /// and enable the controls only while the switch and presence protection are both on.
+    private static func absenceDraftLoadsAndGates() {
+        expect(AbsenceDraft.clampedDelay(nil) == 5, "a missing wait loads as 5 seconds")
+        expect(AbsenceDraft.clampedDelay(Double.nan) == 5 && AbsenceDraft.clampedDelay(Double.infinity) == 5,
+               "a non-finite wait loads as 5 seconds")
+        expect(AbsenceDraft.clampedDelay(500) == 300, "a wait above the range loads as 300 seconds")
+        expect(AbsenceDraft.clampedDelay(0) == 1, "a wait below the range loads as 1 second")
+        expect(AbsenceDraft.clampedDelay(300) == 300, "a wait of 300 seconds stays 300 seconds")
+        expect(AbsenceDraft.clampedDelay(42.5) == 42.5, "a wait inside the range stays as stored")
+        expect(AbsenceDraft.normalizedAction("screensaver") == "screensaver", "screensaver stays screensaver")
+        expect(AbsenceDraft.normalizedAction("lock") == "lock", "lock stays lock")
+        expect(AbsenceDraft.normalizedAction("bogus") == "lock", "an unknown action loads as lock")
+        expect(AbsenceDraft.normalizedAction(nil) == "lock", "a missing action loads as lock")
+        expect(!AbsenceDraft.controlsEnabled(lockOnAbsence: false, presence: false), "both off disables the controls")
+        expect(!AbsenceDraft.controlsEnabled(lockOnAbsence: true, presence: false),
+               "without presence protection the controls stay disabled")
+        expect(!AbsenceDraft.controlsEnabled(lockOnAbsence: false, presence: true), "the switch off disables the controls")
+        expect(AbsenceDraft.controlsEnabled(lockOnAbsence: true, presence: true),
+               "the switch and presence protection on enable the controls")
+    }
+
     /// The infrared presence setting decodes true and false from a snapshot that carries it, and re-encodes unchanged.
     private static func infraredPresenceSettingRoundTrip() {
         for stored in [true, false] {
@@ -824,13 +872,19 @@ private struct CoreBridgeTests {
     }
 
     /// The lock block decodes its fields when present, reads a null token as nil, and is nil when absent.
+    /// Its action decodes "screensaver" when the key is present, and is nil when the key is missing.
     private static func lockSnapshotDecodes() {
         let requested = decodeSnapshot(["lock": ["enabled": true, "stage": "requested", "requested": true, "token": 3]])
         expect(requested.lock == CoreLock(enabled: true, stage: "requested", requested: true, token: 3),
                "the lock block decodes its stage, request and token from a snapshot that carries it")
+        expect(requested.lock?.action == nil, "a lock block without an action decodes it as nil")
         let armed = decodeSnapshot(["lock": ["enabled": true, "stage": "armed", "requested": false, "token": NSNull()]])
         expect(armed.lock == CoreLock(enabled: true, stage: "armed", requested: false, token: nil),
                "a null lock token decodes as nil")
+        let screensaver = decodeSnapshot(["lock": [
+            "enabled": true, "stage": "requested", "requested": true, "token": 4, "action": "screensaver"
+        ]])
+        expect(screensaver.lock?.action == "screensaver", "the lock block decodes its action when it is present")
         expect(decodeSnapshot([:]).lock == nil, "a snapshot without the lock block decodes with it nil")
     }
 

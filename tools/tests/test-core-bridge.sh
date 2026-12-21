@@ -20,6 +20,7 @@ swiftc -D TELAVIVA_CORE \
   "$ROOT/native/macos/TelaViva/ControlsBridge.swift" \
   "$ROOT/native/macos/TelaViva/ControlsDriver.swift" \
   "$ROOT/native/macos/TelaViva/KeepAwakeController.swift" \
+  "$ROOT/native/macos/TelaViva/AbsenceDraft.swift" \
   "$ROOT/native/macos/Tests/CoreBridgeTests.swift" \
   "$CORE_LIB" -lc++ -lz \
   -framework AppKit -framework ApplicationServices -framework IOKit \

@@ -50,3 +50,7 @@ Older binaries reject the new settings fields and reset the settings file, as de
 This dated amendment extends the Decision above, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) records: on Windows, a confirmed absence read by the infrared sensor follows the same stage rules as a color absence, so it can request the lock when the option is on. An infrared failure, or a dark or saturated infrared frame, is a non-result and never absence, so it never requests a lock. The other decisions of this record remain in force.
 
 Implementation details and validation evidence remain in [architecture.md](../specs/archived/masked-face-detection-and-lock-on-absence/architecture.md), [contracts.md](../specs/archived/masked-face-detection-and-lock-on-absence/contracts.md) and the validation records of that feature.
+
+## Amendment 2026-12-21: screensaver action and 1 to 300 s wait
+
+The wait before the absence action is now 1 to 300 seconds, instead of 1 to 60, and the default stays 5. The absence action can also be the operating system's screensaver, chosen with `absence_action`; see [ADR 0054](0054-screensaver-as-absence-action.md). The lock action and the other decisions of this record are unchanged.

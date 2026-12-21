@@ -48,10 +48,22 @@ public:
     void setEnabled(bool enabled);
     ScreensaverState state() const;
 
+    // Waits until no scheduled tick is running. Call it after setEnabled(false): then no tick reads the
+    // probe once quiesce returns. Must not be called from onState, which runs inside a tick.
+    void quiesce();
+
+    // Reads the probe now and publishes the state when it changed, without moving the
+    // scheduled poll. Does nothing while disabled or destroyed. Safe from any thread, even
+    // while a scheduled tick runs; the callback then runs on the calling thread. Must not be
+    // called once destruction has begun.
+    void pollNow();
+
 private:
     void enable();
     void disable();
     void tick(uint64_t generation);
+    // Reads the probe and publishes a change. Caller holds no lock; takes publishMutex_, then mutex_.
+    void publishReading();
     ScreensaverState readProbe();
     // Returns the state to publish, or nullopt when nothing changed. Caller holds mutex_.
     std::optional<ScreensaverState> decideLocked(ScreensaverState next);

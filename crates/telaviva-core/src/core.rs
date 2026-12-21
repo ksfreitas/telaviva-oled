@@ -2,7 +2,7 @@ use crate::builtin;
 use crate::diagnostics::{self, Diagnostics};
 use crate::infrared::{self, InfraredState};
 use crate::keep_awake::KeepAwakePresence;
-use crate::lock::{LockFacts, LockStage};
+use crate::lock::{AbsenceAction, LockFacts, LockStage};
 use crate::settings::{self, AmbientCurve, Settings};
 use serde::{
     de::{MapAccess, SeqAccess, Visitor},
@@ -725,6 +725,11 @@ impl Core {
                 "lock_delay_s" => {
                     next.lock_delay_s = val.as_f64().ok_or("lock delay must be number")?
                 }
+                // A non-string fails the whole update. validate() rejects unknown strings.
+                "absence_action" => {
+                    next.absence_action =
+                        val.as_str().ok_or("unsupported absence action")?.to_owned()
+                }
                 "presence_min_brightness_percent" => {
                     next.presence_min_brightness_percent =
                         val.as_f64().ok_or("threshold must be number")?
@@ -916,7 +921,9 @@ impl Core {
             return Ok(());
         }
         self.bump_camera_generation();
-        if !active {
+        // While a screensaver hold runs, the presence dims stay: the brightness stays reduced under
+        // the screensaver (decision D3). The other clears still end the hold.
+        if !active && !self.lock.screensaver_held() {
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
                 monitor.misses = 0;
@@ -1055,23 +1062,29 @@ impl Core {
                         self.builtin.presence_dimmed = true;
                     }
                 }
+                // Queues the dim writes of this sample first, so presence_dims_settled() sees them
+                // when the lock facts are built below.
+                self.reconcile_all()?;
                 // The stage arms on the absent sample that produced the dim, then requests after
                 // the configured delay.
                 let before = self.lock.stage();
                 let delay_ms = (self.settings.lock_delay_s * 1000.0) as u64;
-                self.lock.observe_absent(ts, delay_ms, self.lock_facts());
+                let facts = self.lock_facts();
+                self.lock.observe_absent(ts, delay_ms, facts);
                 let after = self.lock.stage();
                 if !matches!(before, LockStage::Armed { .. })
                     && matches!(after, LockStage::Armed { .. })
                 {
-                    self.diagnostics.push("lock_armed", None, "");
+                    let fields = format!("action={}", facts.action.as_str());
+                    self.diagnostics.push("lock_armed", None, &fields);
                 }
                 if !matches!(before, LockStage::Requested { .. })
                     && matches!(after, LockStage::Requested { .. })
                 {
-                    self.diagnostics.push("lock_requested", None, "");
+                    let action = self.lock.action(facts.action);
+                    let fields = format!("action={}", action.as_str());
+                    self.diagnostics.push("lock_requested", None, &fields);
                 }
-                self.reconcile_all()?;
             }
             "insufficient_light" => {
                 self.keep_awake_presence.invalidate();
@@ -1172,35 +1185,71 @@ impl Core {
                 .collect();
         }
         if self.lock.result(token, ok) {
+            // The request's stored action, which a settings change does not alter.
+            let action = self
+                .lock
+                .action(AbsenceAction::from_setting(&self.settings.absence_action));
+            let fields = format!("action={}", action.as_str());
             if ok {
-                self.diagnostics.push("lock_ok", None, "");
+                self.diagnostics.push("lock_ok", None, &fields);
             } else if code.is_empty() {
-                self.diagnostics.push("lock_failed", None, "");
+                self.diagnostics.push("lock_failed", None, &fields);
             } else {
                 self.diagnostics
-                    .push("lock_failed", None, &format!("error={code}"));
+                    .push("lock_failed", None, &format!("{fields} error={code}"));
             }
             self.reconcile_camera();
         }
         Ok(())
     }
 
-    // Facts for the lock stage. The stage arms only while the presence dim is on and the camera
-    // sees a face in an active session. Once Locked, the session part is ignored until it returns.
+    // Facts for the absence stage (absence action: lock or screensaver). The stage arms only while
+    // the presence dim is on and the camera sees a face in an active session. Once Locked, the
+    // session part is ignored until it returns.
     fn lock_facts(&self) -> LockFacts {
         LockFacts {
             enabled: self.settings.lock_on_absence,
             dimmed: self.any_presence_dimmed(),
             session_active: !self.session_inactive_reported,
             camera_face: self.camera_mode() == "face",
+            action: AbsenceAction::from_setting(&self.settings.absence_action),
+            saver_active: self.saver_state == "active",
+            dim_settled: self.presence_dims_settled(),
         }
     }
 
-    // Re-evaluates the lock stage after each accepted command. A lock that ends while the session
-    // is active again (the user unlocked) restarts the camera.
+    // True when no presence-dimmed display still has a brightness write queued, pending, or
+    // verifying ownership (a read is queued before its dim write). A screensaver request waits
+    // for this, so the dim comes first. A failed write counts as settled.
+    // The built-in display applies its level synchronously, so it is always settled.
+    fn presence_dims_settled(&self) -> bool {
+        for m in self.monitors.values().filter(|m| m.presence_dimmed) {
+            let queued = self
+                .actions
+                .iter()
+                .any(|a| a.monitor_id == m.id && a.kind == "set_brightness");
+            if queued
+                || matches!(
+                    m.brightness.status.as_str(),
+                    "pending" | "verifying_ownership"
+                )
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Re-evaluates the absence stage (lock or screensaver) after each accepted command. When a hold
+    // ends while the session is active again (the user unlocked, or the screensaver stopped), the
+    // camera restarts.
     fn sync_lock(&mut self) {
         let before = self.lock.stage();
         self.lock.sync(self.lock_facts());
+        if let (LockStage::Locked { action, .. }, LockStage::Idle) = (before, self.lock.stage()) {
+            let fields = format!("action={}", action.as_str());
+            self.diagnostics.push("lock_released", None, &fields);
+        }
         if matches!(before, LockStage::Locked { .. })
             && self.lock.stage() == LockStage::Idle
             && !self.session_inactive_reported
@@ -1223,20 +1272,28 @@ impl Core {
             }
             self.builtin.clear_presence();
         }
+        let keep_awake_session_inactive =
+            self.settings.keep_awake_with_presence && !self.session_active;
+        // A screensaver hold keeps the presence dims while only the keep-awake session is inactive
+        // (decision D3). The protection-off and battery clauses clear them in brightness_suspended
+        // above, so this guard does not change them.
+        let keep_dims = keep_awake_session_inactive && self.lock.screensaver_held();
         if (!self.settings.presence_protection_enabled && !self.settings.keep_awake_with_presence)
             || (!keep_awake_monitoring
                 && self.settings.suspend_presence_on_battery
                 && self.on_battery != Some(false))
-            || (self.settings.keep_awake_with_presence && !self.session_active)
+            || keep_awake_session_inactive
         {
             self.camera_status = "unknown".into();
             self.last_presence = None;
             self.last_presence_sensor = None;
-            for monitor in self.monitors.values_mut() {
-                monitor.presence_dimmed = false;
-                monitor.misses = 0;
+            if !keep_dims {
+                for monitor in self.monitors.values_mut() {
+                    monitor.presence_dimmed = false;
+                    monitor.misses = 0;
+                }
+                self.builtin.clear_presence();
             }
-            self.builtin.clear_presence();
         } else if !keep_awake_monitoring && self.all_eligible_displays_asleep() {
             if !["unavailable", "busy", "permission", "error"]
                 .contains(&self.camera_status.as_str())
@@ -1319,8 +1376,12 @@ impl Core {
             || (!keep_awake_monitoring
                 && ((self.settings.suspend_presence_on_battery && self.on_battery != Some(false))
                     || !self.camera_gate_active()))
-            // A lock-held camera is suspended until the session is active again.
-            || self.lock.holds_camera(!self.session_inactive_reported);
+            // A lock-held camera is suspended until the session is active again. A screensaver
+            // hold also lasts while the screensaver runs.
+            || self.lock.holds_camera(
+                !self.session_inactive_reported,
+                self.saver_state == "active",
+            );
         if self.closed
             || (!self.settings.presence_protection_enabled
                 && !self.settings.keep_awake_with_presence)
@@ -1567,7 +1628,13 @@ impl Core {
                 "busy" => "busy",
                 "permission" => "permission",
                 "error" => "error",
-                _ if self.lock.holds_camera(!self.session_inactive_reported) => "suspended",
+                _ if self.lock.holds_camera(
+                    !self.session_inactive_reported,
+                    self.saver_state == "active",
+                ) =>
+                {
+                    "suspended"
+                }
                 _ if self.settings.keep_awake_with_presence && !self.session_active => "suspended",
                 _ if self.settings.suspend_presence_on_battery && self.on_battery == Some(true) => {
                     "suspended_battery"
@@ -2267,7 +2334,7 @@ impl Core {
             "monitored_display":{"id":monitored_id,"automatic":self.settings.monitored_display_history.is_empty()},
             "camera":{"mode":camera_mode,"capture_mode":capture_mode,"status":self.camera_status,"display_status":display_status,"next_sample_in_ms":if camera_mode=="disabled"||camera_mode=="suspended"{Value::Null}else{json!(cadence)},"generation":self.camera_generation,"presence":presence,"retry_in_ms":retry_in_ms,"sensor":sensor,"presence_sensor":presence_sensor,"infrared_available":infrared_available,"infrared_status":infrared_status_name},
             "keep_awake":{"enabled":self.settings.keep_awake_with_presence,"requested":keep_awake_requested,"observation_id":observation_id,"generation":self.camera_generation,"valid_for_ms":keep_awake_valid_for_ms,"reason":keep_awake_reason},
-            "lock":{"enabled":self.settings.lock_on_absence,"stage":self.lock.name(),"requested":self.lock.requested(),"token":self.lock.token()},
+            "lock":{"enabled":self.settings.lock_on_absence,"stage":self.lock.name(),"requested":self.lock.requested(),"token":self.lock.token(),"action":self.lock.action(AbsenceAction::from_setting(&self.settings.absence_action)).as_str()},
             "power":{"on_battery":self.on_battery},"screensaver":{"state":self.saver_state},"status":"ready"});
         let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
         if bytes.len() > 8 * 1024 * 1024 {

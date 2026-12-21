@@ -520,20 +520,29 @@
   <data name="about.thirdParty.findPlaceholder" xml:space="preserve">
     <value>Find in notices</value>
   </data>
-  <data name="lock.title" xml:space="preserve">
-    <value>Lock</value>
+  <data name="absence.title" xml:space="preserve">
+    <value>Absence</value>
   </data>
-  <data name="lock.toggle" xml:space="preserve">
-    <value>Lock the screen after confirmed absence</value>
+  <data name="absence.toggle" xml:space="preserve">
+    <value>Act after confirmed absence</value>
   </data>
-  <data name="lock.help" xml:space="preserve">
-    <value>After the display dims because nobody is in front of it, the app waits this long and checks again. If it still sees nobody and the light is good enough, it locks the session. It never unlocks.</value>
+  <data name="absence.action" xml:space="preserve">
+    <value>Action</value>
   </data>
-  <data name="lock.delay" xml:space="preserve">
-    <value>Wait before locking</value>
+  <data name="absence.actionLock" xml:space="preserve">
+    <value>Lock the screen</value>
   </data>
-  <data name="lock.delayHelp" xml:space="preserve">
-    <value>Between 1 and 60 seconds (for example, 5 s).</value>
+  <data name="absence.actionScreensaver" xml:space="preserve">
+    <value>Show the screensaver</value>
+  </data>
+  <data name="absence.delay" xml:space="preserve">
+    <value>Wait before acting</value>
+  </data>
+  <data name="absence.delayHelp" xml:space="preserve">
+    <value>Between 1 and 300 seconds (for example, 5 s).</value>
+  </data>
+  <data name="absence.help" xml:space="preserve">
+    <value>After the display dims because nobody is in front of the camera, the app waits this long and then locks the screen or starts the screensaver. Locking asks for your password when you return. The screensaver follows the system setting for asking for a password, and the brightness stays reduced under it until you are detected again. The app never unlocks the session. If no screensaver is set in Windows, a blank screen is used. The wait is between 1 and 300 seconds.</value>
   </data>
   <data name="hardwareKeys.step.help" xml:space="preserve">
     <value>From 1 to 15 points per press. With Shift: 1 point.</value>

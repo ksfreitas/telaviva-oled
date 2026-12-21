@@ -52,15 +52,84 @@ private final class FakeLocker: SessionLocking {
     }
 }
 
+/// Records calls to `startNow`. When `outcome` is set, each call completes synchronously with it;
+/// otherwise the completion stays pending until the test completes the oldest call.
+private final class FakeScreensaverStarter: ScreensaverStarting {
+    var outcome: ScreensaverOutcome?
+    private(set) var calls = 0
+    private var pending: [(ScreensaverOutcome) -> Void] = []
+
+    func startNow(completion: @escaping (ScreensaverOutcome) -> Void) {
+        calls += 1
+        if let outcome = outcome {
+            completion(outcome)
+        } else {
+            pending.append(completion)
+        }
+    }
+
+    /// Completes the oldest pending call with the given outcome.
+    func completeOldest(with outcome: ScreensaverOutcome) {
+        guard !pending.isEmpty else { return }
+        let completion = pending.removeFirst()
+        completion(outcome)
+    }
+}
+
+/// Stands in for the main run loop timer of ScreensaverBackstop: the test fires the tick by hand and records starts and stops.
+private final class FakeBackstopTimer {
+    private(set) var starts = 0
+    private(set) var stops = 0
+    private(set) var running = false
+    private var tick: (() -> Void)?
+
+    /// The scheduler seam: records the start and returns a cancel closure that records the stop.
+    func schedule(_ interval: TimeInterval, _ tick: @escaping () -> Void) -> () -> Void {
+        starts += 1
+        running = true
+        self.tick = tick
+        return { [weak self] in
+            guard let self, self.running else { return }
+            self.stops += 1
+            self.running = false
+            self.tick = nil
+        }
+    }
+
+    /// Runs one tick, as the run loop would once per interval while the timer runs.
+    func fire() {
+        tick?()
+    }
+}
+
+/// Answers the backstop probe from a fixed sequence; once the sequence runs out it answers nil.
+private final class FakeSaverProbe {
+    private var answers: [Bool?]
+    private(set) var reads = 0
+
+    init(_ answers: [Bool?]) {
+        self.answers = answers
+    }
+
+    func read() -> Bool? {
+        reads += 1
+        guard !answers.isEmpty else { return nil }
+        return answers.removeFirst()
+    }
+}
+
 /// Counts how many times the fake lock symbol ran. A @convention(c) function cannot capture
 /// context, so the counter lives at file scope.
 private var lockSymbolRuns = 0
 
 private let recordLockSymbolRun: @convention(c) () -> Void = { lockSymbolRuns += 1 }
 
-private func makeCoordinator(_ locker: SessionLocking, _ recorder: CoordinatorRecorder) -> LockCoordinator {
+private func makeCoordinator(_ locker: SessionLocking, _ recorder: CoordinatorRecorder,
+                             _ starter: ScreensaverStarting = FakeScreensaverStarter()) -> LockCoordinator {
     LockCoordinator(
         locker: locker,
+        starter: starter,
+        saverActive: {},
         submit: { token, ok, error in
             recorder.submissions.append(Submission(token: token, ok: ok, error: error))
         },
@@ -81,6 +150,23 @@ private struct SessionLockTests {
         neverConfirmedCompletesNotConfirmed()
         windowEndsOnlyWhenTheInjectedClockAdvances()
         failedOutcomeIsNotRetriedForTheSameToken()
+        screensaverActionStartsTheSaverAndNeverLocks()
+        runningCallsSaverActiveBeforeSubmit()
+        repeatedScreensaverTokenIsIgnored()
+        lockAndNilActionStillUseTheLocker()
+        screensaverStarterMissingBundleIsUnavailableAndLaunchesNothing()
+        screensaverStarterRunningWhenTheQueryTurnsTrue()
+        screensaverStarterSignalStartedConfirms()
+        screensaverStarterWithoutSignalIsNotConfirmed()
+        screensaverStarterLaunchFailureIsUnavailable()
+        screensaverStarterCompletesExactlyOnce()
+        signalStartedReturnsTrueOnceThenFalse()
+        lateSignalAfterTheWindowDoesNotCompleteAgain()
+        overlappingStartsCompleteEachAttemptOnce()
+        backstopReportsTheEndOnceOnFirstFalse()
+        backstopNeverEndsOnNil()
+        backstopIsNotRearmedAfterReportingTheEndForTheSameHold()
+        backstopRearmsForADifferentToken()
         print("Session lock tests passed")
     }
 
@@ -317,5 +403,363 @@ private struct SessionLockTests {
         coordinator.observe(requested: true, token: 7)
         pump()
         expect(locker.calls == 2, "a new token locks again after a failure")
+    }
+
+    // (11) The screensaver action starts the OS screensaver and never calls the locker. Each outcome maps to
+    // submit(ok, error) and writes exactly one log line that carries no token.
+    private static func screensaverActionStartsTheSaverAndNeverLocks() {
+        let cases: [(ScreensaverOutcome, Submission, String)] = [
+            (.running, Submission(token: 4343, ok: true, error: nil), "screensaver confirmed"),
+            (.unavailable, Submission(token: 4343, ok: false, error: "unavailable"), "screensaver failed: unavailable"),
+            (.notConfirmed, Submission(token: 4343, ok: false, error: "not_confirmed"), "screensaver failed: not confirmed"),
+        ]
+        for (outcome, expected, line) in cases {
+            let locker = FakeLocker()
+            locker.outcome = .locked
+            let starter = FakeScreensaverStarter()
+            starter.outcome = outcome
+            let recorder = CoordinatorRecorder()
+            let coordinator = makeCoordinator(locker, recorder, starter)
+
+            coordinator.observe(requested: true, token: 4343, action: "screensaver")
+            pump()
+
+            expect(starter.calls == 1 && locker.calls == 0, "\(outcome) starts the screensaver and never locks")
+            expect(recorder.submissions == [expected], "\(outcome) is submitted as \(expected)")
+            expect(recorder.logs == [line], "\(outcome) writes exactly one log line without the token")
+        }
+    }
+
+    // (12) A confirmed screensaver records saverActive before the ok submission.
+    private static func runningCallsSaverActiveBeforeSubmit() {
+        let starter = FakeScreensaverStarter()
+        starter.outcome = .running
+        var order: [String] = []
+        let coordinator = LockCoordinator(
+            locker: FakeLocker(),
+            starter: starter,
+            saverActive: { order.append("saverActive") },
+            submit: { token, ok, _ in order.append("submit \(token) \(ok)") },
+            log: { _ in }
+        )
+
+        coordinator.observe(requested: true, token: 77, action: "screensaver")
+        pump()
+
+        expect(order == ["saverActive", "submit 77 true"],
+               "a confirmed screensaver records saverActive before the ok submission")
+    }
+
+    // (13) A repeated screensaver token does not start the screensaver again.
+    private static func repeatedScreensaverTokenIsIgnored() {
+        let starter = FakeScreensaverStarter()
+        starter.outcome = .running
+        let recorder = CoordinatorRecorder()
+        let coordinator = makeCoordinator(FakeLocker(), recorder, starter)
+
+        coordinator.observe(requested: true, token: 12, action: "screensaver")
+        coordinator.observe(requested: true, token: 12, action: "screensaver")
+        pump()
+
+        expect(starter.calls == 1, "the same screensaver token starts the screensaver once")
+        expect(recorder.submissions == [Submission(token: 12, ok: true, error: nil)],
+               "the same screensaver token is submitted once")
+    }
+
+    // (14) The action "lock" and a nil action keep using the locker and never the starter.
+    private static func lockAndNilActionStillUseTheLocker() {
+        let locker = FakeLocker()
+        locker.outcome = .locked
+        let starter = FakeScreensaverStarter()
+        starter.outcome = .running
+        let recorder = CoordinatorRecorder()
+        let coordinator = makeCoordinator(locker, recorder, starter)
+
+        coordinator.observe(requested: true, token: 30, action: "lock")
+        coordinator.observe(requested: true, token: 31)
+        pump()
+
+        expect(locker.calls == 2 && starter.calls == 0, "lock and nil actions call the locker and never the starter")
+        expect(recorder.submissions == [Submission(token: 30, ok: true, error: nil),
+                                        Submission(token: 31, ok: true, error: nil)],
+               "lock and nil actions are submitted as before")
+    }
+
+    // (15) A missing engine bundle completes unavailable on a later main turn and launches nothing.
+    private static func screensaverStarterMissingBundleIsUnavailableAndLaunchesNothing() {
+        var launches = 0
+        var outcomes: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in false },
+            launch: { _, _ in launches += 1 },
+            isRunning: { nil },
+            confirmWithin: 0.3,
+            pollInterval: 0.001,
+            now: { 0 }
+        )
+
+        starter.startNow { outcomes.append($0) }
+        expect(outcomes.isEmpty, "a missing bundle does not complete inside startNow")
+        waitUntil(timeout: 1) { !outcomes.isEmpty }
+        pump(0.05)
+
+        expect(outcomes == [.unavailable], "a missing bundle completes unavailable")
+        expect(launches == 0, "a missing bundle launches nothing")
+    }
+
+    // (16) The start counts as running once the running query turns true; polling continues through false answers.
+    private static func screensaverStarterRunningWhenTheQueryTurnsTrue() {
+        var queries = 0
+        var outcomes: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in launched(true) },
+            isRunning: {
+                queries += 1
+                if queries < 3 { return false }
+                return true
+            },
+            confirmWithin: 3,
+            pollInterval: 0.001,
+            now: { 0 }
+        )
+
+        starter.startNow { outcomes.append($0) }
+        waitUntil(timeout: 3) { !outcomes.isEmpty }
+        pump(0.05)
+
+        expect(outcomes == [.running], "a true running query completes running")
+        expect(queries == 3, "polling continues through false answers and stops at the first true")
+    }
+
+    // (17) The didstart signal confirms a pending start at once. A signal with nothing pending returns false and is not
+    // kept for a later start, so the start below still needs its own confirmation.
+    private static func screensaverStarterSignalStartedConfirms() {
+        var outcomes: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in launched(true) },
+            isRunning: { false },
+            confirmWithin: 3,
+            pollInterval: 0.001,
+            now: { 0 }
+        )
+
+        expect(!starter.signalStarted(), "a signal with nothing pending returns false")
+        starter.startNow { outcomes.append($0) }
+        pump(0.05)
+        expect(outcomes.isEmpty, "a signal sent before the start does not confirm the later start")
+
+        starter.signalStarted()
+        waitUntil(timeout: 1) { !outcomes.isEmpty }
+        pump(0.05)
+        expect(outcomes == [.running], "the didstart signal confirms a pending start")
+    }
+
+    // (18) Without a signal or a true query inside the 3 s window, the start is not confirmed.
+    private static func screensaverStarterWithoutSignalIsNotConfirmed() {
+        var clock: TimeInterval = 100
+        var outcomes: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in launched(true) },
+            isRunning: { false },
+            confirmWithin: 3,
+            pollInterval: 0.001,
+            now: { clock }
+        )
+
+        starter.startNow { outcomes.append($0) }
+        pump(0.1)
+        expect(outcomes.isEmpty, "the window stays open while the clock has not moved")
+
+        clock += 2
+        pump(0.05)
+        expect(outcomes.isEmpty, "the window stays open just before confirmWithin")
+
+        clock += 1
+        waitUntil(timeout: 3) { !outcomes.isEmpty }
+        pump(0.05)
+        expect(outcomes == [.notConfirmed], "the window ends once the clock reaches confirmWithin")
+    }
+
+    // (19) A launch that reports failure before any confirmation completes unavailable.
+    private static func screensaverStarterLaunchFailureIsUnavailable() {
+        var outcomes: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in launched(false) },
+            isRunning: { false },
+            confirmWithin: 3,
+            pollInterval: 0.001,
+            now: { 0 }
+        )
+
+        starter.startNow { outcomes.append($0) }
+        waitUntil(timeout: 1) { !outcomes.isEmpty }
+        pump(0.05)
+
+        expect(outcomes == [.unavailable], "a failed launch completes unavailable")
+    }
+
+    // (20) The first outcome wins: a didstart signal, a late launch failure and the window end report once.
+    private static func screensaverStarterCompletesExactlyOnce() {
+        var clock: TimeInterval = 10
+        var outcomes: [ScreensaverOutcome] = []
+        var reportLaunch: ((Bool) -> Void)?
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in reportLaunch = launched },
+            isRunning: { false },
+            confirmWithin: 0.3,
+            pollInterval: 0.001,
+            now: { clock }
+        )
+
+        starter.startNow { outcomes.append($0) }
+        starter.signalStarted()
+        reportLaunch?(false)
+        clock += 1
+        pump(0.2)
+
+        expect(outcomes == [.running], "the completion runs exactly once, with the first outcome")
+    }
+
+    // (21) The first signal completes a pending start and returns true; a second signal finds nothing unfinished and returns false.
+    private static func signalStartedReturnsTrueOnceThenFalse() {
+        var outcomes: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in launched(true) },
+            isRunning: { false },
+            confirmWithin: 3,
+            pollInterval: 0.001,
+            now: { 0 }
+        )
+
+        starter.startNow { outcomes.append($0) }
+        expect(starter.signalStarted(), "a signal that completes a pending start returns true")
+        expect(!starter.signalStarted(), "a second signal finds nothing unfinished and returns false")
+        pump(0.05)
+        expect(outcomes == [.running], "the pending start completes once, as running")
+    }
+
+    // (22) The window ends first; a signal that arrives later does not complete the attempt again.
+    private static func lateSignalAfterTheWindowDoesNotCompleteAgain() {
+        var clock: TimeInterval = 40
+        var outcomes: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in launched(true) },
+            isRunning: { false },
+            confirmWithin: 0.3,
+            pollInterval: 0.001,
+            now: { clock }
+        )
+
+        starter.startNow { outcomes.append($0) }
+        clock += 1
+        waitUntil(timeout: 1) { !outcomes.isEmpty }
+        pump(0.05)
+        expect(outcomes == [.notConfirmed], "the window ends without a confirmation")
+
+        expect(!starter.signalStarted(), "a signal after the window finds no unfinished attempt")
+        pump(0.05)
+        expect(outcomes == [.notConfirmed], "the late signal does not complete the attempt again")
+    }
+
+    // (23) Two starts in flight each complete exactly once: the signal confirms the latest one, the running query the earlier one.
+    private static func overlappingStartsCompleteEachAttemptOnce() {
+        var running = false
+        var first: [ScreensaverOutcome] = []
+        var second: [ScreensaverOutcome] = []
+        let starter = ScreensaverStarter(
+            bundleExists: { _ in true },
+            launch: { _, launched in launched(true) },
+            isRunning: { running },
+            confirmWithin: 3,
+            pollInterval: 0.001,
+            now: { 0 }
+        )
+
+        starter.startNow { first.append($0) }
+        starter.startNow { second.append($0) }
+        expect(starter.signalStarted(), "the signal completes the latest pending start")
+        expect(second == [.running], "the latest start completes running from the signal")
+
+        running = true
+        pump(0.05)
+        expect(first == [.running], "the earlier overlapping start completes once, from the running query")
+
+        expect(!starter.signalStarted(), "no unfinished start is left for a later signal")
+        pump(0.05)
+        expect(first == [.running] && second == [.running], "each start completes exactly once")
+    }
+
+    // (24) The first false answer after a nil and a true reports the end once and stops the poll.
+    private static func backstopReportsTheEndOnceOnFirstFalse() {
+        let probe = FakeSaverProbe([nil, true, false, false])
+        let timer = FakeBackstopTimer()
+        var reports = 0
+        let backstop = ScreensaverBackstop(probe: { probe.read() }, report: { reports += 1 }, schedule: timer.schedule)
+
+        backstop.update(lockedByScreensaver: true, token: 5)
+        expect(timer.running && timer.starts == 1, "a held screensaver starts the poll once")
+        timer.fire()
+        timer.fire()
+        expect(reports == 0 && timer.running, "nil and true answers do not end the screensaver")
+        timer.fire()
+        expect(reports == 1, "the first false answer reports the end")
+        expect(!timer.running && timer.stops == 1, "the poll stops once the end is reported")
+        timer.fire()
+        expect(reports == 1 && probe.reads == 3, "a stopped poll never asks again, so the second false is not reported")
+    }
+
+    // (25) A probe that never answers false never ends the screensaver, however long the poll runs.
+    private static func backstopNeverEndsOnNil() {
+        let probe = FakeSaverProbe([])
+        let timer = FakeBackstopTimer()
+        var reports = 0
+        let backstop = ScreensaverBackstop(probe: { probe.read() }, report: { reports += 1 }, schedule: timer.schedule)
+
+        backstop.update(lockedByScreensaver: true, token: 6)
+        for _ in 0..<5 {
+            timer.fire()
+        }
+        expect(reports == 0 && timer.running && probe.reads == 5, "nil answers never count as ended and keep the poll running")
+        backstop.stop()
+        expect(!timer.running, "stop ends the poll")
+    }
+
+    // (26) After the end is reported for a hold, repeated snapshots of the same hold do not start the poll again.
+    private static func backstopIsNotRearmedAfterReportingTheEndForTheSameHold() {
+        let probe = FakeSaverProbe([false, false])
+        let timer = FakeBackstopTimer()
+        var reports = 0
+        let backstop = ScreensaverBackstop(probe: { probe.read() }, report: { reports += 1 }, schedule: timer.schedule)
+
+        backstop.update(lockedByScreensaver: true, token: 9)
+        timer.fire()
+        expect(reports == 1 && !timer.running, "the end of the hold is reported once and the poll stops")
+        backstop.update(lockedByScreensaver: true, token: 9)
+        backstop.update(lockedByScreensaver: true, token: 9)
+        expect(timer.starts == 1 && !timer.running, "snapshots that still show the same hold do not re-arm the poll")
+        timer.fire()
+        expect(reports == 1 && probe.reads == 1, "no poll runs for the same hold after its end was reported")
+    }
+
+    // (27) A hold with a different token arms the poll again, and its own end is reported.
+    private static func backstopRearmsForADifferentToken() {
+        let probe = FakeSaverProbe([false, false])
+        let timer = FakeBackstopTimer()
+        var reports = 0
+        let backstop = ScreensaverBackstop(probe: { probe.read() }, report: { reports += 1 }, schedule: timer.schedule)
+
+        backstop.update(lockedByScreensaver: true, token: 9)
+        timer.fire()
+        backstop.update(lockedByScreensaver: true, token: 10)
+        expect(timer.starts == 2 && timer.running, "a different token arms the poll again")
+        timer.fire()
+        expect(reports == 2, "the end of the new hold is reported too")
     }
 }

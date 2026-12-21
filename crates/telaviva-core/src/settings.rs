@@ -16,6 +16,8 @@ pub const MAX_CURVE_POINTS: usize = 32;
 // ambient-following slider is never capped at 0.
 pub const PROTECTION_MIN_PERCENT: f64 = 1.0;
 pub const PROTECTION_MAX_PERCENT: f64 = 50.0;
+// Upper bound of the lock delay, in seconds. The lower bound is 1 and the default is 5.
+const LOCK_DELAY_MAX_S: f64 = 300.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,12 +36,18 @@ pub struct Settings {
     pub presence_protection_enabled: bool,
     #[serde(default)]
     pub keep_awake_with_presence: bool,
-    // Lock the session after a confirmed absence while the presence dim is on. The delay is in
-    // seconds between arming and the confirming sample, 1..=60.
+    // The absence action (lock or screensaver) runs after a confirmed absence while the presence dim
+    // is on. The delay is in seconds between arming and the confirming sample, 1..=300.
     #[serde(default)]
     pub lock_on_absence: bool,
     #[serde(default = "default_lock_delay_s")]
     pub lock_delay_s: f64,
+    // The absence response: "lock" locks the session, "screensaver" starts the OS screensaver.
+    #[serde(
+        default = "default_absence_action",
+        deserialize_with = "lenient_absence_action"
+    )]
+    pub absence_action: String,
     #[serde(default = "default_presence_min_brightness")]
     pub presence_min_brightness_percent: f64,
     // Per-display presence threshold, percent 1..=90, keyed by monitor id or "builtin". A display
@@ -233,6 +241,22 @@ fn default_presence_min_brightness() -> f64 {
 fn default_lock_delay_s() -> f64 {
     5.0
 }
+fn default_absence_action() -> String {
+    "lock".into()
+}
+
+// A stored absence action of the wrong JSON type loads as "lock" instead of failing the whole
+// file. load() maps unknown strings to "lock" as well.
+fn lenient_absence_action<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::String(action) => action,
+        _ => default_absence_action(),
+    })
+}
 fn default_inference_device() -> String {
     "auto".into()
 }
@@ -279,6 +303,7 @@ impl Default for Settings {
             keep_awake_with_presence: false,
             lock_on_absence: false,
             lock_delay_s: 5.0,
+            absence_action: "lock".into(),
             presence_min_brightness_percent: 20.0,
             presence_min_brightness_by_display: Default::default(),
             always_on_camera: true,
@@ -412,7 +437,11 @@ impl Settings {
         {
             return Err("presence brightness threshold out of range".into());
         }
-        if !self.lock_delay_s.is_finite() || !(1.0..=60.0).contains(&self.lock_delay_s) {
+        if !["lock", "screensaver"].contains(&self.absence_action.as_str()) {
+            return Err("unsupported absence action".into());
+        }
+        if !self.lock_delay_s.is_finite() || !(1.0..=LOCK_DELAY_MAX_S).contains(&self.lock_delay_s)
+        {
             return Err("lock delay out of range".into());
         }
         // Stored values outside 1..=50 are clamped when applied (see protection_percent), not
@@ -492,9 +521,14 @@ pub(crate) fn load(path: &Path) -> Result<Settings, String> {
                     // A finite lock delay is clamped into range; a non-finite one becomes the
                     // default, so a hand-edited value never resets the whole file.
                     if s.lock_delay_s.is_finite() {
-                        s.lock_delay_s = s.lock_delay_s.clamp(1.0, 60.0);
+                        s.lock_delay_s = s.lock_delay_s.clamp(1.0, LOCK_DELAY_MAX_S);
                     } else {
                         s.lock_delay_s = default_lock_delay_s();
+                    }
+                    // An unknown absence action is read as "lock", so a hand-edited value never
+                    // resets the whole file.
+                    if !["lock", "screensaver"].contains(&s.absence_action.as_str()) {
+                        s.absence_action = "lock".into();
                     }
                     // Presence thresholds below 1, including 0 from older files, are raised to the
                     // new floor. Negative, above-range, NaN and infinite values are left alone so

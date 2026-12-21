@@ -184,6 +184,7 @@ const std::set<std::string> kSettingsKeys = {
     "presence_min_brightness_by_display",
     "lock_on_absence",
     "lock_delay_s",
+    "absence_action",
     "infrared_presence",
 };
 
@@ -198,7 +199,7 @@ TEST(settings_payload_has_exactly_the_core_keys)
     CHECK_EQ(root.size(), std::size_t{2});
 
     const std::vector<std::string> keys = keysAtDepth(json, 2);
-    CHECK_EQ(keys.size(), std::size_t{24});
+    CHECK_EQ(keys.size(), std::size_t{25});
     const std::set<std::string> actual(keys.begin(), keys.end());
     CHECK(actual == kSettingsKeys);
 
@@ -233,6 +234,7 @@ TEST(settings_payload_default_values)
     CHECK_EQ(scalarFor(draft, "inference_device"), std::string(R"("auto")"));
     CHECK_EQ(scalarFor(draft, "lock_on_absence"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("5"));
+    CHECK_EQ(scalarFor(draft, "absence_action"), std::string(R"("lock")"));
 
     const std::string json = telaviva::buildSettingsPayload(draft);
     CHECK(contains(json, R"("screensaver_targets":{})"));
@@ -659,7 +661,7 @@ TEST(settings_payload_lock_settings_survive_draft_from_snapshot)
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("10"));
 }
 
-TEST(settings_payload_clamps_lock_delay_one_to_sixty)
+TEST(settings_payload_clamps_lock_delay_one_to_three_hundred)
 {
     telaviva::SettingsDraft draft;
 
@@ -668,7 +670,11 @@ TEST(settings_payload_clamps_lock_delay_one_to_sixty)
     draft.lockDelayS = 0.0;
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
     draft.lockDelayS = 90.0;
-    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("90"));
+    draft.lockDelayS = 300.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("300"));
+    draft.lockDelayS = 301.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("300"));
     // NaN has no order, so it takes the field default (5).
     draft.lockDelayS = std::numeric_limits<double>::quiet_NaN();
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("5"));
@@ -676,12 +682,12 @@ TEST(settings_payload_clamps_lock_delay_one_to_sixty)
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("10"));
 }
 
-// The parser keeps a stored value outside 1 to 60; the clamp happens when the save payload is built.
+// The parser keeps a stored value outside 1 to 300; the clamp happens when the save payload is built.
 TEST(settings_payload_lock_delay_from_snapshot_clamps_on_save)
 {
-    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":120}})");
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":400}})");
     const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
-    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("300"));
 }
 
 TEST(settings_payload_lock_delay_boundaries)
@@ -689,17 +695,17 @@ TEST(settings_payload_lock_delay_boundaries)
     telaviva::SettingsDraft draft;
     draft.lockDelayS = 1.0;
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
-    draft.lockDelayS = 60.0;
-    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
-    draft.lockDelayS = 61.0;
-    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    draft.lockDelayS = 300.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("300"));
+    draft.lockDelayS = 301.0;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("300"));
     draft.lockDelayS = -5.0;
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
     draft.lockDelayS = std::numeric_limits<double>::infinity();
-    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("300"));
 }
 
-// The payload carries whole seconds: the value is rounded, then clamped to 1 to 60.
+// The payload carries whole seconds: the value is rounded, then clamped to 1 to 300.
 TEST(settings_payload_lock_delay_written_as_whole_seconds)
 {
     telaviva::SettingsDraft draft;
@@ -711,8 +717,8 @@ TEST(settings_payload_lock_delay_written_as_whole_seconds)
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("11"));
     draft.lockDelayS = 0.4;
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("1"));
-    draft.lockDelayS = 60.4;
-    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("60"));
+    draft.lockDelayS = 300.4;
+    CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("300"));
     draft.lockDelayS = std::numeric_limits<double>::quiet_NaN();
     CHECK_EQ(scalarFor(draft, "lock_delay_s"), std::string("5"));
 }
@@ -752,6 +758,42 @@ TEST(settings_payload_lock_on_absence_false_round_trip)
     const std::string json = telaviva::buildSettingsPayload(draft);
     CHECK_EQ(scalarOf(json, "lock_on_absence"), std::string("false"));
     CHECK_EQ(scalarOf(json, "lock_delay_s"), std::string("7"));
+}
+
+// The absence action is written as a string, and a draft without one defaults to lock.
+TEST(settings_payload_absence_action_defaults_to_lock)
+{
+    const telaviva::SettingsDraft draft{};
+    CHECK_EQ(draft.absenceAction, std::string("lock"));
+    CHECK_EQ(scalarFor(draft, "absence_action"), std::string(R"("lock")"));
+
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"lock_on_absence":true}})");
+    CHECK_EQ(scalarFor(telaviva::draftFromSnapshotSettings(s.settings), "absence_action"), std::string(R"("lock")"));
+}
+
+// An absence action other than lock or screensaver falls back to lock, as the core does on load.
+TEST(settings_payload_absence_action_invalid_falls_back_to_lock)
+{
+    telaviva::SettingsDraft draft;
+    draft.absenceAction = "shutdown";
+    CHECK_EQ(scalarFor(draft, "absence_action"), std::string(R"("lock")"));
+    draft.absenceAction = "";
+    CHECK_EQ(scalarFor(draft, "absence_action"), std::string(R"("lock")"));
+    draft.absenceAction = "Screensaver";
+    CHECK_EQ(scalarFor(draft, "absence_action"), std::string(R"("lock")"));
+
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"absence_action":"bogus"}})");
+    CHECK_EQ(telaviva::draftFromSnapshotSettings(s.settings).absenceAction, std::string("lock"));
+}
+
+// The screensaver action is copied from the snapshot and written back unchanged.
+TEST(settings_payload_absence_action_screensaver_round_trip)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"({"settings":{"lock_on_absence":true,"absence_action":"screensaver"}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK_EQ(draft.absenceAction, std::string("screensaver"));
+    CHECK_EQ(scalarFor(draft, "absence_action"), std::string(R"("screensaver")"));
 }
 
 // The infrared setting is written as a Boolean and read back unchanged.
