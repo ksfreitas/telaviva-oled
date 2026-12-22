@@ -605,6 +605,20 @@ TEST(json_codec_lock_block_null_token_and_absent_default)
     CHECK(!absent.lock.token.has_value());
 }
 
+// The lock block carries the action the core takes after a confirmed absence; a missing field means lock.
+TEST(json_codec_lock_action_present_and_missing)
+{
+    const telaviva::Snapshot present = telaviva::parseSnapshot(
+        R"({"lock":{"enabled":true,"stage":"armed","requested":false,"action":"screensaver"}})");
+    CHECK_EQ(present.lock.action, std::string("screensaver"));
+
+    const telaviva::Snapshot missing = telaviva::parseSnapshot(R"({"lock":{"enabled":true,"stage":"armed"}})");
+    CHECK_EQ(missing.lock.action, std::string("lock"));
+
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK_EQ(absent.lock.action, std::string("lock"));
+}
+
 TEST(json_codec_lock_settings_parse_and_default)
 {
     const telaviva::Snapshot present = telaviva::parseSnapshot(
@@ -615,6 +629,20 @@ TEST(json_codec_lock_settings_parse_and_default)
     const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
     CHECK(!absent.settings.lock_on_absence);
     CHECK(nearly(absent.settings.lock_delay_s, 5.0));
+}
+
+// The settings absence action is read as written; a missing field means lock, as the core defaults it.
+TEST(json_codec_absence_action_present_and_missing)
+{
+    const telaviva::Snapshot present = telaviva::parseSnapshot(
+        R"({"settings":{"lock_on_absence":true,"absence_action":"screensaver"}})");
+    CHECK_EQ(present.settings.absence_action, std::string("screensaver"));
+
+    const telaviva::Snapshot missing = telaviva::parseSnapshot(R"({"settings":{"lock_on_absence":true}})");
+    CHECK_EQ(missing.settings.absence_action, std::string("lock"));
+
+    const telaviva::SettingsSnapshot defaults{};
+    CHECK_EQ(defaults.absence_action, std::string("lock"));
 }
 
 TEST(json_codec_return_sampling_default_is_half_second)
@@ -654,7 +682,7 @@ TEST(json_codec_settings_limits_pass_through_exactly)
     CHECK(high.settings.presence_min_brightness_percent == 90.0);
 }
 
-// The parser keeps the stored delay as written; the 1 to 60 range is applied when a save is built.
+// The parser keeps the stored delay as written; the 1 to 300 range is applied when a save is built.
 TEST(json_codec_lock_delay_parses_unclamped)
 {
     CHECK(nearly(telaviva::parseSnapshot(R"({"settings":{"lock_delay_s":1}})").settings.lock_delay_s, 1.0));

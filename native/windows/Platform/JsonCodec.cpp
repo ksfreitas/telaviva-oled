@@ -969,8 +969,9 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.settings.presence_min_brightness_by_display =
             numberMapField(*settings, "presence_min_brightness_by_display");
         snapshot.settings.lock_on_absence = boolOr(*settings, "lock_on_absence", false);
-        // The core clamps the stored delay to 1 to 60 on load; the draft clamps it again before a save.
+        // The core clamps the stored delay to 1 to 300 on load; the draft clamps it again before a save.
         snapshot.settings.lock_delay_s = numberOr(*settings, "lock_delay_s", 5.0);
+        snapshot.settings.absence_action = stringOr(*settings, "absence_action", "lock");
         // Infrared presence detection is on unless the snapshot says otherwise.
         snapshot.settings.infrared_presence = boolOr(*settings, "infrared_presence", true);
     }
@@ -1050,6 +1051,7 @@ Snapshot parseSnapshot(const std::string& text)
 
     if (const auto lock = objectField(root, "lock")) {
         snapshot.lock.enabled = boolOr(*lock, "enabled", false);
+        snapshot.lock.action = stringOr(*lock, "action", "lock");
         snapshot.lock.stage = stringOr(*lock, "stage", "idle");
         snapshot.lock.requested = boolOr(*lock, "requested", false);
         // A negative or non-finite token is not a token; the shell then has no token to answer.

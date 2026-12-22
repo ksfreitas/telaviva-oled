@@ -47,6 +47,7 @@
 #include "Platform/ProtectionRules.h"
 #include "Platform/Scheduler.h"
 #include "Platform/ScreensaverMonitor.h"
+#include "Platform/ScreensaverStarter.h"
 #include "Platform/SelftestFrame.h"
 #include "Platform/SessionEvents.h"
 #include "Platform/SessionLocker.h"
@@ -745,6 +746,13 @@ struct AppController::Services {
     InferenceFailureStore failures{ paths.root() };
     SystemPowerStatusReader powerReader;
     SystemScreensaverProbe screensaverProbe;
+    // Screensaver absence action (T027). The OS wrapper owns the blank screensaver process and its exit wait. It is
+    // reset in shutdown() once the monitor is disabled, because the probe reads it and its exit callback polls the monitor.
+    RegistryScreensaverConfigReader screensaverConfig;
+    std::unique_ptr<Win32ScreensaverOs> screensaverOs;
+    std::unique_ptr<ScreensaverStarter> screensaverStarter;
+    // The monitor and the lock coordinator read the screensaver through this: the SPI state, or the owned blank process.
+    std::unique_ptr<CompositeScreensaverProbe> screensaverComposite;
     std::unique_ptr<InferenceHost> analyzer;
     // The inference_device value last given to the analyzer. Only applyInferenceDevice touches it:
     // startup, before the snapshot sink is added, and then the snapshot thread alone.
@@ -950,8 +958,10 @@ struct AppController::Services {
         driver->onSnapshot(snapshot);
         {
             std::lock_guard<std::mutex> lock(screensaverMutex);
-            // Keep awake needs the screensaver state too, so the monitor runs for either setting.
-            const bool enabled = snapshot.settings.screensaver_protection_enabled || snapshot.settings.keep_awake_with_presence;
+            // Keep awake needs the screensaver state too, and the screensaver absence action needs the monitor to
+            // report the end of the screensaver it started, so the monitor runs for any of the three.
+            const bool enabled = snapshot.settings.screensaver_protection_enabled || snapshot.settings.keep_awake_with_presence ||
+                (snapshot.settings.lock_on_absence && snapshot.settings.absence_action == "screensaver");
             if (screensaverAccepting && enabled != screensaverEnabled) {
                 screensaverEnabled = enabled;
                 screensaver->setEnabled(enabled);
@@ -1661,10 +1671,30 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     // Presence pipeline. The callbacks below submit through the raw bridge pointer, which
     // stays valid because ~AppController destroys them before the bridge.
     CoreBridge* bridge = s.bridge.get();
+    // Screensaver absence action (T027). The owned blank process ends on a thread-pool thread, which polls the monitor
+    // through the same gate publish() uses: screensaverMutex, while accepting. The monitor is created after this, so the
+    // callback tolerates it being absent.
+    s.screensaverOs = std::make_unique<Win32ScreensaverOs>(static_cast<void*>(window.hwnd()), [&s] {
+        std::lock_guard<std::mutex> lock(s.screensaverMutex);
+        if (s.screensaverAccepting && s.screensaver) {
+            s.screensaver->pollNow();
+        }
+    });
+    s.screensaverStarter = std::make_unique<ScreensaverStarter>(s.screensaverConfig, *s.screensaverOs);
+    s.screensaverComposite = std::make_unique<CompositeScreensaverProbe>(s.screensaverProbe, *s.screensaverOs);
     // Lock on absence (ADR 0041). The coordinator is thread-safe, and its result sink submits through the bridge, as
     // the keep-awake report does. It is reset in shutdown(), before the bridge drains.
-    s.lockCoordinator = std::make_unique<telaviva::LockCoordinator>(s.sessionLocker, s.scheduler,
-        [bridge](const std::string& json) { static_cast<void>(bridge->submit(json)); });
+    s.lockCoordinator = std::make_unique<telaviva::LockCoordinator>(s.sessionLocker, *s.screensaverStarter,
+        *s.screensaverComposite, s.scheduler,
+        [bridge](const std::string& json) { static_cast<void>(bridge->submit(json)); },
+        [&s] {
+            // Publishes the running screensaver to the core before the coordinator submits ok:true. The monitor may not
+            // exist yet, and it is absent once shutdown has begun.
+            std::lock_guard<std::mutex> lock(s.screensaverMutex);
+            if (s.screensaverAccepting && s.screensaver) {
+                s.screensaver->pollNow();
+            }
+        });
 
     // The runtime and model ship next to the executable (packaging/windows/build-app.ps1).
     // A missing file is logged, and InferenceHost is still built; it reports itself unavailable.
@@ -1765,8 +1795,9 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     s.driver->setLidClosed(!s.laptopEnvironment.lidOpen().value_or(true));
 
     // Runs on a scheduler thread, or on the publish() thread when setEnabled publishes. An inactive, unknown or
-    // unavailable state clears the notification, so the live probe in the backend decides.
-    s.screensaver =std::make_unique<ScreensaverMonitor>(s.scheduler, s.screensaverProbe,
+    // unavailable state clears the notification, so the live probe in the backend decides. The monitor reads the
+    // composite probe, so the blank screensaver this app started is reported too.
+    s.screensaver =std::make_unique<ScreensaverMonitor>(s.scheduler, *s.screensaverComposite,
         [this, bridge, keepAwakeBackendWeak](ScreensaverState state) {
             bridge->submit(buildScreensaver(screensaverStateString(state)));
             if (const auto backend = keepAwakeBackendWeak.lock()) {
@@ -2006,6 +2037,11 @@ void AppController::shutdown()
         s.screensaverAccepting = false;
         s.screensaver->setEnabled(false);
     }
+    // setEnabled(false) waits for a probe read in flight, and quiesce waits for a running tick. Once both have returned,
+    // no tick reads the probe, so the owned blank process watch can go. Its destructor waits for a running exit callback,
+    // which now does nothing. The monitor itself is destroyed later, in ~AppController.
+    s.screensaver->quiesce();
+    s.screensaverOs.reset();
     // Closes the camera and cancels its timers while the core still drains.
     s.driver->shutdown();
     // The controls stop before the protection flush and the core drain: no later draft, key or DDC

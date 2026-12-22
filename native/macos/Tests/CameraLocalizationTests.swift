@@ -42,10 +42,6 @@ enum CameraLocalizationTests {
                equals: "The camera cannot see enough to confirm presence. Protection waits for the light to return.")
         expect(AppText.string("popup.lowLight.text", locale: "pt-BR"),
                equals: "A câmera não enxerga o suficiente para confirmar presença. A proteção espera a luz voltar.")
-        expect(AppText.string("lockOnAbsence.delayHelp", locale: "en-US"),
-               equals: "Between 1 and 60 seconds (for example, 5 s).")
-        expect(AppText.string("lockOnAbsence.delayHelp", locale: "pt-BR"),
-               equals: "Entre 1 e 60 segundos (por exemplo, 5 s).")
         expect(AppText.string("about.thirdParty.detail", locale: "en-US"),
                equals: "ONNX Runtime and RetinaFace model")
         expect(AppText.string("about.thirdParty.detail", locale: "pt-BR"),
@@ -64,6 +60,7 @@ enum CameraLocalizationTests {
         expectMonitorControlHelpKeys()
         expectMatchingMessageKeys()
         expectKeepAwakeStrings()
+        expectAbsenceStrings()
         expectOsdKeys()
     }
 
@@ -129,6 +126,24 @@ enum CameraLocalizationTests {
         guard en == pt else {
             fputs("Keep-awake localization keys differ between en-US and pt-BR\n", stderr)
             exit(1)
+        }
+    }
+
+    private static func expectAbsenceStrings() {
+        let expected = [
+            "absence.section", "absence.toggle", "absence.action", "absence.action.lock",
+            "absence.action.screensaver", "absence.delay", "absence.help"
+        ]
+        for locale in ["en-US", "pt-BR"] {
+            for key in expected where AppText.string(key, locale: locale) == key {
+                fputs("Missing absence localization `\(key)` in \(locale)\n", stderr)
+                exit(1)
+            }
+            // The help text states the 1 to 300 second range of the wait, in both languages.
+            guard AppText.string("absence.help", locale: locale).contains("300") else {
+                fputs("Absence help string in \(locale) does not state the 300 second range\n", stderr)
+                exit(1)
+            }
         }
     }
 

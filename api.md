@@ -537,22 +537,23 @@ Native drivers mirror the remaining lease with independent monotonic expiry and 
 
 ## lock-on-absence — 2026-10-29
 
-The opt-in lock after confirmed absence adds two settings, a snapshot `lock` block and one command. The core decides when a lock is due; the shell performs the lock, confirms it and reports the result. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/archived/masked-face-detection-and-lock-on-absence/contracts.md). Implemented on macOS and Windows. Hardware acceptance is pending on both platforms, and none is claimed on either.
+The opt-in lock after confirmed absence adds settings, a snapshot `lock` block and one command. The core decides when an absence action is due; the shell performs it, confirms it and reports the result. The action is either locking the session (`lock`, the default) or starting the operating system's screensaver (`screensaver`), chosen with `absence_action`. The screensaver action was added on 2026-12-21. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/archived/masked-face-detection-and-lock-on-absence/contracts.md). The lock is implemented on macOS and Windows. Hardware acceptance is pending on both platforms for both actions, and none is claimed on either. The hardware checklist is in [validation.md](specs/archived/screensaver-on-absence/validation.md).
 
-### Settings `lock_on_absence` and `lock_delay_s`
+### Settings `lock_on_absence`, `absence_action` and `lock_delay_s`
 
 | Key | Type | Default | Validation |
 |---|---|---|---|
 | `lock_on_absence` | Boolean | `false` | None. Enables the lock stage after a confirmed absence. |
-| `lock_delay_s` | number | `5` | `update_settings` accepts 1 to 60 and rejects any other value, with nothing stored. On load a stored value is clamped into 1 to 60. The shells show whole seconds. |
+| `absence_action` | string | `"lock"` | `"lock"` locks the session; `"screensaver"` starts the operating system's screensaver. `update_settings` rejects any other value with `unsupported absence action`, and nothing is stored. On load a missing value, or an unknown stored value, is read as `"lock"`. |
+| `lock_delay_s` | number | `5` | `update_settings` accepts 1 to 300 and rejects any other value, with nothing stored. On load a stored value is clamped into 1 to 300. The shells show whole seconds. Both actions share this wait. |
 
-Both keys are whitelisted in `update_settings` and default when absent from a file. Example:
+All three keys are whitelisted in `update_settings` and default when absent from a file. Example:
 
 ```json
-{"type":"update_settings","settings":{"lock_on_absence":true,"lock_delay_s":10}}
+{"type":"update_settings","settings":{"lock_on_absence":true,"absence_action":"screensaver","lock_delay_s":120}}
 ```
 
-The lock stage runs only while `lock_on_absence` is true, presence protection is on, a display is presence-dimmed, the session is active and the camera is in face mode. `lock_delay_s` is the time between arming (the absent sample that dimmed the display) and the confirming absent sample. Insufficient light, a present sample, an unavailable camera or a disabled option return the stage to `idle`, so no lock is requested in unfavorable light.
+The lock stage runs only while `lock_on_absence` is true, presence protection is on, a display is presence-dimmed, the session is active and the camera is in face mode. These conditions are the same for both actions. `lock_delay_s` is the time between arming (the absent sample that dimmed the display) and the confirming absent sample. Insufficient light, a present sample, an unavailable camera or a disabled option return the stage to `idle`, so no action is requested in unfavorable light. For `screensaver`, the request can come later than the delay; see [Screensaver action](#screensaver-action).
 
 ### Snapshot `lock`
 
@@ -561,24 +562,26 @@ The lock stage runs only while `lock_on_absence` is true, presence protection is
   "enabled": true,
   "stage": "armed",
   "requested": false,
-  "token": null
+  "token": null,
+  "action": "lock"
 }
 ```
 
 | Field | Type | Meaning |
 |---|---|---|
 | `enabled` | boolean | Mirrors `settings.lock_on_absence`. |
-| `stage` | string | `idle`, `armed`, `requested`, `locked` or `failed`. `idle` when the option is off. |
-| `requested` | boolean | `true` only in stage `requested`; the shell must lock the session now. |
+| `stage` | string | `idle`, `armed`, `requested`, `locked` or `failed`. `idle` when the option is off. `locked` means that the absence action is in effect. |
+| `requested` | boolean | `true` only in stage `requested`; the shell must run the action now. |
 | `token` | number or null | Unique per request, a counter starting at 1 for each core instance. Non-null only in the stages `requested`, `locked` and `failed` for the current episode. |
+| `action` | string | `"lock"` or `"screensaver"`. While a token exists, the action fixed when that request was made; otherwise `settings.absence_action`. The shell takes the executor from the snapshot that carries the token, never from its own settings. |
 
 - `idle`: no absence episode is being timed.
 - `armed`: a display was dimmed by an absent sample and the delay is running.
-- `requested`: a lock is due. A shell executes a request once per token and remembers the last token it handled; a snapshot with the same token and `requested: true` is not executed again.
-- `locked`: the shell confirmed the lock. While the session is inactive the camera is `suspended`. The stage stays `locked` until the session becomes active again or no display is presence-dimmed any more.
+- `requested`: the absence action is due. For `action` `lock` the shell must lock the session now; for `action` `screensaver` it must start the screensaver now. A shell executes a request once per token and remembers the last token it handled; a snapshot with the same token and `requested: true` is not executed again.
+- `locked`: the absence action is in effect. For `action` `lock`, the shell confirmed the lock; while the session is inactive the camera is `suspended`, and the stage stays `locked` until the session becomes active again or no display is presence-dimmed any more. For `action` `screensaver`, the screensaver the app started is running; the camera is `suspended` while it runs or while the session is inactive, and the stage stays `locked` until the screensaver has ended and the session is active, or no display is presence-dimmed any more.
 - `failed`: the shell reported `ok: false`. The display stays dimmed, and no second request is made in the same absence episode.
 
-When the session becomes active again, the stage returns to `idle`, the camera generation changes and the camera resumes; the first sample follows about 1 second later.
+When the session becomes active again (`lock`), or when the screensaver has ended with the session active (`screensaver`), the stage returns to `idle`, the camera generation changes and the camera resumes; the first sample follows about 1 second later.
 
 ### Command `lock_result`
 
@@ -589,10 +592,31 @@ When the session becomes active again, the stage returns to `idle`, the camera g
 | Field | Type | Rule |
 |---|---|---|
 | `token` | number | Must equal the current request token. Any other token is accepted and ignored. |
-| `ok` | boolean | `true` only when the shell confirmed that the session is locked. `false` when the request failed or was not confirmed in time. |
-| `error` | string, optional | Short code such as `unavailable` or `not_confirmed`. No identifiers; at most 64 characters. |
+| `ok` | boolean | `true` only when the shell confirmed that the absence action is in effect: the session is locked, or the screensaver the app started is running. `false` when the request failed or was not confirmed in time. |
+| `error` | string, optional | Short code such as `unavailable` or `not_confirmed`, for either action. No identifiers; at most 64 characters. |
 
 Unknown fields are rejected, as in the other commands.
+
+For the screensaver action the shell sends the screensaver state before the result, in this order:
+
+```json
+{"type":"screensaver","state":"active"}
+{"type":"lock_result","token":3,"ok":true}
+```
+
+A `lock_result` with `ok: true` that arrives while the screensaver is not reported as active leaves the stage `locked`, and the next sync releases it. The camera then resumes, and the presence dim stays until a present sample. This fails safe.
+
+### Screensaver action
+
+With `absence_action` set to `screensaver`, the trigger is the same as for the lock. The request has one extra condition: it waits until every presence-dimmed display has no brightness write pending, for at most 10 seconds beyond `lock_delay_s`. A write that failed counts as settled. The lock action does not wait for this.
+
+- The shell starts the screensaver that the operating system is configured to use. The app does not pick one, does not dismiss it, and does not change any operating system preference, including whether a password is required on resume. On Windows, when no screensaver is configured, the blank screensaver that ships with Windows is started.
+- The shell confirms the start within 3 seconds, and then reports it with the ordering rule above.
+- While the stage is `locked` with `screensaver`, the camera is `suspended` while the screensaver runs or the session is inactive. It resumes when the screensaver ends with the session active.
+- The presence dim is kept while the screensaver runs. Brightness is restored only by the normal presence path, after a face is seen again.
+- The `screensaver` input also re-evaluates the lock stage. Each shell must submit `{"type":"screensaver","state":"inactive"}` when the screensaver it started ends.
+- A screensaver that the user or the operating system started never enters `locked`, so it never holds the camera.
+- Diagnostics: `lock_armed`, `lock_requested`, `lock_ok` and `lock_failed` carry `action=lock` or `action=screensaver`, and a failure logs `lock_failed action=<action>`, followed by `error=<code>` when the shell gives one. `lock_released action=<action>` is logged when the held stage ends.
 
 ### Session state reporting
 
@@ -601,8 +625,8 @@ When `lock_on_absence` or `keep_awake_with_presence` is on, each shell reports `
 ### Compatibility
 
 - ABI version stays `1`. The C headers do not change, and no function signature changes. The settings, the `lock` block and `lock_result` are JSON.
-- Settings schema stays `1`. Both keys are optional with defaults. An older build that rejects unknown fields treats a `settings.json` that contains them as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults, as it does for the earlier additive keys.
-- With the option off (the default) the stage is always `idle`, and the snapshot differs from the previous release only by the `lock` block with `enabled: false`.
+- Settings schema stays `1`. The three keys are optional with defaults. A 0.1.7 file, which has no `absence_action`, loads as `"lock"`, with its enable state and wait kept. An older build that rejects unknown fields treats a `settings.json` that contains `absence_action` as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults, as it does for the earlier additive keys.
+- With the option off (the default) the stage is always `idle`, and the snapshot differs from the previous release only by the `lock` block, with `enabled: false` and `action: "lock"`.
 
 ## infrared-presence-detection
 

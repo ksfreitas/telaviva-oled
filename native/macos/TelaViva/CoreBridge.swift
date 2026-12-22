@@ -396,6 +396,8 @@ struct CoreLock: Decodable, Equatable {
     var stage: String
     var requested: Bool
     var token: UInt64?
+    /// "lock" or "screensaver". Optional so a block without the key still decodes; a missing value means "lock".
+    var action: String?
 }
 
 struct CoreMonitor: Decodable, Identifiable {
@@ -548,12 +550,14 @@ struct CoreSettings: Decodable {
     var builtinAutoBrightnessOffOnProtection = false
     /// Optional to decode snapshots written before the setting existed; saves always emit it.
     var keep_awake_with_presence: Bool?
-    /// Locks the session after confirmed absence. Optional to decode older snapshots; saves always emit it.
+    /// Acts after confirmed absence (lock or screensaver, see absence_action). Optional to decode older snapshots; saves always emit it.
     var lock_on_absence: Bool?
-    /// Seconds between arming and the confirming sample, 1 to 60. Optional to decode older snapshots; saves always emit it.
+    /// Seconds between arming and the confirming sample, 1 to 300. Optional to decode older snapshots; saves always emit it.
     var lock_delay_s: Double?
     /// Presence detection with the infrared sensor. Optional to decode older snapshots; saves always emit it, as true when unset.
     var infrared_presence: Bool?
+    /// The absence action: "lock" or "screensaver". Optional to decode older snapshots; saves always emit it, as "lock" when unset.
+    var absence_action: String?
 
     /// Keys are listed explicitly because the three ambient fields use snake_case raw names.
     enum CodingKeys: String, CodingKey {
@@ -566,7 +570,7 @@ struct CoreSettings: Decodable {
         case protectionDisabled = "protection_disabled"
         case presenceMinBrightnessByDisplay = "presence_min_brightness_by_display"
         case builtinAutoBrightnessOffOnProtection = "builtin_auto_brightness_off_on_protection"
-        case keep_awake_with_presence, lock_on_absence, lock_delay_s, infrared_presence
+        case keep_awake_with_presence, lock_on_absence, lock_delay_s, infrared_presence, absence_action
     }
 
     /// Omits `selected_camera_id` and `camera_history` on purpose: only `selectCamera(_:)` sends the camera, so an
@@ -588,7 +592,7 @@ struct CoreSettings: Decodable {
             "builtin_auto_brightness_off_on_protection": builtinAutoBrightnessOffOnProtection,
             "keep_awake_with_presence": keep_awake_with_presence ?? false,
             "lock_on_absence": lock_on_absence ?? false, "lock_delay_s": lock_delay_s ?? 5,
-            "infrared_presence": infrared_presence ?? true
+            "infrared_presence": infrared_presence ?? true, "absence_action": absence_action ?? "lock"
         ]
         // Ambient keys are added only when set, so an unrelated save leaves the core's stored values untouched.
         if let ambientFollowEnabled { object["ambient_follow_enabled"] = ambientFollowEnabled }

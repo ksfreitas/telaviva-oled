@@ -31,6 +31,8 @@ struct SettingsView: View {
     @State private var lockOnAbsence = false
     /// Seconds the app waits after the display dims before it checks again and may lock the session.
     @State private var lockDelay = 5.0
+    /// What the app does after the wait: "lock" or "screensaver".
+    @State private var absenceAction = "lock"
     @State private var battery = true
     @State private var login = false
     @State private var hardwareKeys = false
@@ -121,7 +123,8 @@ struct SettingsView: View {
         .onChange(of: core.snapshot.monitoredDisplay.id) { _, _ in syncPresenceMinBrightness() }
     }
 
-    private var settingUpdates: some View {
+    /// The update chain is split in two to keep the Swift type checker fast; settingUpdates adds the rest.
+    private var settingUpdatesCore: some View {
         settingsLifecycle
         .onChange(of: locale) { _, _ in save() }
         .onChange(of: presence) { _, _ in save() }
@@ -131,8 +134,13 @@ struct SettingsView: View {
         .onChange(of: alwaysOnCamera) { _, _ in save() }
         .onChange(of: screensaver) { _, _ in save() }
         .onChange(of: keepAwakeWithPresence) { _, _ in save() }
+    }
+
+    private var settingUpdates: some View {
+        settingUpdatesCore
         .onChange(of: lockOnAbsence) { _, _ in save() }
         .onChange(of: lockDelay) { _, _ in save() }
+        .onChange(of: absenceAction) { _, _ in save() }
         .onChange(of: battery) { _, _ in save() }
         .onChange(of: presentInterval) { _, _ in save() }
         .onChange(of: returnInterval) { _, _ in save() }
@@ -259,19 +267,21 @@ struct SettingsView: View {
                 Text(AppText.string("protection.section.keepAwake", locale: locale))
             }
             Section {
-                // Locking the session after confirmed absence; only meaningful while presence protection is on.
-                Toggle(AppText.string("lockOnAbsence.toggle", locale: locale), isOn: $lockOnAbsence)
+                // Acting after confirmed absence: lock the session or start the screensaver. Only meaningful while presence protection is on.
+                Toggle(AppText.string("absence.toggle", locale: locale), isOn: $lockOnAbsence)
                     .disabled(!presence)
-                StepperRow(title: AppText.string("lockOnAbsence.delay", locale: locale), value: $lockDelay,
-                           range: 1...60, unit: "s")
-                    .disabled(!lockOnAbsence || !presence)
-            } header: {
-                Text(AppText.string("protection.section.lock", locale: locale))
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(AppText.string("lockOnAbsence.help", locale: locale))
-                    Text(AppText.string("lockOnAbsence.delayHelp", locale: locale))
+                Picker(AppText.string("absence.action", locale: locale), selection: $absenceAction) {
+                    Text(AppText.string("absence.action.lock", locale: locale)).tag("lock")
+                    Text(AppText.string("absence.action.screensaver", locale: locale)).tag("screensaver")
                 }
+                .disabled(!AbsenceDraft.controlsEnabled(lockOnAbsence: lockOnAbsence, presence: presence))
+                StepperRow(title: AppText.string("absence.delay", locale: locale), value: $lockDelay,
+                           range: 1...300, unit: "s")
+                    .disabled(!AbsenceDraft.controlsEnabled(lockOnAbsence: lockOnAbsence, presence: presence))
+            } header: {
+                Text(AppText.string("absence.section", locale: locale))
+            } footer: {
+                Text(AppText.string("absence.help", locale: locale))
             }
             Section {
                 if connectedMonitors.isEmpty && !showsBuiltInProtection {
@@ -439,8 +449,10 @@ struct SettingsView: View {
         screensaver = value.screensaver_protection_enabled; battery = value.suspend_presence_on_battery
         keepAwakeWithPresence = value.keep_awake_with_presence ?? false
         lockOnAbsence = value.lock_on_absence ?? false
-        // A snapshot from an older core may hold a delay outside the slider range; clamp it before showing it.
-        lockDelay = min(max(value.lock_delay_s ?? 5.0, 1), 60)
+        // A snapshot from an older core may hold a delay outside the slider range, or none; AbsenceDraft clamps it before it is shown.
+        lockDelay = AbsenceDraft.clampedDelay(value.lock_delay_s)
+        // Only "screensaver" is shown as the screensaver; any other stored value, or none, shows as "lock" (AbsenceDraft).
+        absenceAction = AbsenceDraft.normalizedAction(value.absence_action)
         login = value.launch_at_login; presentInterval = Double(value.presence_sampling_interval_s)
         hardwareKeys = value.hardware_keys_enabled ?? false
         osdBrightness = value.osd_brightness_enabled ?? true
@@ -460,6 +472,7 @@ struct SettingsView: View {
         settings.screensaver_protection_enabled = screensaver; settings.suspend_presence_on_battery = battery
         settings.keep_awake_with_presence = keepAwakeWithPresence
         settings.lock_on_absence = lockOnAbsence; settings.lock_delay_s = lockDelay
+        settings.absence_action = absenceAction
         settings.launch_at_login = login; settings.presence_sampling_interval_s = presentInterval
         settings.return_sampling_interval_s = returnInterval
         settings.hardware_keys_enabled = hardwareKeys

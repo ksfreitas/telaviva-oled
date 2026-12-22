@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.1.8 - 2026-12-22
+
+### Added
+
+- Absence action: choose to show the screensaver instead of locking the screen after confirmed absence (macOS and Windows); the brightness stays reduced under the screensaver, the camera is suspended until it ends. On Windows the blank screensaver is used when none is configured. The macOS CI passes, and the Windows build passes its tests (`scripts/build-windows.ps1`, 1082 tests). The owner reported on 2026-12-22 that the Windows part is ready for this release; no values were recorded, and the hardware checks were not run by the assistant. The spike scripts and the hardware checklist for this feature are not run (see ADR 0054).
+
+### Changed
+
+- The wait before acting after confirmed absence now accepts 1 to 300 seconds (was 1 to 60).
+- The Settings group `Lock` is now `Absence`, with an action picker; the string keys changed.
+- Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `absence_action`, as it already does for earlier additive settings. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
+
 ## 0.1.7 - 2026-12-10
 
 ### Added

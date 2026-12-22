@@ -152,6 +152,46 @@ void ScreensaverMonitor::disable()
     }
 }
 
+void ScreensaverMonitor::pollNow()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!enabled_ || destroyed_) {
+            return;
+        }
+    }
+    publishReading();
+}
+
+void ScreensaverMonitor::quiesce()
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    tickDone_.wait(lock, [this] { return !tickRunning_; });
+}
+
+void ScreensaverMonitor::publishReading()
+{
+    std::lock_guard<std::recursive_mutex> publishing(publishMutex_);
+    // Checked before the read, so a monitor disabled after the tick's own check never reaches the probe.
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!enabled_ || destroyed_) {
+            return;
+        }
+    }
+    const ScreensaverState reading = readProbe();
+    std::optional<ScreensaverState> changed;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (enabled_ && !destroyed_) {
+            changed = decideLocked(reading);
+        }
+    }
+    if (changed && onState_) {
+        onState_(*changed);
+    }
+}
+
 void ScreensaverMonitor::tick(uint64_t generation)
 {
     {
@@ -163,20 +203,7 @@ void ScreensaverMonitor::tick(uint64_t generation)
         tickRunning_ = true;
     }
 
-    {
-        std::lock_guard<std::recursive_mutex> publishing(publishMutex_);
-        const ScreensaverState reading = readProbe();
-        std::optional<ScreensaverState> changed;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (enabled_ && !destroyed_) {
-                changed = decideLocked(reading);
-            }
-        }
-        if (changed && onState_) {
-            onState_(*changed);
-        }
-    }
+    publishReading();
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (enabled_ && !destroyed_ && timer_ == kInvalidTimerId) {

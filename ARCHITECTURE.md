@@ -4,7 +4,7 @@
 
 TelaViva OLED is a desktop application for macOS and Windows that controls the brightness and volume of external monitors through DDC. It adds configurable OLED-oriented brightness protections using webcam presence and screensaver state, with minimal computer resource usage as a central requirement.
 
-Both shells ship in 0.1.7. This document records the design and its implementation status. The repository now contains shared Rust policy and inference crates, a native macOS shell and a Windows 11 x64 shell (see the windows-version section below). Current evidence is recorded under `specs/archived/external-monitor-control-and-oled-presence-protection/validation/`; source code and successful tests do not imply verified device support. Reducing brightness to zero is a requested monitor brightness setting; its physical effect and suitability for OLED protection must be evaluated for supported hardware.
+Both shells ship in 0.1.8. This document records the design and its implementation status. The repository now contains shared Rust policy and inference crates, a native macOS shell and a Windows 11 x64 shell (see the windows-version section below). Current evidence is recorded under `specs/archived/external-monitor-control-and-oled-presence-protection/validation/`; source code and successful tests do not imply verified device support. Reducing brightness to zero is a requested monitor brightness setting; its physical effect and suitability for OLED protection must be evaluated for supported hardware.
 
 ### Agreed requirements
 
@@ -64,7 +64,7 @@ Two valid missed checks confirm absence. The confirming check is taken after the
 
 ### Screensaver protection
 
-When screensaver protection is enabled and the screensaver becomes active, reduce external monitor brightness to its configurable target (default zero; see the 2026-10-21 section for the current levels: protection level 1–50, threshold 1–90). Apply the strongest active reduction and restore only after applicable protection reasons clear. Screensaver protection starts disabled; lock and display sleep are outside the initial trigger scope. The one exception is an opt-in lock after confirmed absence, added by [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md): it is implemented on macOS and Windows, and the owner marked its hardware checks as passed on 2026-10-31, with no values recorded. Lock is otherwise still not a trigger.
+When screensaver protection is enabled and the screensaver becomes active, reduce external monitor brightness to its configurable target (default zero; see the 2026-10-21 section for the current levels: protection level 1–50, threshold 1–90). Apply the strongest active reduction and restore only after applicable protection reasons clear. Screensaver protection starts disabled; lock and display sleep are outside the initial trigger scope. The one exception is an opt-in lock after confirmed absence, added by [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md): it is implemented on macOS and Windows, and the owner marked its hardware checks as passed on 2026-10-31, with no values recorded. The same opt-in absence path can also start the operating system's screensaver instead of locking, as [ADR 0054](adr/0054-screensaver-as-absence-action.md) records, and the presence brightness reduction stays applied under that screensaver. Lock is otherwise still not a trigger.
 
 ### Battery policy
 
@@ -249,7 +249,7 @@ The Windows version adds a second native shell over the same Rust policy core an
 - Efficiency (`EfficiencyController`, `Scheduler`): EcoQoS while idle, with a user-forced Efficiency mode left in place; see the architecture, Decision 11.
 - Provider selection (`InferenceHost`, `DeviceSelection`): the device is decided per stored preference (`auto`, `cpu` or a `gpu:<vendor>:<device>:<ordinal>` id), with one runtime for every session. Automatic picks the first integrated GPU without a failure marker (classified by DXCore `IsIntegrated` matched to DXGI by LUID), validated by a self-test against a CPU reference, and falls back to the CPU; see the section "Inference device selection" below.
 
-Status: Windows shipped in 0.1.5 and 0.1.7 and is covered by automated tests. Windows is no longer deferred, but its readiness is not established. Only the hardware checklist rows marked Pass are verified (see the README Status section). any accelerator energy benefit, clean-profile install, signed distribution and the remaining checklist rows are open, and the Windows App SDK runtime is redistributed under Microsoft Software License Terms.
+Status: Windows shipped in 0.1.5, 0.1.7 and 0.1.8 and is covered by automated tests. Windows is no longer deferred, but its readiness is not established. Only the hardware checklist rows marked Pass are verified (see the README Status section). any accelerator energy benefit, clean-profile install, signed distribution and the remaining checklist rows are open, and the Windows App SDK runtime is redistributed under Microsoft Software License Terms.
 
 **Architectural decisions**
 
@@ -559,3 +559,18 @@ Pending validation, not measured and not claimed: the dark-room detection rates 
 [ADR 0053](adr/0053-infrared-presence-detection-on-windows.md) records the decision: on Windows, presence is read from the paired infrared source with color as the fallback, and macOS keeps color-only detection because AVFoundation does not expose the infrared function of the owner's camera. The ADR is numbered 0053, because the design had reserved 0050 and the Windows layout ADR took that number. The archived specification, architecture, contracts, plan and validation records are in [specs/archived/infrared-presence-detection/](specs/archived/infrared-presence-detection/).
 
 The section above was written before this finalization. Its statements that the ADR and its amendments are still to be written no longer hold: the ADR is written, and the amendments and notes are recorded as stated above. The hardware results stay as recorded in the archived validation report, and none of the pending checks is claimed here.
+
+## screensaver-on-absence — 2026-12-21
+
+The absence response can now start the operating system's screensaver instead of locking the session. [ADR 0054](adr/0054-screensaver-as-absence-action.md) records the decision. The archived [specification](specs/archived/screensaver-on-absence/spec.md), [architecture](specs/archived/screensaver-on-absence/architecture.md), [contracts](specs/archived/screensaver-on-absence/contracts.md), [plan](specs/archived/screensaver-on-absence/plan.md) and [validation checklist](specs/archived/screensaver-on-absence/validation.md) are in `specs/archived/screensaver-on-absence/`.
+
+What changed in the architecture:
+
+- **Setting and snapshot.** The new setting `absence_action` (`"lock"`, the default, or `"screensaver"`) sits beside `lock_on_absence` and `lock_delay_s`, which keep their names. The snapshot `lock` block gains `action`, which is fixed for each request token. The stage names are unchanged, and `locked` now means that the absence action is in effect.
+- **Hold and release.** For the screensaver action, the core holds the camera while the screensaver it requested runs or while the session is inactive. It releases the hold when that screensaver ends with the session active. A screensaver started by the user or the operating system never enters the locked stage. The presence dim is not cleared under the hold.
+- **Dim gate.** Before a screensaver request, the core waits for the presence-dimmed displays to settle their brightness writes, for at most 10 s beyond the lock delay (`DIM_SETTLE_GRACE_MS`). The lock action keeps its previous rule.
+- **Start, confirm and end.** On macOS the shell opens `ScreenSaverEngine.app` with `NSWorkspace.openApplication`. It confirms the start through `com.apple.screensaver.didstart` or by polling `screenSaverIsRunning` for 3 s, and it ends the hold through `com.apple.screensaver.didstop`, a 1 s backstop poll (`ScreensaverBackstop`) and the unlock path. On Windows the shell posts `SC_SCREENSAVE` to the app's hidden window when a screensaver is configured, and otherwise launches the blank `scrnsave.scr /s`. It confirms the start with `CompositeScreensaverProbe`, polled every 250 ms within 3 s. The screensaver monitor reports the end: it polls every 2 s and polls at once when the owned process exits.
+- **Wait range.** The shared wait is 1 to 300 seconds, up from 1 to 60, with a default of 5. The range is enforced in the core, on both shells and in the Windows help text.
+- **Interface.** The change is additive JSON on the existing `update_settings`, snapshot and `lock_result` paths. `ABI_VERSION` stays 1.
+
+Status: implemented on macOS and Windows. The Phase 0 hardware checks, the macOS CI run and the hardware checklist are pending, and no hardware result is claimed here.

@@ -56,7 +56,7 @@ constexpr double kMinBrightnessMin = 1.0;
 constexpr double kMinBrightnessMax = 90.0;
 // Lock delay range in seconds, as the settings draft clamps it.
 constexpr double kLockDelayMin = 1.0;
-constexpr double kLockDelayMax = 60.0;
+constexpr double kLockDelayMax = 300.0;
 
 // One second in 100 ns ticks, the unit of TimeSpan.
 constexpr std::int64_t kOneSecondTicks = 10'000'000;
@@ -528,27 +528,53 @@ namespace winrt::TelaViva::implementation
         // Only while the page is shown; a rebuild before the page loads starts the refresh from Loaded.
         setKeepAwakeTimerRunning(keepAwakeOn && IsLoaded());
 
-        // Lock after confirmed absence: the switch, and the wait before the locking check. The wait is editable
-        // only while the switch is on, as the presence threshold is only editable while presence protection is on.
-        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("lock.title")));
+        // Absence: the switch, the action taken after a confirmed absence, and the wait before it. The action and the
+        // wait are editable only while the switch is on, as the presence threshold is only editable while presence protection is on.
+        RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("absence.title")));
         const bool lockOn = settings.lock_on_absence;
-        const winrt::hstring lockHeader = loc("lock.toggle");
+        const winrt::hstring lockHeader = loc("absence.toggle");
         xc::ToggleSwitch lockSwitch = makeSwitch(lockOn, lockHeader);
         lockSwitch.Toggled([this](auto const& sender, auto const&) {
             const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+            if (absenceActionBox_) {
+                absenceActionBox_.IsEnabled(enabled);
+            }
             if (lockDelayBox_) {
                 lockDelayBox_.IsEnabled(enabled);
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.lockOnAbsence = enabled; });
         });
-        const auto lockRow = telaviva::host::MakeSettingRow(L"lock", lockHeader, loc("lock.help"), lockSwitch);
+        const auto lockRow = telaviva::host::MakeSettingRow(L"lock", lockHeader, loc("absence.help"), lockSwitch);
+
+        // The action is lock (index 0) or screensaver (index 1), in the order of the items added below.
+        const winrt::hstring absenceActionHeader = loc("absence.action");
+        absenceActionBox_ = xc::ComboBox{};
+        xaml::Automation::AutomationProperties::SetName(absenceActionBox_, absenceActionHeader);
+        absenceActionBox_.SelectionChanged([this](auto const& sender, auto const&) {
+            if (suppress_ || !host_) {
+                return;
+            }
+            const int index = sender.as<xc::ComboBox>().SelectedIndex();
+            if (index < 0 || index > 1) {
+                return;
+            }
+            const std::string action = index == 1 ? "screensaver" : "lock";
+            edit([action](telaviva::SettingsDraft& draft) { draft.absenceAction = action; });
+        });
+        // suppress_ keeps the programmatic population and selection from submitting a change.
+        suppress_ = true;
+        absenceActionBox_.Items().Append(winrt::box_value(loc("absence.actionLock")));
+        absenceActionBox_.Items().Append(winrt::box_value(loc("absence.actionScreensaver")));
+        absenceActionBox_.SelectedIndex(settings.absence_action == "screensaver" ? 1 : 0);
+        suppress_ = false;
+        absenceActionBox_.IsEnabled(lockOn);
 
         auto lockDelay = telaviva::host::MakeNumberBox(kLockDelayMin, kLockDelayMax, settings.lock_delay_s, 1.0, L"s");
         lockDelayBox_ = lockDelay.box;
         lockDelayBox_.IsEnabled(lockOn);
-        xaml::Automation::AutomationProperties::SetName(lockDelayBox_, loc("lock.delay"));
+        xaml::Automation::AutomationProperties::SetName(lockDelayBox_, loc("absence.delay"));
         // The explanation is only a help text: the attached row shows the wait by its title alone.
-        xaml::Automation::AutomationProperties::SetHelpText(lockDelayBox_, loc("lock.delayHelp"));
+        xaml::Automation::AutomationProperties::SetHelpText(lockDelayBox_, loc("absence.delayHelp"));
         lockDelayBox_.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
             const double value = args.NewValue();
             // Not a number: the box keeps its last valid value and nothing is saved.
@@ -560,8 +586,9 @@ namespace winrt::TelaViva::implementation
             const double seconds = static_cast<double>(std::lround(std::clamp(value, kLockDelayMin, kLockDelayMax)));
             edit([seconds](telaviva::SettingsDraft& draft) { draft.lockDelayS = seconds; });
         });
-        const auto lockDelayRow = telaviva::host::MakeChildRow(loc("lock.delay"), winrt::hstring{}, lockDelay.element);
-        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(lockRow, { lockDelayRow }));
+        const auto absenceActionRow = telaviva::host::MakeChildRow(absenceActionHeader, winrt::hstring{}, absenceActionBox_);
+        const auto lockDelayRow = telaviva::host::MakeChildRow(loc("absence.delay"), winrt::hstring{}, lockDelay.element);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(lockRow, { absenceActionRow, lockDelayRow }));
 
         // Monitors in protection: one row per monitor and the Laptop screen, filled by buildMonitorRows.
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("protection.monitors.title")));
