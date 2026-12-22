@@ -4,7 +4,7 @@
 
 TelaViva OLED is a desktop application for macOS and Windows that controls the brightness and volume of external monitors through DDC. It adds configurable OLED-oriented brightness protections using webcam presence and screensaver state, with minimal computer resource usage as a central requirement.
 
-Both shells ship in 0.1.7. This document records the design and its implementation status. The repository now contains shared Rust policy and inference crates, a native macOS shell and a Windows 11 x64 shell (see the windows-version section below). Current evidence is recorded under `specs/archived/external-monitor-control-and-oled-presence-protection/validation/`; source code and successful tests do not imply verified device support. Reducing brightness to zero is a requested monitor brightness setting; its physical effect and suitability for OLED protection must be evaluated for supported hardware.
+Both shells ship in 0.1.8. This document records the design and its implementation status. The repository now contains shared Rust policy and inference crates, a native macOS shell and a Windows 11 x64 shell (see the windows-version section below). Current evidence is recorded under `specs/archived/external-monitor-control-and-oled-presence-protection/validation/`; source code and successful tests do not imply verified device support. Reducing brightness to zero is a requested monitor brightness setting; its physical effect and suitability for OLED protection must be evaluated for supported hardware.
 
 ### Agreed requirements
 
@@ -249,7 +249,7 @@ The Windows version adds a second native shell over the same Rust policy core an
 - Efficiency (`EfficiencyController`, `Scheduler`): EcoQoS while idle, with a user-forced Efficiency mode left in place; see the architecture, Decision 11.
 - Provider selection (`InferenceHost`, `DeviceSelection`): the device is decided per stored preference (`auto`, `cpu` or a `gpu:<vendor>:<device>:<ordinal>` id), with one runtime for every session. Automatic picks the first integrated GPU without a failure marker (classified by DXCore `IsIntegrated` matched to DXGI by LUID), validated by a self-test against a CPU reference, and falls back to the CPU; see the section "Inference device selection" below.
 
-Status: Windows shipped in 0.1.5 and 0.1.7 and is covered by automated tests. Windows is no longer deferred, but its readiness is not established. Only the hardware checklist rows marked Pass are verified (see the README Status section). any accelerator energy benefit, clean-profile install, signed distribution and the remaining checklist rows are open, and the Windows App SDK runtime is redistributed under Microsoft Software License Terms.
+Status: Windows shipped in 0.1.5, 0.1.7 and 0.1.8 and is covered by automated tests. Windows is no longer deferred, but its readiness is not established. Only the hardware checklist rows marked Pass are verified (see the README Status section). any accelerator energy benefit, clean-profile install, signed distribution and the remaining checklist rows are open, and the Windows App SDK runtime is redistributed under Microsoft Software License Terms.
 
 **Architectural decisions**
 

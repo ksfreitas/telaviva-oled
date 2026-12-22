@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-## 0.1.8 - 2026-12-21
+## 0.1.8 - 2026-12-22
 
 ### Added
 
-- Absence action: choose to show the screensaver instead of locking the screen after confirmed absence (macOS and Windows); the brightness stays reduced under the screensaver, the camera is suspended until it ends. On Windows the blank screensaver is used when none is configured. The macOS build or CI, the spike scripts and the hardware checks on both platforms are pending.
+- Absence action: choose to show the screensaver instead of locking the screen after confirmed absence (macOS and Windows); the brightness stays reduced under the screensaver, the camera is suspended until it ends. On Windows the blank screensaver is used when none is configured. The macOS CI passes, and the Windows build passes its tests (`scripts/build-windows.ps1`, 1082 tests). The owner reported on 2026-12-22 that the Windows part is ready for this release; no values were recorded, and the hardware checks were not run by the assistant. The spike scripts and the hardware checklist for this feature are not run (see ADR 0054).
 
 ### Changed
 

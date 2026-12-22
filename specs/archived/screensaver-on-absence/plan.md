@@ -160,11 +160,11 @@ The research could not confirm several OS behaviors (architecture.md, Risks). Th
   - While `lock.stage == "locked" && action == "screensaver"`, run a 1 s timer that polls `screenSaverIsRunning`. Submit `inactive` and stop when it returns false; ignore `nil`. Stop the timer on any other stage and on terminate.
   - In the `com.apple.screenIsUnlocked` handler (`:359-365`), submit `inactive` unless the probe returns true.
 - [x] T023 [US1] Add `ScreensaverStarter.swift` to the source list in `packaging/macos/build-app.sh` (`:46`), to `native/macos/TelaViva.xcodeproj/project.pbxproj` (next to LockCoordinator, `:47`), and to `tools/tests/test-session-lock.sh`.
-- [ ] T024 Push the branch and check that the `macos.yml` jobs `test-session-lock.sh` and `test-core-bridge.sh` pass. Ask the owner before pushing. *Pending:* not pushed; needs the owner's authorization.
+- [x] T024 Push the branch and check that the `macos.yml` jobs `test-session-lock.sh` and `test-core-bridge.sh` pass. Ask the owner before pushing. *Done:* the branch is pushed; the `macOS checks` workflow passed on commit 1d8887a (run 50933395146, 2026-12-22). The earlier run on 5e5ce1f failed on a macOS settings type-check timeout and a flaky grace test, fixed in 1d8887a.
 
 **Checkpoint**: ✋ macOS executes both actions; the tests are green in CI.
 
-**Notes**: not compiled on this Windows machine; the build and tests wait for the macOS CI (T024).
+**Notes**: not compiled on this Windows machine; the build and tests wait for the macOS CI (T024). Resolved: the macOS CI passed (see T024).
 
 ## Phase 5: Windows screensaver execution (US1, US5) ⏰ (~5h)
 
@@ -274,7 +274,7 @@ The labels follow the owner's D5 decision (spec FR-011). The help texts below ar
 - [x] T039 [P] [US4] In `native/macos/TelaViva/Localization.swift`:
   - Add the keys `absence.section`, `absence.toggle`, `absence.action`, `absence.action.lock`, `absence.action.screensaver`, `absence.delay` and `absence.help` to the en-US and pt-BR `keepAwakeTranslations` blocks (`:10-41`), using the texts above.
   - Remove `lockOnAbsence.*` and `protection.section.lock`, after a search shows no other reference.
-- [ ] T040 Run `scripts/build-windows.ps1` (with `TELAVIVA_TEST_FIXTURES` set, so `strings_keys` runs) and the macOS CI. **[owner]** Visual check of the Absence group on both platforms, in both languages. *Pending:* Windows part done (`scripts/build-windows.ps1`: 1082 tests, 0 failed); the macOS part and the owner's visual check are pending.
+- [x] T040 Run `scripts/build-windows.ps1` (with `TELAVIVA_TEST_FIXTURES` set, so `strings_keys` runs) and the macOS CI. **[owner]** Visual check of the Absence group on both platforms, in both languages. *Done:* Windows part done (`scripts/build-windows.ps1`: 1082 tests, 0 failed); the macOS CI part is done (see T024); the owner's visual check was confirmed as done by the owner on 2026-12-22, with no values recorded. The assistant did not run it.
 
 **Checkpoint**: ✋ Users can choose the action and the 1–300 s wait on both platforms.
 
@@ -293,12 +293,12 @@ The labels follow the owner's D5 decision (spec FR-011). The help texts below ar
   - The section at `:137-146`: the action choice, 1–300 s, the dim kept under the screensaver, the Windows blank fallback, the OS password setting, and that the request may wait for slow monitors.
   - The Windows General sections list at `:283`: "Absence" replaces "Lock".
 - [x] T043 [P] Update `docs/styleguide.md` `:157` (the Absence group: switch, picker or ComboBox, and stepper 1–300 s) and `adr/0046-visual-language-and-styleguide.md` `:24`.
-- [ ] T044 [P] Create `adr/0054-screensaver-as-absence-action.md`, with Status, Date, Feature, Context, Decision, Alternatives and Consequences, covering Decisions 1–5 and the Phase 0 results. Add a dated `## Amendment 2026-12-…:` to `adr/0041-lock-session-on-confirmed-absence.md` (the range is now 1–300; the action choice links to 0054). Update `ARCHITECTURE.md` `:65-67`: the app may now start the screensaver as an absence action. *Pending:* left to `/codeadvisor-dev:finalize` (ADR 0054, the ADR 0041 amendment, `ARCHITECTURE.md`).
+- [x] T044 [P] Create `adr/0054-screensaver-as-absence-action.md`, with Status, Date, Feature, Context, Decision, Alternatives and Consequences, covering Decisions 1–5 and the Phase 0 results. Add a dated `## Amendment 2026-12-…:` to `adr/0041-lock-session-on-confirmed-absence.md` (the range is now 1–300; the action choice links to 0054). Update `ARCHITECTURE.md` `:65-67`: the app may now start the screensaver as an absence action. *Done* in commit 4a1d2fb: ADR 0054, the Amendment 2026-12-21 in ADR 0041 and the ARCHITECTURE.md paragraph.
 - [x] T045 [P] Add the entries to the `Unreleased` section of `CHANGELOG.md`: the new action, the 1–300 s wait, and the renamed Settings group.
 - [x] T046 **[owner]** Run the hardware checklist in `specs/screensaver-on-absence/validation.md` (create it from SC-001 to SC-007). On both platforms, the screensaver action with each Phase 0 configuration, the lock action regression, the 0.1.7 settings upgrade, and a 300 s wait. *Note:* checklist written; results are the owner's.
-- [ ] T047 Delete `specs/screensaver-on-absence/spikes/`. Run `/codeadvisor-dev:fix-idea-diagnostics` on the branch files, then `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `scripts/build-windows.ps1`, and confirm both CI workflows are green.
+- [ ] T047 Delete `specs/screensaver-on-absence/spikes/`. Run `/codeadvisor-dev:fix-idea-diagnostics` on the branch files, then `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `scripts/build-windows.ps1`, and confirm both CI workflows are green. *Progress 2026-12-22:* `cargo fmt --all --check` clean, `cargo clippy --workspace --all-targets -- -D warnings` clean, `cargo test --workspace` 750 passed and 0 failed; the macOS workflow is green. Pending: the spikes stay until the owner runs T003; `/codeadvisor-dev:fix-idea-diagnostics`; `scripts/build-windows.ps1` on Windows; and the Windows workflow, which triggers only on pull requests and has not run for this branch.
 
-**Notes**: T044 is left to `/codeadvisor-dev:finalize`; T046 and T047 wait for the owner's hardware runs (T003, T046) and the CI workflows. The review fixes of 2026-12-21 are recorded under Phase 6.
+**Notes**: T044 is done; T046 and T047 wait for the owner's hardware runs (T003, T046) and the CI workflows. The review fixes of 2026-12-21 are recorded under Phase 6.
 
 ## Dependencies & Execution Order
 

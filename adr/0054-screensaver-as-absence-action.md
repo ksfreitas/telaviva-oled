@@ -1,6 +1,6 @@
 # ADR 0054: Screensaver as an alternative absence action
 
-- Status: Accepted; implemented on macOS and Windows; hardware checks pending (see specs/archived/screensaver-on-absence/validation.md)
+- Status: Accepted; implemented on macOS and Windows; released in 0.1.8; the owner reported on 2026-12-22 that the Windows part is ready, with no values recorded; the hardware checklist rows are not filled in (see specs/archived/screensaver-on-absence/validation.md)
 - Date: 2026-12-21
 - Feature: [Screensaver as an alternative absence action](../specs/archived/screensaver-on-absence/spec.md)
 
@@ -54,6 +54,6 @@ Before this change the core and both shells only observed the screensaver. The c
 - The shells run the confirmation poll and the backstop timer, but they submit only observations. The stage logic stays in the core, as [ADR 0041](0041-lock-session-on-confirmed-absence.md) requires.
 - Older builds reject the new key. `Settings` uses `deny_unknown_fields`, so a downgrade to 0.1.7 or earlier resets `settings.json`. This hazard is already documented.
 - Open items:
-  - The Phase 0 hardware checks (plan tasks T003 and T004) are pending, and the hardware checklist in [validation.md](../specs/archived/screensaver-on-absence/validation.md) has not been run. The macOS CI run is also pending.
+  - The Phase 0 hardware checks (plan tasks T003 and T004) are pending, and the hardware checklist in [validation.md](../specs/archived/screensaver-on-absence/validation.md) has not been run. The macOS CI run passed on 2026-12-22 (`macOS checks`, commit 1d8887a). The owner reported on 2026-12-22 that the Windows part is ready for release 0.1.8; the assistant did not run the hardware checks.
   - The target window for `SC_SCREENSAVE` (the app's hidden window, with the desktop window as the fallback) is to be confirmed on hardware. The switch is in `Win32ScreensaverOs::postScreensaveCommand`.
   - The new pt-BR strings use "proteção de tela" for the screensaver, while older pt-BR strings use "protetor de tela". The owner decides which term the app uses.
