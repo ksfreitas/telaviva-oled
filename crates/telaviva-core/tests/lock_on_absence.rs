@@ -1048,11 +1048,14 @@ fn screensaver_request_is_held_until_delay_plus_ten_seconds() {
         json!({"absence_action": "screensaver", "lock_delay_s": 1}),
     );
     // Arms at 2_000. The dim write is never answered, so only the grace ends the wait.
+    // The exact boundary (delay + DIM_SETTLE_GRACE_MS, 13_000 here) is pinned by the pure unit
+    // test in lock.rs. This test only checks that the wait is bounded, with 500 ms margins on each
+    // side, because the suite runs on real timestamps and real time elapsed shifts the offsets.
     arm(&mut core);
-    let s = presence_sample(&mut core, "absent", 12_999);
+    let s = presence_sample(&mut core, "absent", 12_500);
     assert_eq!(s["lock"]["stage"], "armed");
     assert_eq!(s["lock"]["requested"], false);
-    let s = presence_sample(&mut core, "absent", 13_000);
+    let s = presence_sample(&mut core, "absent", 13_500);
     assert_eq!(s["lock"]["stage"], "requested");
     assert_eq!(s["lock"]["token"], 1);
 }

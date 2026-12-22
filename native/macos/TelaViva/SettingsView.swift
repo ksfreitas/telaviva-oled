@@ -123,7 +123,8 @@ struct SettingsView: View {
         .onChange(of: core.snapshot.monitoredDisplay.id) { _, _ in syncPresenceMinBrightness() }
     }
 
-    private var settingUpdates: some View {
+    /// The update chain is split in two to keep the Swift type checker fast; settingUpdates adds the rest.
+    private var settingUpdatesCore: some View {
         settingsLifecycle
         .onChange(of: locale) { _, _ in save() }
         .onChange(of: presence) { _, _ in save() }
@@ -133,6 +134,10 @@ struct SettingsView: View {
         .onChange(of: alwaysOnCamera) { _, _ in save() }
         .onChange(of: screensaver) { _, _ in save() }
         .onChange(of: keepAwakeWithPresence) { _, _ in save() }
+    }
+
+    private var settingUpdates: some View {
+        settingUpdatesCore
         .onChange(of: lockOnAbsence) { _, _ in save() }
         .onChange(of: lockDelay) { _, _ in save() }
         .onChange(of: absenceAction) { _, _ in save() }
