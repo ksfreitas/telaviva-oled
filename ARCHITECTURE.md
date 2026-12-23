@@ -574,3 +574,15 @@ What changed in the architecture:
 - **Interface.** The change is additive JSON on the existing `update_settings`, snapshot and `lock_result` paths. `ABI_VERSION` stays 1.
 
 Status: implemented on macOS and Windows. The Phase 0 hardware checks, the macOS CI run and the hardware checklist are pending, and no hardware result is claimed here.
+
+## detection-sensitivity-and-settings-parity — 2026-12-23
+
+The minimum face confidence is a user setting, and both shells have the same Settings structure. [ADR 0055](adr/0055-user-adjustable-face-confidence.md) and [ADR 0056](adr/0056-common-settings-structure.md) record the decisions. The specification, architecture, contracts and plan are in [specs/detection-sensitivity-and-settings-parity/](specs/detection-sensitivity-and-settings-parity/).
+
+What changed in the architecture:
+
+- **Detection.** The core owns `face_confidence_percent` (30 to 90, default 50). Each shell passes it to `tv_inference_detect_bgra_scored`, or on Windows infrared frames `tv_inference_detect_gray8_scored`, and reports the returned score with the observation. The snapshot carries it as `camera.face_confidence`. This replaces the fixed 0.50 threshold of the camera path; the device self-test keeps it.
+- **Settings.** Six pages in the same order on both platforms: General, Protection, Keyboard, Automatic brightness, Advanced, About. Windows gained the Protection page, and its camera rows moved to Advanced. Shared page helpers are in `native/windows/TelaViva/Host/SettingsPageSupport.{h,cpp}`.
+- **Parity check.** `crates/telaviva-core/tests/ui_parity.rs` compares the page order and the shared texts of the two shells.
+
+Status: implemented on macOS and Windows. The hardware check with the owner's camera is pending, and no hardware result is claimed here.

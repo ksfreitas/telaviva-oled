@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- A minimum face confidence slider in Settings > Advanced, from 30 % to 90 % in steps of 5 (default 50 %), with a button that restores the default and the score of the last check (macOS and Windows). Raise it when the app sees someone who is not there, such as an object taken for a face. See ADR 0055.
+- macOS: a right-click (or Control-click) menu on the menu bar icon with Settings, About and Quit; the reason under a monitor's name in the popup when its controls cannot be used; a camera problem notice in the popup; and a button that opens the camera privacy settings.
+
+### Changed
+
+- Settings has the same six pages on both platforms. On Windows the protection settings moved from General to a new **Protection** page, and the camera picker, status and infrared switch moved to **Advanced**. No setting changes value. See ADR 0056.
+- The Settings window opens at 1100 x 800 on both and cannot be smaller than 760 x 560 (was 900 x 720 on macOS, and a 640 x 480 minimum on Windows).
+- macOS: the three presence values are number fields instead of sliders, and the About page lists Project and Licenses as separate sections.
+- Windows: the popup lists the built-in screen first, and the absence action can be turned on only while presence protection is on.
+- Texts that exist on both platforms are now the same.
+- Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `face_confidence_percent`, as it already does for earlier additive settings. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
+
 ## 0.1.8 - 2026-12-22
 
 ### Added

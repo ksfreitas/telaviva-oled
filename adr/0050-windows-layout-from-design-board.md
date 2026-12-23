@@ -18,6 +18,10 @@
 - The on-screen indicator uses a 4 DIP gap, a 32 DIP value column with the bare number, fixed row heights, and a window subclass that removes the dialog frame, so the 1 px DWM border is its only frame.
 - Not applied: the brightness indicator and its Keyboard switch ([ADR 0049](0049-on-screen-indicator.md)); the board's fixed slider accent, which the system accent replaces; the board's third-party text, which lists only the components that ship (ONNX Runtime and RetinaFace). The automatic update check switch stays on About ([ADR 0048](0048-automatic-update-check.md)), which the board predates.
 
+## Amendment 2026-12-23: minimum 760 by 560
+
+[ADR 0056](0056-common-settings-structure.md) gives both platforms the same window minimum, 760 by 560. This supersedes the 640 by 480 minimum above; the rest of this record stands.
+
 ## Alternatives Considered
 - Segoe Fluent Icons glyphs. Used first, then replaced: they differ from the board's icon set.
 - InfoBar for the About note and the low-light banner. Rejected: it cannot match the board's anatomy.

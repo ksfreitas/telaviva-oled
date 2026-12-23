@@ -21,6 +21,10 @@
 - **Scene.** The `Settings` scene uses `.windowResizability(.contentMinSize)` in place of the `.contentSize` of ADR 0037.
 - **One source of truth.** The default size, the minimum size and the style mask stay in `SettingsWindowLayout` (`native/macos/TelaViva/SettingsWindowLayout.swift`). A page whose content does not fit scrolls inside the window, as before.
 
+## Amendment 2026-12-23: default size 1100 by 800
+
+[ADR 0056](0056-common-settings-structure.md) gives both platforms the same window: 1100 by 800 by default and 760 by 560 minimum. On macOS both are limited to the usable area of the screen. This supersedes the 900 by 720 default above; the rest of this record stands.
+
 ## Alternatives Considered
 
 - **Keep the fixed size of ADR 0037.** Rejected by the owner on 2026-12-08.

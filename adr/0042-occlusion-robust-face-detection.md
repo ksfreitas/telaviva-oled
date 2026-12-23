@@ -58,4 +58,8 @@ Windows (2026-12-08): the Windows shell loads `face_detection_retinaface_mb025.o
 
 Windows also passes near-infrared frames to the same RetinaFace model, through `tv_inference_detect_gray8`, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) records. A usable single-channel frame has its gray value replicated into the three color planes, and it uses the same 0.50 threshold and NMS step. The dark-room rates on near-infrared frames are not measured yet (SC-001 and SC-002 are pending), and the occlusion results above do not cover infrared frames.
 
+## Amendment 2026-12-23: the threshold is a user setting
+
+[ADR 0055](0055-user-adjustable-face-confidence.md) makes the minimum confidence a user setting, from 30 % to 90 %, with 50 % as the default. This supersedes "The threshold is not a user setting" and "The C ABI does not change": two functions that take the minimum were added, and the existing ones keep 0.50. The model, the known-model table and the measurements above do not change, and the measurements apply to the default only.
+
 Implementation details and validation evidence remain in [architecture.md](../specs/archived/masked-face-detection-and-lock-on-absence/architecture.md), [contracts.md](../specs/archived/masked-face-detection-and-lock-on-absence/contracts.md) and [validation/model-decision.md](../specs/archived/masked-face-detection-and-lock-on-absence/validation/model-decision.md).

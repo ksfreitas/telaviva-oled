@@ -56,6 +56,10 @@ On macOS, AVFoundation lists only the RGB function of that camera, although the 
 - The resource cost is not measured yet (SC-004). The design keeps one camera session at a time and reuses the loaded model.
 - Hardware checks still pending: Windows Hello sign-in and video calls while infrared runs (SC-005), the dark-room hand check, the Settings and flyout check in en-US and pt-BR, and the face classes of SC-003.
 
+## Amendment 2026-12-23: the user's minimum applies to infrared
+
+[ADR 0055](0055-user-adjustable-face-confidence.md) makes the minimum face confidence a user setting. Infrared frames are passed to `tv_inference_detect_gray8_scored` with the same value as color frames, so "the same 0.50 threshold" above now means the default. The preprocessing, the usability bounds and the NMS step do not change. No dark-room rate is measured at any value.
+
 ## Non-Obvious Constraints
 
 - Shared read-only mode is the only mode the app uses for the infrared source. Exclusive control would take the device from Windows Hello and video calls.

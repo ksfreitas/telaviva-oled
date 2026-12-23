@@ -324,6 +324,19 @@ The header adds the status constant `TV_INFERENCE_UNUSABLE` with the value `4`. 
 
 The usability check runs on the same roughly 64 by 64 sampling grid as the existing luma measurement. Both bounds are provisional until the dark-room validation. A usable frame goes to the same model session and the same letterbox and RetinaFace preprocessing, with the gray value replicated into B, G and R. The preprocessing contract is therefore that, for a usable frame, the result equals `tv_inference_detect_bgra` on the same frame with the gray value replicated into B, G and R. If the dark-room validation requires percentile stretching instead, this section is updated. `out_result->status` mirrors the return value. The change is additive: no inference ABI version constant is added, and `tv_inference_detect_bgra` and `tv_inference_assess_light_bgra` do not change.
 
+`tv_inference_detect_bgra_scored` and `tv_inference_detect_gray8_scored` take the same arguments as the two functions above, plus the minimum face confidence:
+
+```c
+int32_t tv_inference_detect_bgra_scored(TvInferenceHandle *handle, const uint8_t *bytes, size_t len,
+                                        uint32_t width, uint32_t height, size_t stride,
+                                        float min_confidence, TvInferenceResult *out_result);
+int32_t tv_inference_detect_gray8_scored(TvInferenceHandle *handle, const uint8_t *bytes, size_t len,
+                                         uint32_t width, uint32_t height, size_t stride,
+                                         float min_confidence, TvInferenceResult *out_result);
+```
+
+`min_confidence` is a fraction from `0.05` to `1`; a value outside that range, or not finite, returns `TV_INFERENCE_INVALID_ARGUMENT`. The status is present when the best score is at or above the minimum. `out_result->confidence` is that best score even when the status is absent, and `0` when no score reaches `0.05` or the model did not run. The other statuses and errors are those of the functions above, which do not change and keep the model threshold of 0.50. The shells use the scored functions for camera frames ([ADR 0055](adr/0055-user-adjustable-face-confidence.md)), and the device self-test keeps the unscored ones.
+
 Hardware camera behavior, DDC writes/restoration, and any accelerator energy benefit are not established by these interfaces or their source-level tests. NPU providers are not implemented.
 
 ## External monitor hardware keys
@@ -642,3 +655,24 @@ Windows only. The decision is recorded in [ADR 0053](adr/0053-infrared-presence-
 | `tv_inference_detect_gray8` and `TV_INFERENCE_UNUSABLE` (`4`) | Inference C ABI export and status | Windows shell | Face detection on a top-down 8-bit single-channel frame. A dark or saturated frame returns `TV_INFERENCE_UNUSABLE`. |
 
 The additions are additive: `TV_CORE_ABI_VERSION` stays `1`, the settings schema stays `1`, and the inference ABI gets no version constant. The macOS shell never reports an infrared capability, so its `camera.sensor` stays `color`. The pairing of an infrared source with the selected camera is internal to the Windows shell and is not a public interface. These interfaces do not establish dark-room detection or Windows Hello coexistence, which are pending hardware checks.
+
+## face-confidence
+
+Both platforms. The decision is recorded in [ADR 0055](adr/0055-user-adjustable-face-confidence.md).
+
+| Interface | Kind | Consumer | Purpose |
+|---|---|---|---|
+| `face_confidence_percent` | Number setting, schema 1, default `50`, from `30` to `90` | Both shells | The minimum face confidence, passed to the detector on every frame. |
+| `presence_observation.confidence` | Optional number from `0` to `1` | Both shells | The best score of the frame. |
+| `camera.face_confidence` | Snapshot field, number or `null` | Settings UI | The score of the last accepted `present` or `absent` observation. |
+| `tv_inference_detect_bgra_scored`, `tv_inference_detect_gray8_scored` | Inference C ABI exports | Both shells (gray8 on Windows) | Detection with a minimum, returning the best score (see [Local inference C ABI](#local-inference-c-abi)). |
+
+`update_settings` rejects a value outside the range with `face confidence out of range`. On load, a missing value is read as `50` and a stored value outside the range is clamped. A change applies from the next frame and does not restart the camera.
+
+`confidence` is accepted only with `status` `present` or `absent`. A `null`, a string, a number outside `0` to `1`, or the key with any other status is rejected, including on a stale observation. An observation without it sets `camera.face_confidence` to `null`. The field is also `null` whenever `presence` is not `present` or `absent`. The core keeps only the last value, in memory, and writes it to no file or log.
+
+```json
+{"type":"presence_observation","status":"absent","captured_at_ms":1765300000000,"camera_generation":7,"confidence":0.56}
+```
+
+Both additions are additive: `TV_CORE_ABI_VERSION` stays `1` and settings schema stays `1`. An older build that rejects unknown fields treats a `settings.json` that contains `face_confidence_percent` as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults.
