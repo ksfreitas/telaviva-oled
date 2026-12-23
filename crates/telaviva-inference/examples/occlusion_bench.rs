@@ -23,7 +23,8 @@ use telaviva_inference::{
     TvInferenceHandle,
 };
 
-/// Production detection threshold; the baseline model is judged at this threshold.
+/// Threshold YuNet ran at in production; the baseline model is judged at this value. Production now uses
+/// RetinaFace with a minimum the user sets (ADR 0055).
 const PRODUCTION_THRESHOLD: f32 = 0.80;
 /// Untimed detect calls before the latency measurement.
 const WARM_UP_CALLS: usize = 5;
