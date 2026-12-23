@@ -167,7 +167,10 @@ struct SettingsView: View {
                     Text(AppText.string("english", locale: locale)).tag("en-US")
                     Text(AppText.string("portuguese", locale: locale)).tag("pt-BR")
                 }
-                Toggle(AppText.string("launch", locale: locale), isOn: $login)
+                Toggle(isOn: $login) {
+                    Text(AppText.string("launch", locale: locale))
+                    Text(AppText.string("launchHelp", locale: locale))
+                }
                     .onChange(of: login) { oldValue, enabled in
                         guard didLoad else { return }
                         let storedValue = core.snapshot.settings?.launch_at_login ?? oldValue
@@ -205,7 +208,10 @@ struct SettingsView: View {
                     Text(AppText.string("presenceHelp", locale: locale))
                 }
                 .help(AppText.string("presenceHelp", locale: locale))
-                Toggle(AppText.string("saver", locale: locale), isOn: $screensaver)
+                Toggle(isOn: $screensaver) {
+                    Text(AppText.string("saver", locale: locale))
+                    Text(AppText.string("saverHelp", locale: locale))
+                }
             } header: {
                 Text(AppText.string("protection.section.oled", locale: locale))
             }
@@ -230,10 +236,12 @@ struct SettingsView: View {
                 }
                 Text(AppText.string("monitored.help", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle(AppText.string("battery", locale: locale), isOn: $battery)
-                StepperRow(title: AppText.string("check", locale: locale), value: $presentInterval, range: 5...300, unit: "s")
-                DecimalStepperRow(title: AppText.string("return", locale: locale), value: $returnInterval,
-                                  range: 0.25...5, step: 0.25, decimals: 2, unit: "s")
+                Toggle(isOn: $battery) {
+                    Text(AppText.string("battery", locale: locale))
+                    Text(AppText.string("batteryHelp", locale: locale))
+                }
+                checkIntervalRow
+                returnIntervalRow
             } header: {
                 Text(AppText.string("protection.section.presence", locale: locale))
             } footer: {
@@ -285,10 +293,13 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(connectedMonitors) { monitor in
-                    Toggle(monitor.name, isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { monitor.protected ?? true },
                         set: { setMonitorProtection(monitor.id, enabled: $0) }
-                    ))
+                    )) {
+                        Text(monitor.name)
+                        Text(AppText.string("protection.monitor.subtitle", locale: locale))
+                    }
                 }
                 if let builtIn, showsBuiltInProtection {
                     Toggle(AppText.string("builtin.name", locale: locale), isOn: Binding(
@@ -317,6 +328,26 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// The check interval with its caption under the stepper. Its own property keeps the Protection tab within the type
+    /// checker's limits.
+    private var checkIntervalRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            StepperRow(title: AppText.string("check", locale: locale), value: $presentInterval, range: 5...300, unit: "s")
+            Text(AppText.string("checkHelp", locale: locale))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The return interval with its caption under the field. The field shows the decimal separator of the app's language.
+    private var returnIntervalRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            DecimalStepperRow(title: AppText.string("return", locale: locale), value: $returnInterval,
+                              range: 0.25...5, step: 0.25, decimals: 2, unit: "s", locale: locale)
+            Text(AppText.string("returnHelp", locale: locale))
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     /// Advanced tab: the camera (which one, its state, keeping it on between checks), then the CoreML compute-unit

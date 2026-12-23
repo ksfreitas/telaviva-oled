@@ -14,6 +14,19 @@ enum FaceConfidence {
         Float(percent / 100)
     }
 
+    /// The detector's minimum for a setting that may be absent. A nil setting uses the default, the value the core
+    /// emits when no percentage is stored.
+    static func minimum(percent: Double?) -> Float {
+        fraction(percent: percent ?? defaultPercent)
+    }
+
+    /// The confidence to attach to a presence observation. Only present and absent carry it, the only statuses
+    /// the core accepts it with; any other status, or a missing reading, sends none.
+    static func observationConfidence(status: String, confidence: Float?) -> Float? {
+        guard status == "present" || status == "absent" else { return nil }
+        return confidence
+    }
+
     /// Whole percentage shown in Settings, rounded down; nil when there is no reading.
     static func readingPercent(_ confidence: Double?) -> Int? {
         guard let value = confidence else { return nil }

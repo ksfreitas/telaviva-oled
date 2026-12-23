@@ -85,7 +85,7 @@ struct StepperRow: View {
 
 /// A bounded decimal number shown as a number field, a stepper and a unit, for values such as seconds in quarter steps.
 /// The stored value is always a number inside `range`, rounded to `decimals` places. The field reads a comma or a point
-/// as the separator and shows the number without trailing zeros.
+/// as the separator and shows the number without trailing zeros, with the separator of the app's language.
 struct DecimalStepperRow: View {
     let title: String
     let value: Binding<Double>
@@ -93,20 +93,25 @@ struct DecimalStepperRow: View {
     let step: Double
     let decimals: Int
     let unit: String
+    /// The app's locale setting ("pt-BR", "en-US" or "auto"); it picks the separator the number is shown with.
+    let locale: String
 
     /// The text in the number field, kept in step with the stored value.
     @State private var draft: String
     @FocusState private var isFieldFocused: Bool
 
-    init(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, decimals: Int, unit: String) {
+    init(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, decimals: Int, unit: String,
+         locale: String) {
         self.title = title
         self.value = value
         self.range = range
         self.step = step
         self.decimals = decimals
         self.unit = unit
+        self.locale = locale
         let initial = StepperValue.clampDecimal(value.wrappedValue, range: range, decimals: decimals)
-        _draft = State(initialValue: StepperValue.formatDecimal(initial, decimals: decimals))
+        _draft = State(initialValue: StepperValue.formatDecimal(initial, decimals: decimals,
+                                                                locale: decimalFormatLocale(locale)))
     }
 
     /// The stored value as a number inside the range, rounded to the field's decimals.
@@ -137,7 +142,7 @@ struct DecimalStepperRow: View {
                 Stepper("", value: stepperBinding, in: range, step: step)
                     .labelsHidden()
                     .accessibilityLabel(title)
-                    .accessibilityValue("\(StepperValue.formatDecimal(current, decimals: decimals)) \(unit)")
+                    .accessibilityValue("\(StepperValue.formatDecimal(current, decimals: decimals, locale: decimalFormatLocale(locale))) \(unit)")
                 Text(unit)
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
@@ -151,7 +156,7 @@ struct DecimalStepperRow: View {
         .onChange(of: current) { _, next in
             // A draft that already means `next` keeps the typed spelling, such as "1,50"; any other draft is replaced.
             if StepperValue.liveDecimalValue(draft, range: range, decimals: decimals) != next {
-                draft = StepperValue.formatDecimal(next, decimals: decimals)
+                draft = StepperValue.formatDecimal(next, decimals: decimals, locale: decimalFormatLocale(locale))
             }
         }
         .onChange(of: draft) { _, text in
@@ -169,6 +174,11 @@ struct DecimalStepperRow: View {
         if next != value.wrappedValue {
             value.wrappedValue = next
         }
-        draft = StepperValue.formatDecimal(next, decimals: decimals)
+        draft = StepperValue.formatDecimal(next, decimals: decimals, locale: decimalFormatLocale(locale))
     }
+}
+
+/// The locale the decimal fields format with: the app's resolved language, so pt-BR shows "1,5" and en-US shows "1.5".
+private func decimalFormatLocale(_ setting: String) -> Locale {
+    Locale(identifier: AppText.resolvedLanguage(setting))
 }

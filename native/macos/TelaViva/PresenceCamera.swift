@@ -81,8 +81,8 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var deviceObservers: [NSObjectProtocol] = []
     /// Last lid state from `setLidClosed`. Camera queue only.
     private var lidClosed = false
-    /// Minimum detector confidence for a face, as a fraction. Camera queue only; 0.5 is the core's default until the first snapshot.
-    private var minConfidence: Float = 0.5
+    /// Minimum detector confidence for a face, as a fraction. Camera queue only; the default setting is the core's default until the first snapshot.
+    private var minConfidence: Float = FaceConfidence.minimum(percent: nil)
 
     /// The effective selection history; a legacy selection without a history counts as a one-entry history.
     private var selectionHistory: [String] {
@@ -161,7 +161,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // the legacy ID is the key, which matches the one-entry history it implies.
         let nextCameraKey = nextCameraHistory.isEmpty ? nextCameraID : nextCameraHistory.joined(separator: "\n")
         let nextAlwaysOn = snapshot.settings?.always_on_camera ?? true
-        let nextMinConfidence = FaceConfidence.fraction(percent: snapshot.settings?.face_confidence_percent ?? FaceConfidence.defaultPercent)
+        let nextMinConfidence = FaceConfidence.minimum(percent: snapshot.settings?.face_confidence_percent)
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
             if let revision = snapshot.revision {
@@ -656,8 +656,8 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var observation: [String: Any] = ["type": "presence_observation", "status": status,
                                           "captured_at_ms": timestamp, "camera_generation": sampleGeneration,
                                           "camera_status": cameraStatus]
-        if let confidence, status == "present" || status == "absent" {
-            observation["confidence"] = Double(confidence)
+        if let reported = FaceConfidence.observationConfidence(status: status, confidence: confidence) {
+            observation["confidence"] = Double(reported)
         }
         core?.submit(observation)
     }

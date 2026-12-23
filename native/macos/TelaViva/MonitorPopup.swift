@@ -32,8 +32,8 @@ struct MonitorPopup: View {
             Divider()
             cameraProblemNotice
             if AppText.cameraInLowLight(core.snapshot) {
-                LowLightBanner(title: AppText.string("popup.lowLight.title", locale: core.snapshot.settings?.locale),
-                               text: AppText.string("popup.lowLight.text", locale: core.snapshot.settings?.locale))
+                PopupNoticeBanner(title: AppText.string("popup.lowLight.title", locale: core.snapshot.settings?.locale),
+                                  text: AppText.string("popup.lowLight.text", locale: core.snapshot.settings?.locale))
             }
             if showsBuiltIn || !monitors.isEmpty {
                 ScrollView {
@@ -125,27 +125,9 @@ struct MonitorPopup: View {
     /// button to the Camera privacy settings. The header keeps its own status line.
     @ViewBuilder private var cameraProblemNotice: some View {
         if let status = cameraProblemStatus {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.orange)
-                        .accessibilityHidden(true)
-                    Text(cameraStatus)
-                        .font(.system(size: 13, weight: .semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                if status == "permission" {
-                    Button(AppText.string("cameraPrivacyLink", locale: core.snapshot.settings?.locale)) {
-                        _ = NSWorkspace.shared.open(MonitorPopup.cameraPrivacyURL)
-                    }
-                    .controlSize(.small)
-                }
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Color.orange.opacity(0.14)))
+            PopupNoticeBanner(title: cameraStatus,
+                              buttonTitle: status == "permission" ? AppText.string("cameraPrivacyLink", locale: core.snapshot.settings?.locale) : nil,
+                              buttonAction: { _ = NSWorkspace.shared.open(MonitorPopup.cameraPrivacyURL) })
         }
     }
 
@@ -356,30 +338,46 @@ extension View {
     }
 }
 
-/// The low-light notice shown under the header while the camera reports low light: an orange warning icon,
-/// a short title and an explanation. It is one accessibility element, so VoiceOver reads it as a single message.
-private struct LowLightBanner: View {
+/// The notice under the header for a camera problem or low light: an orange warning icon, a title, an optional text and
+/// an optional button. The title and text are one accessibility element, so VoiceOver reads the message as one item;
+/// the button is outside that element, so VoiceOver can still reach it.
+private struct PopupNoticeBanner: View {
     let title: String
-    let text: String
+    /// The explanation under the title; nil for a title-only notice.
+    var text: String? = nil
+    /// The button's title; nil leaves the button out.
+    var buttonTitle: String? = nil
+    /// Runs when the button is pressed; never used without a button title.
+    var buttonAction: () -> Void = {}
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(text)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let text {
+                        Text(text)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if let buttonTitle {
+                Button(buttonTitle, action: buttonAction)
+                    .controlSize(.small)
+            }
         }
         .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Color.orange.opacity(0.14)))
-        .accessibilityElement(children: .combine)
     }
 }

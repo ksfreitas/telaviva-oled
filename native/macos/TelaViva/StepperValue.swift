@@ -70,8 +70,10 @@ enum StepperValue {
         return number
     }
 
-    /// The number with up to `decimals` places and its trailing zeros dropped: 1.5 gives "1.5", 2 gives "2".
-    static func formatDecimal(_ value: Double, decimals: Int) -> String {
+    /// The number with up to `decimals` places and its trailing zeros dropped, written with the decimal separator of
+    /// `locale`: 1.5 gives "1.5" in en-US and "1,5" in pt-BR, and 2 gives "2".
+    static func formatDecimal(_ value: Double, decimals: Int, locale: Locale) -> String {
+        // The C format always writes a point, so the digits are the same in every locale; only the separator changes.
         var text = String(format: "%.\(decimals)f", value)
         guard text.contains(".") else { return text }
         while text.hasSuffix("0") {
@@ -80,7 +82,7 @@ enum StepperValue {
         if text.hasSuffix(".") {
             text.removeLast()
         }
-        return text
+        return text.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".")
     }
 
     /// The text as a literal `Double` can read it, with a comma or a point as the separator: "1,5" gives "1.5", ".5"

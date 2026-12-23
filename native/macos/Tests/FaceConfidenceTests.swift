@@ -12,6 +12,8 @@ private struct FaceConfidenceTests {
     static func main() {
         constantsDescribeTheSettingsRange()
         fractionIsThePercentageOfOne()
+        minimumFallsBackToTheDefault()
+        observationConfidenceIsOnlyForPresentAndAbsent()
         readingPercentRoundsDown()
         readingPercentIsNotThrownOffByFloatRounding()
         readingPercentCoversTheEdgesAndMissingReading()
@@ -38,6 +40,28 @@ private struct FaceConfidenceTests {
                "30 percent is Float(0.3)")
         expect(FaceConfidence.fraction(percent: 90) == Float(0.9),
                "90 percent is Float(0.9)")
+    }
+
+    private static func minimumFallsBackToTheDefault() {
+        expect(FaceConfidence.minimum(percent: nil) == 0.5,
+               "a missing setting gives the default 0.5")
+        expect(FaceConfidence.minimum(percent: 65) == Float(0.65),
+               "65 percent is Float(0.65)")
+    }
+
+    private static func observationConfidenceIsOnlyForPresentAndAbsent() {
+        expect(FaceConfidence.observationConfidence(status: "present", confidence: 0.7) == 0.7,
+               "a present observation keeps its confidence")
+        expect(FaceConfidence.observationConfidence(status: "absent", confidence: 0.3) == 0.3,
+               "an absent observation keeps its confidence")
+        for status in ["insufficient_light", "usable_light", "unavailable", "unknown"] {
+            expect(FaceConfidence.observationConfidence(status: status, confidence: 0.7) == nil,
+                   "\(status) carries no confidence")
+        }
+        expect(FaceConfidence.observationConfidence(status: "present", confidence: nil) == nil,
+               "a present observation without a reading has no confidence")
+        expect(FaceConfidence.observationConfidence(status: "absent", confidence: nil) == nil,
+               "an absent observation without a reading has no confidence")
     }
 
     private static func readingPercentRoundsDown() {

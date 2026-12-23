@@ -70,7 +70,7 @@ struct AboutView: View {
                     }
                 }
             }
-            Section(string("about.site.title")) {
+            Section(string("about.project.title")) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(string("about.site.title"))
@@ -85,7 +85,7 @@ struct AboutView: View {
                     }
                 }
             }
-            Section(string("about.thirdParty.title")) {
+            Section(string("about.licenses.title")) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(string("about.thirdParty.title"))

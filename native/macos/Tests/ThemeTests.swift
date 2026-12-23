@@ -27,6 +27,7 @@ private struct ThemeTests {
         decimalClampRoundsAndLimits()
         decimalSteppingByQuarterStaysOnTheGrid()
         decimalFormatShowsTwoDecimalsWhereNeeded()
+        decimalFormatUsesTheLocaleSeparator()
         decimalLiveValueWaitsForCompleteNumbers()
         print("Theme tests passed")
     }
@@ -184,16 +185,34 @@ private struct ThemeTests {
     }
 
     private static func decimalFormatShowsTwoDecimalsWhereNeeded() {
-        expect(StepperValue.formatDecimal(1.5, decimals: 2) == "1.5",
+        let enUS = Locale(identifier: "en-US")
+        expect(StepperValue.formatDecimal(1.5, decimals: 2, locale: enUS) == "1.5",
                "a half shows one decimal")
-        expect(StepperValue.formatDecimal(2, decimals: 2) == "2",
+        expect(StepperValue.formatDecimal(2, decimals: 2, locale: enUS) == "2",
                "a whole number shows no decimal point")
-        expect(StepperValue.formatDecimal(0.25, decimals: 2) == "0.25",
+        expect(StepperValue.formatDecimal(0.25, decimals: 2, locale: enUS) == "0.25",
                "a quarter shows both decimals")
-        expect(StepperValue.formatDecimal(4.75, decimals: 2) == "4.75",
+        expect(StepperValue.formatDecimal(4.75, decimals: 2, locale: enUS) == "4.75",
                "4.75 keeps both decimals")
-        expect(StepperValue.formatDecimal(1.333, decimals: 2) == "1.33",
+        expect(StepperValue.formatDecimal(1.333, decimals: 2, locale: enUS) == "1.33",
                "extra decimals are rounded to two places")
+    }
+
+    private static func decimalFormatUsesTheLocaleSeparator() {
+        let ptBR = Locale(identifier: "pt-BR")
+        expect(StepperValue.formatDecimal(1.5, decimals: 2, locale: ptBR) == "1,5",
+               "pt-BR shows a half with a comma")
+        expect(StepperValue.formatDecimal(0.25, decimals: 2, locale: ptBR) == "0,25",
+               "pt-BR shows a quarter with a comma")
+        expect(StepperValue.formatDecimal(2, decimals: 2, locale: ptBR) == "2",
+               "pt-BR shows a whole number without a separator")
+        // The pt-BR text must read back to the same number, and a point must still be accepted.
+        expect(StepperValue.parseDecimal("1,5", range: 0.25...5, decimals: 2, fallback: 1) == 1.5,
+               "the pt-BR text 1,5 reads back as 1.5")
+        expect(StepperValue.parseDecimal("1.5", range: 0.25...5, decimals: 2, fallback: 1) == 1.5,
+               "a point still reads as 1.5 for pt-BR")
+        expect(StepperValue.liveDecimalValue("1,50", range: 0.25...5, decimals: 2) == 1.5,
+               "a typed comma stores as 1.5 while typing")
     }
 
     private static func decimalLiveValueWaitsForCompleteNumbers() {

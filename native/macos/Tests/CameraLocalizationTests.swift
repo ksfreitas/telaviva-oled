@@ -62,6 +62,7 @@ enum CameraLocalizationTests {
         expectKeepAwakeStrings()
         expectAbsenceStrings()
         expectOsdKeys()
+        expectFaceConfidenceKeys()
     }
 
     private static func expectMonitorControlHelpKeys() {
@@ -172,6 +173,27 @@ enum CameraLocalizationTests {
                     fputs("OSD announce string `\(key)` in \(locale) lacks the placeholder \(token)\n", stderr)
                     exit(1)
                 }
+            }
+        }
+    }
+
+    private static func expectFaceConfidenceKeys() {
+        let expected = [
+            "faceConfidence.title", "faceConfidence.help", "faceConfidence.useDefault", "faceConfidence.reading",
+            "faceConfidence.noReading", "faceConfidence.readingHelp"
+        ]
+        for locale in ["en-US", "pt-BR"] {
+            for key in expected {
+                guard let value = AppText.translations[locale]?[key], !value.isEmpty else {
+                    fputs("Missing face confidence string `\(key)` in \(locale)\n", stderr)
+                    exit(1)
+                }
+            }
+            // The reading line shows the last percentage through {0}; a translation without it would hide the value.
+            let reading = AppText.translations[locale]?["faceConfidence.reading"] ?? ""
+            guard reading.contains("{0}") else {
+                fputs("Face confidence reading string in \(locale) lacks the placeholder {0}\n", stderr)
+                exit(1)
             }
         }
     }
