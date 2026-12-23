@@ -1,9 +1,10 @@
 //! UI parity test between the macOS and Windows shells.
 //!
 //! The user-visible texts and the Settings page order must match on both platforms, except for the
-//! differences listed in `ALLOWED`. The sources are read as text and parsed with plain string
-//! operations, so no extra dependency is needed. Some checks fail until the open differences are
-//! resolved; each failure line names the text or page to fix.
+//! differences listed in `ALLOWED`. Keys that carry the same meaning under another name are listed in
+//! `ALIASES`, and keys that exist on one platform only are listed in `MACOS_ONLY` or `WINDOWS_ONLY`.
+//! The sources are read as text and parsed with plain string operations, so no extra dependency is
+//! needed. Each failure line names the text or page to fix.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +36,25 @@ const ALIASES: &[(&str, &str)] = &[
         "presenceMinBrightness.forDisplay",
         "presenceMinBrightnessForDisplay",
     ),
+    ("protection.section.presence", "presenceCheck.title"),
+    ("protection.section.oled", "protection.title"),
+    ("protection.section.keepAwake", "keepAwake.title"),
+    ("settings.tab.about", "about.section.title"),
+    ("brightness", "flyout.brightness"),
+    ("volume", "flyout.volume"),
+    ("refresh", "flyout.refresh"),
+    ("controlFailed", "flyout.failed"),
+    ("coreUnavailable", "flyout.coreunavailable"),
+    ("popup.protect", "flyout.protect"),
+    ("popup.lowLight.title", "flyout.lowLight.title"),
+    ("popup.lowLight.text", "flyout.lowLight.text"),
+    ("popup.footer.settings", "flyout.button.settings"),
+    ("popup.footer.quit", "flyout.button.quit"),
+    ("tray.menu.quit", "quit"),
+    ("statusItem.presence.detected", "tray.tooltip.detected"),
+    ("statusItem.presence.absent", "tray.tooltip.absent"),
+    ("statusItem.presence.dark", "tray.tooltip.lowlight"),
+    ("hardwareKeys.stepHelp", "hardwareKeys.step.help"),
 ];
 
 /// Keys whose texts may differ between the platforms, by macOS key, each with the reason.
@@ -101,15 +121,15 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     (
         "builtin.notice.restoreFailed",
-        "macOS says the app keeps trying; Windows says it retries at the next start.",
+        "Screen name: the Laptop screen on Windows, the screen on macOS.",
     ),
     (
         "builtin.protection.toggle.help",
-        "macOS names the screen saver as a trigger; Windows names the Laptop screen instead.",
+        "Screen name: the Laptop screen on Windows, this screen on macOS; Windows also writes screensaver as one word.",
     ),
     (
         "builtin.slider.disabledWhileProtected",
-        "macOS only says the slider is locked; Windows names the Laptop screen brightness.",
+        "Screen name: the Laptop screen on Windows, the screen on macOS.",
     ),
     (
         "calibration.help",
@@ -137,7 +157,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     (
         "calibration.notice.protectionActive",
-        "macOS asks to retry soon; Windows names the Laptop screen and waits for protection.",
+        "Screen name: the Laptop screen on Windows, the built-in screen on macOS.",
     ),
     (
         "calibration.notice.recoveryFailed",
@@ -183,6 +203,114 @@ const ALLOWED: &[(&str, &str)] = &[
         "launch",
         "Each system's own login wording: 'Launch at login' vs 'Start when I sign in'.",
     ),
+    ("launchHelp", "Names the menu bar and macOS; Windows names the tray and Windows."),
+    (
+        "batteryHelp",
+        "Names the MacBook on macOS; Windows says laptop (en-US) and notebook (pt-BR).",
+    ),
+    (
+        "tray.menu.settings",
+        "macOS system wording: pt-BR 'Ajustes' is the system name; Windows says 'Configurações'.",
+    ),
+    (
+        "tray.menu.quit",
+        "macOS system wording: pt-BR 'Encerrar o TelaViva' is the system quit command; Windows says 'Sair'.",
+    ),
+    (
+        "hardwareKeys.stepHelp",
+        "The step range is the same; macOS keeps the Shift note in hardwareKeys.help, Windows repeats it here.",
+    ),
+    (
+        "popup.footer.settings",
+        "Names the app in the macOS footer ('TelaViva Settings…'); the Windows flyout says 'Settings'.",
+    ),
+    (
+        "popup.footer.quit",
+        "Names the app in the macOS footer ('Quit TelaViva'); the Windows flyout says 'Quit'.",
+    ),
+];
+
+/// macOS keys with no Windows counterpart, grouped by reason. `only_keys_are_really_missing` fails
+/// when a listed key is no longer missing on the other side, so the list cannot go stale.
+const MACOS_ONLY: &[&str] = &[
+    // Permissions: macOS asks for Accessibility, Input Monitoring and activity events, and reports
+    // each grant; Windows needs no such grant.
+    "hardwareKeys.requestPermission",
+    "hardwareKeys.accessibility",
+    "hardwareKeys.inputMonitoring",
+    "hardwareKeys.granted",
+    "hardwareKeys.notGranted",
+    "hardwareKeys.requestInputMonitoring",
+    "hardwareKeys.status.inputMonitoringRequired",
+    "hardwareKeys.status.permissionRequired",
+    "hardwareKeys.status.permissionRevoked",
+    "hardwareKeys.openSettings",
+    "hardwareKeys.permissionsHelp",
+    "settings.permissions.title",
+    "keepAwake.requestPermission",
+    "keepAwake.openPrivacy",
+    "keepAwake.status.permission",
+    // Brightness keys: macOS routes the brightness keys to the external monitor; Windows routes
+    // only the volume and mute keys, so it has no brightness step or indicator.
+    "hardwareKeys.brightnessStep",
+    "osd.brightness.toggle",
+    "osd.brightness.help",
+    "osd.label.brightness",
+    "osd.announce.brightness",
+    // CoreML device choices: the Neural Engine and GPU preferences exist only on macOS, and the
+    // missing-device label names the CoreML id, which Windows does not use.
+    "inference.autoCoreML",
+    "inference.ane",
+    "inference.gpu",
+    "inference.missingWithId",
+    // Unused on macOS (strings_keys.cpp already lists it as dropped); delete it with the next
+    // dictionary cleanup, then remove it from this list.
+    "presenceUnavailable",
+];
+
+/// Windows keys with no macOS counterpart, grouped by reason. Checked the same way as `MACOS_ONLY`.
+const WINDOWS_ONLY: &[&str] = &[
+    // Flyout states for a monitor that macOS does not name: a ready DDC link and the reasons
+    // brightness or volume is unavailable.
+    "flyout.status.ready",
+    "flyout.reason.brightness_unavailable",
+    "flyout.reason.volume_unavailable",
+    // Infrared sensor: a Windows camera option; the macOS build has no infrared path.
+    "infrared.toggle",
+    "infrared.help",
+    "infraredStatus.ready",
+    "infraredStatus.active",
+    "infraredStatus.unusable",
+    "infraredStatus.permission",
+    "infraredStatus.busy",
+    "infraredStatus.unsupported",
+    "infraredStatus.error",
+    "cameraSensor.infrared",
+    // Tray hint: Windows 11 can hide new tray icons; macOS has no hidden icon menu.
+    "about.trayHint.title",
+    "about.trayHint.body",
+    "about.trayHint.open",
+    // Notices find bar: the Windows notices window searches its text; macOS has no find bar.
+    "about.thirdParty.find",
+    "about.thirdParty.findPrevious",
+    "about.thirdParty.findNext",
+    "about.thirdParty.noMatch",
+    "about.thirdParty.findPlaceholder",
+    // Windows-only behavior text: the simulated-input policy, the delay range hint (macOS gives the
+    // range in absence.help) and the notice for a monitor whose brightness could not be restored.
+    "keepAwake.status.policy",
+    "absence.delayHelp",
+    "calibration.notice.monitorRecoveryGaveUp",
+    // Headings and captions: macOS shows the same content without a key of its own.
+    "settings.title",
+    "keepAwake.monitoringTitle",
+    "alwaysOnCameraWarningTitle",
+    "availability",
+    "osd.caption",
+    "inference.inUseTitle",
+    // Version label: Windows shows the version as its own label; macOS folds it into
+    // about.versionLicense. Unused on Windows too, so it is a candidate for deletion.
+    "about.version",
 ];
 
 #[test]
@@ -196,13 +324,16 @@ fn shared_texts_match() {
         let win_texts = &windows[lang];
 
         for (key, mac_text) in mac_texts {
-            if is_alias(key) || is_allowed(key) {
+            if is_alias(key) || is_macos_only(key) {
                 continue;
             }
             let Some(win_text) = win_texts.get(key) else {
+                failures.push(format!(
+                    "{lang} {key}: no Windows key with this name; add an ALIASES entry, or a MACOS_ONLY entry if only macOS has it"
+                ));
                 continue;
             };
-            if mac_text != win_text {
+            if mac_text != win_text && !is_allowed(key) {
                 failures.push(format!(
                     "{lang} {key}: macOS={mac_text:?} | Windows={win_text:?}"
                 ));
@@ -223,13 +354,26 @@ fn shared_texts_match() {
                 ));
             }
         }
+
+        for win_key in win_texts.keys() {
+            if mac_texts.contains_key(win_key)
+                || is_windows_alias_target(win_key)
+                || is_windows_only(win_key)
+            {
+                continue;
+            }
+            failures.push(format!(
+                "{lang} {win_key}: no macOS key with this name; add an ALIASES entry, or a WINDOWS_ONLY entry if only Windows has it"
+            ));
+        }
     }
 
     let report = failures.join("\n");
     assert!(
         failures.is_empty(),
-        "macOS and Windows texts differ or are missing ({} lines). Fix the text, or add an \
-         ALLOWED entry with a reason when the difference is a real platform difference:\n{report}",
+        "macOS and Windows keys differ, are missing or have no counterpart ({} lines). Fix the text, \
+         add an ALLOWED entry with a reason for a real platform difference, or list the key in \
+         ALIASES, MACOS_ONLY or WINDOWS_ONLY:\n{report}",
         failures.len()
     );
 }
@@ -268,6 +412,55 @@ fn allowed_entries_are_still_different() {
 }
 
 #[test]
+fn only_keys_are_really_missing() {
+    let macos = parse_macos_texts(MACOS_LOCALIZATION);
+    let windows = windows_texts();
+    let mut problems = Vec::new();
+
+    for &key in MACOS_ONLY {
+        if is_alias(key) {
+            problems.push(format!("{key}: listed in MACOS_ONLY and in ALIASES"));
+        }
+        for lang in LANGUAGES {
+            if !macos[lang].contains_key(key) {
+                problems.push(format!(
+                    "{lang} {key}: not in macOS; remove it from MACOS_ONLY"
+                ));
+            }
+            if windows[lang].contains_key(key) {
+                problems.push(format!(
+                    "{lang} {key}: Windows has this key; remove it from MACOS_ONLY, and add an ALIASES entry if it means the same"
+                ));
+            }
+        }
+    }
+
+    for &key in WINDOWS_ONLY {
+        if is_windows_alias_target(key) {
+            problems.push(format!("{key}: listed in WINDOWS_ONLY and in ALIASES"));
+        }
+        for lang in LANGUAGES {
+            if !windows[lang].contains_key(key) {
+                problems.push(format!(
+                    "{lang} {key}: not in Windows; remove it from WINDOWS_ONLY"
+                ));
+            }
+            if macos[lang].contains_key(key) {
+                problems.push(format!(
+                    "{lang} {key}: macOS has this key; remove it from WINDOWS_ONLY, and add an ALIASES entry if it means the same"
+                ));
+            }
+        }
+    }
+
+    let report = problems.join("\n");
+    assert!(
+        problems.is_empty(),
+        "MACOS_ONLY or WINDOWS_ONLY entries are stale:\n{report}"
+    );
+}
+
+#[test]
 fn page_order_matches() {
     let macos = parse_macos_pages(MACOS_SETTINGS_NAVIGATION);
     let windows = parse_settings_window_pages(WINDOWS_SETTINGS_WINDOW);
@@ -300,6 +493,18 @@ fn is_alias(macos_key: &str) -> bool {
 
 fn is_allowed(macos_key: &str) -> bool {
     ALLOWED.iter().any(|&(allowed, _)| allowed == macos_key)
+}
+
+fn is_macos_only(macos_key: &str) -> bool {
+    MACOS_ONLY.contains(&macos_key)
+}
+
+fn is_windows_only(windows_key: &str) -> bool {
+    WINDOWS_ONLY.contains(&windows_key)
+}
+
+fn is_windows_alias_target(windows_key: &str) -> bool {
+    ALIASES.iter().any(|&(_, win_key)| win_key == windows_key)
 }
 
 /// The Windows key that holds the same text as a macOS key: the alias target, or the same key.

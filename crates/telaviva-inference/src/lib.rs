@@ -1823,7 +1823,7 @@ mod tests {
         let bytes = bgra.as_ptr();
         // The all-zero frame would be reported as dark, so a rejection here shows the
         // confidence range is checked before the light test.
-        for min_confidence in [f32::NAN, 0.0, 0.04, 1.01] {
+        for min_confidence in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 0.04, 1.01] {
             let mut result = TvInferenceResult {
                 status: -99,
                 confidence: -1.0,
@@ -1863,6 +1863,39 @@ mod tests {
         assert_eq!(status, INSUFFICIENT_LIGHT);
         assert_eq!(result.status, INSUFFICIENT_LIGHT);
         assert_eq!(result.confidence, 0.0);
+    }
+
+    #[test]
+    fn detect_bgra_scored_accepts_floor_and_ceiling_minimums() {
+        // The all-zero frame is reported as dark before the model runs, so an accepted minimum
+        // returns INSUFFICIENT_LIGHT rather than INVALID_ARGUMENT.
+        let bgra = [0_u8; 64];
+        let handle = unread_handle();
+        let bytes = bgra.as_ptr();
+        for min_confidence in [0.05, 1.0] {
+            let mut result = TvInferenceResult {
+                status: -99,
+                confidence: -1.0,
+            };
+            let status = unsafe {
+                tv_inference_detect_bgra_scored(
+                    handle,
+                    bytes,
+                    bgra.len(),
+                    4,
+                    4,
+                    16,
+                    min_confidence,
+                    &mut result,
+                )
+            };
+            assert_eq!(
+                status, INSUFFICIENT_LIGHT,
+                "min_confidence {min_confidence}"
+            );
+            assert_eq!(result.status, INSUFFICIENT_LIGHT);
+            assert_eq!(result.confidence, 0.0);
+        }
     }
 
     #[test]
@@ -1953,7 +1986,7 @@ mod tests {
         let bytes = gray.as_ptr();
         // The all-zero frame would be unusable, so a rejection here shows the confidence range
         // is checked before the usability test.
-        for min_confidence in [f32::NAN, 0.0, 0.04, 1.01] {
+        for min_confidence in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, 0.04, 1.01] {
             let mut result = TvInferenceResult {
                 status: -99,
                 confidence: -1.0,
@@ -1993,6 +2026,36 @@ mod tests {
         assert_eq!(status, UNUSABLE);
         assert_eq!(result.status, UNUSABLE);
         assert_eq!(result.confidence, 0.0);
+    }
+
+    #[test]
+    fn detect_gray8_scored_accepts_floor_and_ceiling_minimums() {
+        // The all-zero frame is unusable before the model runs, so an accepted minimum
+        // returns UNUSABLE rather than INVALID_ARGUMENT.
+        let gray = [0_u8; 16];
+        let handle = unread_handle();
+        let bytes = gray.as_ptr();
+        for min_confidence in [0.05, 1.0] {
+            let mut result = TvInferenceResult {
+                status: -99,
+                confidence: -1.0,
+            };
+            let status = unsafe {
+                tv_inference_detect_gray8_scored(
+                    handle,
+                    bytes,
+                    gray.len(),
+                    4,
+                    4,
+                    4,
+                    min_confidence,
+                    &mut result,
+                )
+            };
+            assert_eq!(status, UNUSABLE, "min_confidence {min_confidence}");
+            assert_eq!(result.status, UNUSABLE);
+            assert_eq!(result.confidence, 0.0);
+        }
     }
 
     /// Builds a 10x10 Gray8 frame, which samples every pixel, whose 100 samples sum to `sum`. The

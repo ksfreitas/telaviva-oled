@@ -449,6 +449,7 @@ fn scored_detection_matches_the_existing_functions_and_reports_the_score() {
         paths.len()
     );
 
+    let mut round_trips = 0;
     for path in &paths {
         let name = path.file_name().unwrap().to_string_lossy();
         let (width, height, bgra) = decode_bgra(path);
@@ -456,7 +457,20 @@ fn scored_detection_matches_the_existing_functions_and_reports_the_score() {
         let (scored_status, scored) = detect_bgra_scored(handle, &bgra, width, height, 0.5);
         assert_eq!(scored_status, plain_status, "{name}: return value");
         assert_eq!(scored.status, plain.status, "{name}: status");
+        // A minimum equal to the reported score still counts as present. Scores below the 0.05
+        // floor are not valid minimums, so those frames are skipped here.
+        if scored.confidence >= 0.05 {
+            let (at_score, at_score_result) =
+                detect_bgra_scored(handle, &bgra, width, height, scored.confidence);
+            assert_eq!(at_score, 1, "{name}: present at its own score");
+            assert_eq!(at_score_result.status, 1, "{name}: status at its own score");
+            round_trips += 1;
+        }
     }
+    assert!(
+        round_trips > 0,
+        "at least one fixture reports a score above the floor"
+    );
 
     // Unoccluded faces must stay present even at the stricter 0.70 minimum.
     let unoccluded = [
@@ -529,6 +543,19 @@ fn scored_detection_matches_the_existing_functions_and_reports_the_score() {
     assert_eq!(status, 1);
     assert_eq!(gray_result.status, 1);
     assert!(gray_result.confidence >= 0.5);
+    // A minimum equal to the reported score still counts as present.
+    let (at_score, at_score_result) =
+        detect_gray8_scored(handle, &face, 320, 320, gray_result.confidence);
+    assert_eq!(at_score, 1, "gray8 face is present at its own score");
+    assert_eq!(at_score_result.status, 1);
+    // A minimum just above the reported score is absent, and the score is still reported.
+    let above = gray_result.confidence + 0.01;
+    if above <= 1.0 {
+        let (above_status, above_result) = detect_gray8_scored(handle, &face, 320, 320, above);
+        assert_eq!(above_status, 0, "gray8 face is absent just above its score");
+        assert_eq!(above_result.status, 0);
+        assert_eq!(above_result.confidence, gray_result.confidence);
+    }
     unsafe { tv_inference_destroy(handle) };
 }
 
@@ -589,6 +616,32 @@ fn detect_bgra_scored(
             width,
             height,
             width as usize * 4,
+            min_confidence,
+            &mut result,
+        )
+    };
+    (status, result)
+}
+
+fn detect_gray8_scored(
+    handle: *mut TvInferenceHandle,
+    gray: &[u8],
+    width: u32,
+    height: u32,
+    min_confidence: f32,
+) -> (i32, TvInferenceResult) {
+    let mut result = TvInferenceResult {
+        status: -99,
+        confidence: -1.0,
+    };
+    let status = unsafe {
+        tv_inference_detect_gray8_scored(
+            handle,
+            gray.as_ptr(),
+            gray.len(),
+            width,
+            height,
+            width as usize,
             min_confidence,
             &mut result,
         )
