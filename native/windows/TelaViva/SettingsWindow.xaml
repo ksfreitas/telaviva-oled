@@ -23,6 +23,11 @@
                         IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed"
                         XYFocusKeyboardNavigation="Enabled">
+            <NavigationView.Resources>
+                <!-- The line icons live in the item content, not in the Icon slot. The template drops the content's 4 DIP
+                     left margin when the pane is collapsed, which moves the icons off the center of the pane button. -->
+                <Thickness x:Key="NavigationViewCompactItemContentPresenterMargin">4,0,0,0</Thickness>
+            </NavigationView.Resources>
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="GeneralItem" />
                 <NavigationViewItem x:Name="ProtectionItem" />

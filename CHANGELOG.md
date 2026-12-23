@@ -18,6 +18,10 @@
 - Texts that exist on both platforms are now the same.
 - Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `face_confidence_percent`, as it already does for earlier additive settings. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
 
+### Fixed
+
+- Windows: the Settings navigation icons stay centered under the pane button when the pane is collapsed.
+
 ## 0.1.8 - 2026-12-22
 
 ### Added
