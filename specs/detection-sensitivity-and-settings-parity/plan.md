@@ -1,6 +1,6 @@
 # Tasks: Detection confidence setting and Settings parity between macOS and Windows
 
-**Branch**: `feat/detection-sensitivity-and-settings-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) · [contracts.md](contracts.md) **Status**: Not Started ⏳
+**Branch**: `feat/detection-sensitivity-and-settings-parity` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) · [contracts.md](contracts.md) **Status**: In Progress ⏰
 
 Tests are mandatory on both platforms (AGENTS.md). Test tasks come before the code they verify and must be seen failing first.
 
@@ -47,13 +47,13 @@ Groups: **DET** = US-001, US-002, US-003 (detection). **WIN** and **MAC** = US-0
 
 ### Windows
 
-- [ ] T012 [P] [DET] Create `native/windows/Tests/face_confidence.cpp` with failing tests: 50 gives exactly 0.5f; 30 and 90; 0.648 shows 64; 0.65f shows 65; no value gives no text.
-- [ ] T013 [P] [DET] Add failing tests to `Tests/settings_payload.cpp` (draft, clamp, payload) and `Tests/json_codec.cpp` (setting, `camera.face_confidence` as number and `null`, and `confidence` in the observation only for present and absent).
-- [ ] T014 [DET] Add failing tests to `Tests/camera_lifecycle_driver.cpp` and `Tests/inference_host.cpp`: the minimum of the latest snapshot reaches the analyzer for color and infrared; a change applies to the next frame and does not reopen the camera; 0.5 before the first snapshot; the score reaches the observation; the self-test still uses the old functions. Update the fakes there and in `Tests/provider_selection.cpp`.
-- [ ] T015 [DET] Create `Platform/FaceConfidence.h` and update `Platform/JsonCodec.{h,cpp}` and `Platform/SettingsModel.{h,cpp}`.
-- [ ] T016 [DET] Update `Platform/FrameAnalyzer.h` (minimum in `detect`, optional score in `FrameAnalysis`), `Platform/InferenceHost.{h,cpp}` (two scored calls in `IDetectorApi`) and `Platform/CameraLifecycleDriver.cpp` (copy the setting in `onSnapshot`, pass it, report the score).
-- [ ] T017 [DET] Add a slider control with a value label to `TelaViva/Host/SettingRow.{h,cpp}`: 30 to 90, step 5, keyboard support, accessible name and value. It reports a change only when the step changes.
-- [ ] T018 [DET] Add the rows of Decision 4 to the Camera section of `TelaViva/AdvancedPage.xaml.{h,cpp}`, with the strings in both `Resources.resw`. The existing 1-second timer updates the reading. A snapshot that arrives while the user drags must not move the slider.
+- [x] T012 [P] [DET] Create `native/windows/Tests/face_confidence.cpp` with failing tests: 50 gives exactly 0.5f; 30 and 90; 0.648 shows 64; 0.65f shows 65; no value gives no text.
+- [x] T013 [P] [DET] Add failing tests to `Tests/settings_payload.cpp` (draft, clamp, payload) and `Tests/json_codec.cpp` (setting, `camera.face_confidence` as number and `null`, and `confidence` in the observation only for present and absent).
+- [x] T014 [DET] Add failing tests to `Tests/camera_lifecycle_driver.cpp` and `Tests/inference_host.cpp`: the minimum of the latest snapshot reaches the analyzer for color and infrared; a change applies to the next frame and does not reopen the camera; 0.5 before the first snapshot; the score reaches the observation; the self-test still uses the old functions. Update the fakes there and in `Tests/provider_selection.cpp`.
+- [x] T015 [DET] Create `Platform/FaceConfidence.h` and update `Platform/JsonCodec.{h,cpp}` and `Platform/SettingsModel.{h,cpp}`.
+- [x] T016 [DET] Update `Platform/FrameAnalyzer.h` (minimum in `detect`, optional score in `FrameAnalysis`), `Platform/InferenceHost.{h,cpp}` (two scored calls in `IDetectorApi`) and `Platform/CameraLifecycleDriver.cpp` (copy the setting in `onSnapshot`, pass it, report the score).
+- [x] T017 [DET] Add a slider control with a value label to `TelaViva/Host/SettingRow.{h,cpp}`: 30 to 90, step 5, keyboard support, accessible name and value. It reports a change only when the step changes.
+- [x] T018 [DET] Add the rows of Decision 4 to the Camera section of `TelaViva/AdvancedPage.xaml.{h,cpp}`, with the strings in both `Resources.resw`. The existing 1-second timer updates the reading. A snapshot that arrives while the user drags must not move the slider.
 
 ### macOS
 
@@ -65,33 +65,37 @@ Groups: **DET** = US-001, US-002, US-003 (detection). **WIN** and **MAC** = US-0
 
 ### Check
 
-- [ ] T024 [DET] Build and run all Windows tests. Start the new build on the PC, with the owner's agreement to replace the running app. Confirm that moving the slider changes `settings.json` once per step, that the camera does not reopen, and that the reading updates.
+- [x] T024 [DET] Build and run all Windows tests. Start the new build on the PC, with the owner's agreement to replace the running app. Confirm that moving the slider changes `settings.json` once per step, that the camera does not reopen, and that the reading updates.
 - [ ] T025 [DET] **[owner]** Check SC-001: note the empty-room reading, set the slider above it, and leave 5 times. The display must start to dim within 25 seconds and stay dim until the return.
 
 **Checkpoint**: ✋ The slider works and can ship without the phases below
+
+**Notes** (2026-12-23): on the PC, the slider wrote `settings.json` once per step, "Use default" returned to 50, and the reading updated on the next check with nobody in front of the camera. That the camera stays open on a change is covered by `lifecycle_driver_changed_minimum_applies_to_the_next_frame_without_reopening_the_camera`; it was not observed on the device. T019 to T023 stay open until `macos.yml` compiles them.
 
 ## Phase 4: Parity test (P2) ⏳ (~8 min)
 
 **Goal**: differences between the platforms are visible and controlled. **Independent Test**: `cargo test -p telaviva-core --test ui_parity`.
 
-- [ ] T026 [PAR] Create `crates/telaviva-core/tests/ui_parity.rs` as in Decision 10: read the texts of both platforms, the page order in `SettingsNavigation.swift` and `SettingsWindow.xaml`, the allowed list with a reason per entry, and the table of keys with different names. Unit-test its small parsers. It must fail now, listing the real differences.
-- [ ] T027 [PAR] Unify the texts in the table of Decision 10 in `Localization.swift` and both `Resources.resw`. The page order still fails until Phase 5.
+- [x] T026 [PAR] Create `crates/telaviva-core/tests/ui_parity.rs` as in Decision 10: read the texts of both platforms, the page order in `SettingsNavigation.swift` and `SettingsWindow.xaml`, the allowed list with a reason per entry, and the table of keys with different names. Unit-test its small parsers. It must fail now, listing the real differences.
+- [x] T027 [PAR] Unify the texts in the table of Decision 10 in `Localization.swift` and both `Resources.resw`. The page order still fails until Phase 5.
 
 ## Phase 5: Windows structure (P2) ⏳ (~20 min)
 
 **Goal**: six pages in the common order. **Independent Test**: the page order test passes and opening each page changes no setting.
 
-- [ ] T028 [WIN] Create `TelaViva/Host/SettingsPageSupport.{h,cpp}` with `loc`, `utf8`, `makeSwitch` and `edit`, and use it in the existing pages. No visible change.
-- [ ] T029 [WIN] Create `ProtectionPage.xaml`, `.xaml.h` and `.xaml.cpp`, and register it in `Project.idl` and `TelaViva.vcxproj`.
-- [ ] T030 [WIN] Move the five sections (OLED protection, Presence checks, Keep awake, Absence, Monitors in protection) from `GeneralPage` to `ProtectionPage`, with their members, helpers, signatures and timers.
-- [ ] T031 [WIN] Move the camera picker, status, infrared row, warning bar and privacy link from `GeneralPage` to the top of the Camera section in `AdvancedPage`. `GeneralPage` keeps the language and start at login; remove what it no longer uses.
-- [ ] T032 [WIN] Add Protection as the second item in `SettingsWindow.xaml`, `.xaml.h` and `.xaml.cpp` (enum, navigation, host, strings), with the `shield` icon and `settings.tab.protection` in both languages.
-- [ ] T033 [WIN] On `ProtectionPage`, disable the absence switch while presence protection is off, and show which display the brightness value belongs to.
-- [ ] T034 [WIN] Set the minimum window size to 760 x 560 in `SettingsWindow.xaml.cpp`.
-- [ ] T035 [WIN] List the built-in display first in `buildFlyoutState` in `Host/AppController.cpp`.
-- [ ] T036 [WIN] Build, run all tests and open each page. Compare `settings.json` before and after opening the pages, and check a language change with Protection open.
+- [x] T028 [WIN] Create `TelaViva/Host/SettingsPageSupport.{h,cpp}` with `loc`, `utf8`, `makeSwitch` and `edit`, and use it in the existing pages. No visible change.
+- [x] T029 [WIN] Create `ProtectionPage.xaml`, `.xaml.h` and `.xaml.cpp`, and register it in `Project.idl` and `TelaViva.vcxproj`.
+- [x] T030 [WIN] Move the five sections (OLED protection, Presence checks, Keep awake, Absence, Monitors in protection) from `GeneralPage` to `ProtectionPage`, with their members, helpers, signatures and timers.
+- [x] T031 [WIN] Move the camera picker, status, infrared row, warning bar and privacy link from `GeneralPage` to the top of the Camera section in `AdvancedPage`. `GeneralPage` keeps the language and start at login; remove what it no longer uses.
+- [x] T032 [WIN] Add Protection as the second item in `SettingsWindow.xaml`, `.xaml.h` and `.xaml.cpp` (enum, navigation, host, strings), with the `shield` icon and `settings.tab.protection` in both languages.
+- [x] T033 [WIN] On `ProtectionPage`, disable the absence switch while presence protection is off, and show which display the brightness value belongs to.
+- [x] T034 [WIN] Set the minimum window size to 760 x 560 in `SettingsWindow.xaml.cpp`.
+- [x] T035 [WIN] List the built-in display first in `buildFlyoutState` in `Host/AppController.cpp`.
+- [x] T036 [WIN] Build, run all tests and open each page. Compare `settings.json` before and after opening the pages, and check a language change with Protection open.
 
 **Checkpoint**: ✋ Windows has the common structure
+
+**Notes** (2026-12-23): the caption key is `presenceMinBrightnessForDisplay`, because a dot in a `.resw` name creates a scope and clashed with `presenceMinBrightness`; the parity test maps it to the macOS key. All six pages opened on the PC without changing `settings.json`, and the Protection page followed a language change. `ui_parity` passes 7 of 7.
 
 ## Phase 6: macOS structure (P2) ⏳ (~20 min)
 
@@ -110,14 +114,16 @@ Groups: **DET** = US-001, US-002, US-003 (detection). **WIN** and **MAC** = US-0
 
 ## Final Phase: Polish ⏳ (~12 min)
 
-- [ ] T045 [P] Create `adr/0055-user-adjustable-face-confidence.md` and `adr/0056-common-settings-structure.md`. Add dated amendments to `adr/0042-occlusion-robust-face-detection.md` and `adr/0053-infrared-presence-detection-on-windows.md`.
-- [ ] T046 Check SC-007 on the PC: start the new build with the settings file saved in T002 and confirm that every saved value is kept.
-- [ ] T047 [P] Update `api.md` (setting, observation, snapshot, two functions) and `ARCHITECTURE.md` (detector, Settings structure).
-- [ ] T048 [P] Update `docs/styleguide.md`: page structure, window size, slider row, number fields, popup, icon menu, and the list of allowed differences.
-- [ ] T049 [P] Update `docs/user-guide.md` (how to choose the minimum confidence; new places of the settings) and `CHANGELOG.md` under Unreleased.
-- [ ] T050 Fix the stale comment about the production threshold in `crates/telaviva-inference/examples/occlusion_bench.rs`.
+- [x] T045 [P] Create `adr/0055-user-adjustable-face-confidence.md` and `adr/0056-common-settings-structure.md`. Add dated amendments to `adr/0042-occlusion-robust-face-detection.md` and `adr/0053-infrared-presence-detection-on-windows.md`.
+- [x] T046 Check SC-007 on the PC: start the new build with the settings file saved in T002 and confirm that every saved value is kept.
+- [x] T047 [P] Update `api.md` (setting, observation, snapshot, two functions) and `ARCHITECTURE.md` (detector, Settings structure).
+- [x] T048 [P] Update `docs/styleguide.md`: page structure, window size, slider row, number fields, popup, icon menu, and the list of allowed differences.
+- [x] T049 [P] Update `docs/user-guide.md` (how to choose the minimum confidence; new places of the settings) and `CHANGELOG.md` under Unreleased.
+- [x] T050 Fix the stale comment about the production threshold in `crates/telaviva-inference/examples/occlusion_bench.rs`.
 - [ ] T051 Run everything again: `cargo fmt --check`, clippy, `cargo test`, the Windows build and tests, and both workflows.
 - [ ] T052 **[owner]** Go through both apps side by side (SC-005 and SC-006): pages, sections, rows, order, window size on a small and a large screen, popup, right-click menu, both languages, Narrator and VoiceOver on the slider.
+
+**Notes** (2026-12-23): T046 compared the settings file after the new build ran with the copy from T002; the only difference was the new `face_confidence_percent` key.
 
 ## Dependencies & Execution Order
 

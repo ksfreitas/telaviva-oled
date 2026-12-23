@@ -29,7 +29,7 @@ The second part gives both shells the same six Settings pages, window size, cont
 
 ### Decision 2: The score is the best one the model gives, before the minimum is applied
 
-**What**: The new functions decode with a floor of 0.05 (the value the benchmark already uses), take the highest score, and set the status by comparing it with `min_confidence`. Overlap suppression is skipped, because it never removes the highest score.
+**What**: The new functions decode with a floor of 0.05 (the value the benchmark already uses), take the highest score, and set the status by comparing it with `min_confidence`. Overlap suppression stays in the shared path; it never removes the highest score, so the result does not depend on it.
 
 **Why**: Today the decoder drops scores under 0.50, so "absent" always reports 0, and FR-008 needs the real number. A test proves that the status equals that of the existing functions at 0.50 for every repository test image.
 
