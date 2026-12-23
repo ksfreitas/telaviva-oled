@@ -317,7 +317,7 @@ The header adds the status constant `TV_INFERENCE_UNUSABLE` with the value `4`. 
 
 | Return | When |
 |---|---|
-| `TV_INFERENCE_INVALID_ARGUMENT` (`-1`) | A null pointer, a zero dimension or one over 8192, `stride < width`, `len < stride * height`, or a frame larger than 256 MiB. |
+| `TV_INFERENCE_ERROR_INVALID_ARGUMENT` (`-1`) | A null pointer, a zero dimension or one over 8192, `stride < width`, `len < stride * height`, or a frame larger than 256 MiB. |
 | `TV_INFERENCE_UNUSABLE` (`4`) | The sampled mean is below `IR_MIN_MEAN` (12), or the fraction of samples at or above 250 is above `IR_MAX_SATURATED_FRACTION` (0.30). The model does not run and the confidence is `0`. |
 | `1` (present) or `0` (absent) | As for BGRA: the maximum score is at or above the model threshold (0.50 for RetinaFace). |
 | `-2`, `-3`, `-4` | Runtime, model and panic errors, as for BGRA. |
@@ -335,7 +335,7 @@ int32_t tv_inference_detect_gray8_scored(TvInferenceHandle *handle, const uint8_
                                          float min_confidence, TvInferenceResult *out_result);
 ```
 
-`min_confidence` is a fraction from `0.05` to `1`; a value outside that range, or not finite, returns `TV_INFERENCE_INVALID_ARGUMENT`. The status is present when the best score is at or above the minimum. `out_result->confidence` is that best score even when the status is absent, and `0` when no score reaches `0.05` or the model did not run. The other statuses and errors are those of the functions above, which do not change and keep the model threshold of 0.50. The shells use the scored functions for camera frames ([ADR 0055](adr/0055-user-adjustable-face-confidence.md)), and the device self-test keeps the unscored ones.
+`min_confidence` is a fraction from `0.05` to `1`; a value outside that range, or not finite, returns `TV_INFERENCE_ERROR_INVALID_ARGUMENT`. The status is present when the best score is at or above the minimum. `out_result->confidence` is that best score even when the status is absent, and `0` when no score reaches `0.05` or the model did not run. The other statuses and errors are those of the functions above, which do not change and keep the model threshold of 0.50. The shells use the scored functions for camera frames ([ADR 0055](adr/0055-user-adjustable-face-confidence.md)), and the device self-test keeps the unscored ones.
 
 Hardware camera behavior, DDC writes/restoration, and any accelerator energy benefit are not established by these interfaces or their source-level tests. NPU providers are not implemented.
 

@@ -58,7 +58,7 @@ On macOS, AVFoundation lists only the RGB function of that camera, although the 
 
 ## Amendment 2026-12-23: the user's minimum applies to infrared
 
-[ADR 0055](0055-user-adjustable-face-confidence.md) makes the minimum face confidence a user setting. Infrared frames are passed to `tv_inference_detect_gray8_scored` with the same value as color frames, so "the same 0.50 threshold" above now means the default. The preprocessing, the usability bounds and the NMS step do not change. No dark-room rate is measured at any value.
+[ADR 0055](0055-user-adjustable-face-confidence.md) makes the minimum face confidence a user setting. Infrared frames are passed to `tv_inference_detect_gray8_scored` with the same value as color frames, so "the same 0.50 threshold" above now means the default. The preprocessing, the usability bounds and the NMS step do not change. No dark-room rate is measured at any value. The placement of rows on the General page described above is also superseded by [ADR 0056](0056-common-settings-structure.md) (common Settings structure): the protection sections are on the Protection page, and the camera rows and status are on Advanced.
 
 ## Non-Obvious Constraints
 

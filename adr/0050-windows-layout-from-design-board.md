@@ -20,7 +20,7 @@
 
 ## Amendment 2026-12-23: minimum 760 by 560
 
-[ADR 0056](0056-common-settings-structure.md) gives both platforms the same window minimum, 760 by 560. This supersedes the 640 by 480 minimum above; the rest of this record stands.
+[ADR 0056](0056-common-settings-structure.md) gives both platforms the same window minimum, 760 by 560. This supersedes the 640 by 480 minimum above; the rest of this record stands. The placement of rows on the General page described above is also superseded by [ADR 0056](0056-common-settings-structure.md) (common Settings structure): the protection sections are on the Protection page, and the camera rows and status are on Advanced.
 
 ## Alternatives Considered
 - Segoe Fluent Icons glyphs. Used first, then replaced: they differ from the board's icon set.
