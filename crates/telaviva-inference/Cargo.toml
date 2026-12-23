@@ -25,6 +25,10 @@ sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
 toml = { version = "1", optional = true }
 
+[dev-dependencies]
+# JPEG decoding of the occlusion fixtures in the model smoke tests.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
 [[example]]
 name = "occlusion_bench"
 required-features = ["bench"]

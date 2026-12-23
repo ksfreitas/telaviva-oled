@@ -61,6 +61,16 @@ fn exports() -> Vec<Export> {
         usize,
         *mut TvInferenceResult,
     ) -> i32 = tv_inference_detect_bgra;
+    let detect_bgra_scored: unsafe extern "C" fn(
+        *mut TvInferenceHandle,
+        *const u8,
+        usize,
+        u32,
+        u32,
+        usize,
+        f32,
+        *mut TvInferenceResult,
+    ) -> i32 = tv_inference_detect_bgra_scored;
     let detect_gray8: unsafe extern "C" fn(
         *mut TvInferenceHandle,
         *const u8,
@@ -70,6 +80,16 @@ fn exports() -> Vec<Export> {
         usize,
         *mut TvInferenceResult,
     ) -> i32 = tv_inference_detect_gray8;
+    let detect_gray8_scored: unsafe extern "C" fn(
+        *mut TvInferenceHandle,
+        *const u8,
+        usize,
+        u32,
+        u32,
+        usize,
+        f32,
+        *mut TvInferenceResult,
+    ) -> i32 = tv_inference_detect_gray8_scored;
     let assess: unsafe extern "C" fn(*const u8, usize, u32, u32, usize) -> i32 =
         tv_inference_assess_light_bgra;
     let coreml_available: unsafe extern "C" fn() -> i32 = tv_inference_coreml_available;
@@ -99,9 +119,19 @@ fn exports() -> Vec<Export> {
             address: detect as usize,
         },
         Export {
+            name: "tv_inference_detect_bgra_scored",
+            prototype: "int32_t tv_inference_detect_bgra_scored(TvInferenceHandle *, const uint8_t *, size_t, uint32_t, uint32_t, size_t, float, TvInferenceResult *)",
+            address: detect_bgra_scored as usize,
+        },
+        Export {
             name: "tv_inference_detect_gray8",
             prototype: "int32_t tv_inference_detect_gray8(TvInferenceHandle *, const uint8_t *, size_t, uint32_t, uint32_t, size_t, TvInferenceResult *)",
             address: detect_gray8 as usize,
+        },
+        Export {
+            name: "tv_inference_detect_gray8_scored",
+            prototype: "int32_t tv_inference_detect_gray8_scored(TvInferenceHandle *, const uint8_t *, size_t, uint32_t, uint32_t, size_t, float, TvInferenceResult *)",
+            address: detect_gray8_scored as usize,
         },
         Export {
             name: "tv_inference_assess_light_bgra",

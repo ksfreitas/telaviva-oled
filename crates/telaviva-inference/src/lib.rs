@@ -82,6 +82,8 @@ const NMS_IOU_THRESHOLD: f32 = 0.3;
 // RetinaFace MobileNet0.25 operating point, chosen from the occlusion benchmark.
 const RETINAFACE_CONFIDENCE_THRESHOLD: f32 = 0.5;
 const RETINAFACE_NMS_IOU_THRESHOLD: f32 = 0.4;
+// Lowest score the scored functions report; lower scores read as 0.
+const SCORE_FLOOR: f32 = 0.05;
 const MIN_MEAN_LUMA: f32 = 18.0;
 // Infrared usability gate for Gray8 frames. Provisional until the Phase 0 spike tunes them.
 const IR_MIN_MEAN: f32 = 12.0;
@@ -490,90 +492,50 @@ pub unsafe extern "C" fn tv_inference_detect_bgra(
     stride: usize,
     out_result: *mut TvInferenceResult,
 ) -> i32 {
-    let status = catch_unwind(AssertUnwindSafe(|| unsafe {
-        if handle.is_null() || bytes.is_null() || out_result.is_null() {
-            return INVALID_ARGUMENT;
-        }
-        *out_result = TvInferenceResult {
-            status: RUNTIME_ERROR,
-            confidence: 0.0,
-        };
-        let required = match validate_frame(len, width, height, stride) {
-            Some(value) => value,
-            None => {
-                (*out_result).status = INVALID_ARGUMENT;
-                return INVALID_ARGUMENT;
-            }
-        };
-        let pixels = slice::from_raw_parts(bytes, required);
-        if mean_luma(pixels, width as usize, height as usize, stride) < MIN_MEAN_LUMA {
-            *out_result = TvInferenceResult {
-                status: INSUFFICIENT_LIGHT,
-                confidence: 0.0,
-            };
-            return INSUFFICIENT_LIGHT;
-        }
-        let session = &*handle;
-        let spec = session.spec;
-        let session = match session.session.lock() {
-            Ok(session) => session,
-            Err(_) => return RUNTIME_ERROR,
-        };
-        // The padding takes the model mean, so mean subtraction leaves it exactly zero.
-        let mut tensor = match preprocess_bgra_with_pad(
-            pixels,
-            width as usize,
-            height as usize,
-            stride,
-            spec.mean_bgr,
-        ) {
-            Some(tensor) => tensor,
-            None => return INVALID_ARGUMENT,
-        };
-        // Models without a mean skip this pass, so their tensors are unchanged.
-        if spec.mean_bgr != [0.0; 3] {
-            subtract_mean(&mut tensor, spec.mean_bgr);
-        }
-        let input_name = match session.inputs.first() {
-            Some(input) => input.name.as_str(),
-            None => return MODEL_ERROR,
-        };
-        let inputs = match ort::inputs![input_name => tensor] {
-            Ok(inputs) => inputs,
-            Err(_) => return RUNTIME_ERROR,
-        };
-        let outputs = match session.run(inputs) {
-            Ok(outputs) => outputs,
-            Err(_) => return RUNTIME_ERROR,
-        };
-        let detections = match decode_outputs(&outputs, spec) {
-            Some(detections) => detections,
-            None => return MODEL_ERROR,
-        };
-        let confidence = detections
-            .iter()
-            .map(|detection| detection.score)
-            .fold(0.0_f32, f32::max);
-        let status = if confidence >= spec.confidence {
-            PRESENT
-        } else {
-            ABSENT
-        };
-        *out_result = TvInferenceResult { status, confidence };
-        status
-    }))
-    .unwrap_or(PANIC_ERROR);
-    // Keep the out parameter consistent with the return code on every error path,
-    // including a panic after the result was initialized.
-    if status < 0 && !out_result.is_null() {
-        unsafe {
-            *out_result = TvInferenceResult {
-                status,
-                confidence: 0.0,
-            };
-        }
-    }
-    status
+    detect_frame(
+        PixelLayout::Bgra8,
+        handle,
+        bytes,
+        len,
+        width,
+        height,
+        stride,
+        None,
+        out_result,
+    )
+}
+
+/// Assesses an owned BGRA frame like `tv_inference_detect_bgra`, but takes the minimum confidence
+/// from the caller and reports the highest face score even when it is below the model threshold.
+/// `min_confidence` must be finite and within `SCORE_FLOOR..=1.0`; any other value returns
+/// `INVALID_ARGUMENT` with confidence 0, and the model does not run.
+///
+/// # Safety
+/// `handle` must be a live handle from `tv_inference_create`; `bytes` must address `len`
+/// readable bytes; `out_result` must point to a writable result. The caller must not
+/// destroy the handle during this call.
+#[no_mangle]
+pub unsafe extern "C" fn tv_inference_detect_bgra_scored(
+    handle: *mut TvInferenceHandle,
+    bytes: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+    min_confidence: f32,
+    out_result: *mut TvInferenceResult,
+) -> i32 {
+    detect_frame(
+        PixelLayout::Bgra8,
+        handle,
+        bytes,
+        len,
+        width,
+        height,
+        stride,
+        Some(min_confidence),
+        out_result,
+    )
 }
 
 /// Assesses an owned Gray8 infrared frame and runs the pinned detector unless the frame is
@@ -595,6 +557,72 @@ pub unsafe extern "C" fn tv_inference_detect_gray8(
     stride: usize,
     out_result: *mut TvInferenceResult,
 ) -> i32 {
+    detect_frame(
+        PixelLayout::Gray8,
+        handle,
+        bytes,
+        len,
+        width,
+        height,
+        stride,
+        None,
+        out_result,
+    )
+}
+
+/// Assesses a scored Gray8 infrared frame like `tv_inference_detect_gray8`, but takes the minimum
+/// confidence from the caller and reports the highest face score even when it is below the model
+/// threshold. `min_confidence` must be finite and within `SCORE_FLOOR..=1.0`; any other value
+/// returns `INVALID_ARGUMENT` with confidence 0, and the model does not run.
+///
+/// # Safety
+/// `handle` must be a live handle from `tv_inference_create`; `bytes` must address `len`
+/// readable bytes; `out_result` must point to a writable result. The caller must not
+/// destroy the handle during this call.
+#[no_mangle]
+pub unsafe extern "C" fn tv_inference_detect_gray8_scored(
+    handle: *mut TvInferenceHandle,
+    bytes: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+    min_confidence: f32,
+    out_result: *mut TvInferenceResult,
+) -> i32 {
+    detect_frame(
+        PixelLayout::Gray8,
+        handle,
+        bytes,
+        len,
+        width,
+        height,
+        stride,
+        Some(min_confidence),
+        out_result,
+    )
+}
+
+/// Shared body of the four detect exports, which differ only in pixel layout and in whether a
+/// minimum confidence is given. `None` keeps the model threshold as both the decoding floor and
+/// the minimum for a present result. `Some` decodes at `SCORE_FLOOR` and compares the highest
+/// score with the caller's minimum. Frame validation, the light or usability gate and
+/// preprocessing follow `layout`.
+///
+/// # Safety
+/// Same requirements as the exported detect functions.
+#[allow(clippy::too_many_arguments)]
+unsafe fn detect_frame(
+    layout: PixelLayout,
+    handle: *mut TvInferenceHandle,
+    bytes: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+    min_confidence: Option<f32>,
+    out_result: *mut TvInferenceResult,
+) -> i32 {
     let status = catch_unwind(AssertUnwindSafe(|| unsafe {
         if handle.is_null() || bytes.is_null() || out_result.is_null() {
             return INVALID_ARGUMENT;
@@ -603,22 +631,51 @@ pub unsafe extern "C" fn tv_inference_detect_gray8(
             status: RUNTIME_ERROR,
             confidence: 0.0,
         };
-        let required = match validate_gray8(len, width, height, stride) {
+        let frame = match layout {
+            PixelLayout::Bgra8 => validate_frame(len, width, height, stride),
+            PixelLayout::Gray8 => validate_gray8(len, width, height, stride),
+        };
+        let required = match frame {
             Some(value) => value,
             None => {
                 (*out_result).status = INVALID_ARGUMENT;
                 return INVALID_ARGUMENT;
             }
         };
+        if let Some(minimum) = min_confidence {
+            if !minimum.is_finite() || !(SCORE_FLOOR..=1.0).contains(&minimum) {
+                *out_result = TvInferenceResult {
+                    status: INVALID_ARGUMENT,
+                    confidence: 0.0,
+                };
+                return INVALID_ARGUMENT;
+            }
+        }
         let pixels = slice::from_raw_parts(bytes, required);
-        // The usability check runs before the session lock, so an unusable frame never waits
-        // for a detection running on another thread.
-        if !infrared_usability(pixels, width as usize, height as usize, stride) {
+        // The light and usability checks run before the session lock, so a frame that will not be
+        // detected never waits for a detection running on another thread.
+        let early_status = match layout {
+            PixelLayout::Bgra8 => {
+                if mean_luma(pixels, width as usize, height as usize, stride) < MIN_MEAN_LUMA {
+                    Some(INSUFFICIENT_LIGHT)
+                } else {
+                    None
+                }
+            }
+            PixelLayout::Gray8 => {
+                if infrared_usability(pixels, width as usize, height as usize, stride) {
+                    None
+                } else {
+                    Some(UNUSABLE)
+                }
+            }
+        };
+        if let Some(status) = early_status {
             *out_result = TvInferenceResult {
-                status: UNUSABLE,
+                status,
                 confidence: 0.0,
             };
-            return UNUSABLE;
+            return status;
         }
         let session = &*handle;
         let spec = session.spec;
@@ -626,18 +683,28 @@ pub unsafe extern "C" fn tv_inference_detect_gray8(
             Ok(session) => session,
             Err(_) => return RUNTIME_ERROR,
         };
-        // The gray value is replicated into B, G and R, and padding takes the model mean.
-        let mut tensor = match preprocess_gray8_with_pad(
-            pixels,
-            width as usize,
-            height as usize,
-            stride,
-            spec.mean_bgr,
-        ) {
+        // The padding takes the model mean, so mean subtraction leaves it exactly zero.
+        let preprocessed = match layout {
+            PixelLayout::Bgra8 => preprocess_bgra_with_pad(
+                pixels,
+                width as usize,
+                height as usize,
+                stride,
+                spec.mean_bgr,
+            ),
+            PixelLayout::Gray8 => preprocess_gray8_with_pad(
+                pixels,
+                width as usize,
+                height as usize,
+                stride,
+                spec.mean_bgr,
+            ),
+        };
+        let mut tensor = match preprocessed {
             Some(tensor) => tensor,
             None => return INVALID_ARGUMENT,
         };
-        // Models without a mean skip this pass, as in `tv_inference_detect_bgra`.
+        // Models without a mean skip this pass, so their tensors are unchanged.
         if spec.mean_bgr != [0.0; 3] {
             subtract_mean(&mut tensor, spec.mean_bgr);
         }
@@ -653,7 +720,17 @@ pub unsafe extern "C" fn tv_inference_detect_gray8(
             Ok(outputs) => outputs,
             Err(_) => return RUNTIME_ERROR,
         };
-        let detections = match decode_outputs(&outputs, spec) {
+        // Scored calls decode at the floor so a frame below the model threshold still reports its
+        // highest score. Existing calls keep the model threshold as both floor and minimum.
+        let floor_spec = ModelSpec {
+            confidence: SCORE_FLOOR,
+            ..*spec
+        };
+        let (decode_spec, minimum) = match min_confidence {
+            Some(minimum) => (&floor_spec, minimum),
+            None => (spec, spec.confidence),
+        };
+        let detections = match decode_outputs(&outputs, decode_spec) {
             Some(detections) => detections,
             None => return MODEL_ERROR,
         };
@@ -661,7 +738,7 @@ pub unsafe extern "C" fn tv_inference_detect_gray8(
             .iter()
             .map(|detection| detection.score)
             .fold(0.0_f32, f32::max);
-        let status = if confidence >= spec.confidence {
+        let status = if confidence >= minimum {
             PRESENT
         } else {
             ABSENT
@@ -1655,6 +1732,266 @@ mod tests {
         let status = unsafe { tv_inference_detect_gray8(handle, bytes, 15, 4, 4, 4, &mut result) };
         assert_eq!(status, INVALID_ARGUMENT);
         assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+    }
+
+    #[test]
+    fn detect_bgra_scored_rejects_null_handle_bytes_and_out_result() {
+        let bgra = [0_u8; 64];
+        let handle = unread_handle();
+        let bytes = bgra.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        let no_handle = ptr::null_mut();
+        let status = unsafe {
+            tv_inference_detect_bgra_scored(
+                no_handle,
+                bytes,
+                bgra.len(),
+                4,
+                4,
+                16,
+                0.5,
+                &mut result,
+            )
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        let no_bytes = ptr::null();
+        let status = unsafe {
+            tv_inference_detect_bgra_scored(
+                handle,
+                no_bytes,
+                bgra.len(),
+                4,
+                4,
+                16,
+                0.5,
+                &mut result,
+            )
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // A null out_result cannot be written, so only the return code is checked.
+        let no_out = ptr::null_mut();
+        let status = unsafe {
+            tv_inference_detect_bgra_scored(handle, bytes, bgra.len(), 4, 4, 16, 0.5, no_out)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn detect_bgra_scored_rejects_zero_width_short_stride_and_short_length() {
+        let bgra = [0_u8; 64];
+        let handle = unread_handle();
+        let bytes = bgra.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        // Zero width.
+        let status = unsafe {
+            tv_inference_detect_bgra_scored(handle, bytes, bgra.len(), 0, 4, 16, 0.5, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // Stride 15 is below the 16-byte row of four BGRA pixels.
+        let status = unsafe {
+            tv_inference_detect_bgra_scored(handle, bytes, bgra.len(), 4, 4, 15, 0.5, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // A 4x4 frame with stride 16 needs 64 bytes, so a length of 63 is short.
+        let status = unsafe {
+            tv_inference_detect_bgra_scored(handle, bytes, 63, 4, 4, 16, 0.5, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+    }
+
+    #[test]
+    fn detect_bgra_scored_rejects_invalid_min_confidence() {
+        let bgra = [0_u8; 64];
+        let handle = unread_handle();
+        let bytes = bgra.as_ptr();
+        // The all-zero frame would be reported as dark, so a rejection here shows the
+        // confidence range is checked before the light test.
+        for min_confidence in [f32::NAN, 0.0, 0.04, 1.01] {
+            let mut result = TvInferenceResult {
+                status: -99,
+                confidence: -1.0,
+            };
+            let status = unsafe {
+                tv_inference_detect_bgra_scored(
+                    handle,
+                    bytes,
+                    bgra.len(),
+                    4,
+                    4,
+                    16,
+                    min_confidence,
+                    &mut result,
+                )
+            };
+            assert_eq!(status, INVALID_ARGUMENT, "min_confidence {min_confidence}");
+            assert_eq!(result.status, INVALID_ARGUMENT);
+            assert_eq!(result.confidence, 0.0);
+        }
+    }
+
+    #[test]
+    fn detect_bgra_scored_reports_dark_frame_as_insufficient_light() {
+        // All-zero pixels have zero mean luma, so the detector never runs and the fake handle
+        // is not read.
+        let bgra = [0_u8; 64];
+        let handle = unread_handle();
+        let bytes = bgra.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        let status = unsafe {
+            tv_inference_detect_bgra_scored(handle, bytes, bgra.len(), 4, 4, 16, 0.5, &mut result)
+        };
+        assert_eq!(status, INSUFFICIENT_LIGHT);
+        assert_eq!(result.status, INSUFFICIENT_LIGHT);
+        assert_eq!(result.confidence, 0.0);
+    }
+
+    #[test]
+    fn detect_gray8_scored_rejects_null_handle_bytes_and_out_result() {
+        let gray = [0_u8; 16];
+        let handle = unread_handle();
+        let bytes = gray.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        let no_handle = ptr::null_mut();
+        let status = unsafe {
+            tv_inference_detect_gray8_scored(
+                no_handle,
+                bytes,
+                gray.len(),
+                4,
+                4,
+                4,
+                0.5,
+                &mut result,
+            )
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        let no_bytes = ptr::null();
+        let status = unsafe {
+            tv_inference_detect_gray8_scored(
+                handle,
+                no_bytes,
+                gray.len(),
+                4,
+                4,
+                4,
+                0.5,
+                &mut result,
+            )
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // A null out_result cannot be written, so only the return code is checked.
+        let no_out = ptr::null_mut();
+        let status = unsafe {
+            tv_inference_detect_gray8_scored(handle, bytes, gray.len(), 4, 4, 4, 0.5, no_out)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn detect_gray8_scored_rejects_zero_width_short_stride_and_short_length() {
+        let gray = [0_u8; 16];
+        let handle = unread_handle();
+        let bytes = gray.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        // Zero width.
+        let status = unsafe {
+            tv_inference_detect_gray8_scored(handle, bytes, gray.len(), 0, 4, 4, 0.5, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // Stride 3 is below the width of 4.
+        let status = unsafe {
+            tv_inference_detect_gray8_scored(handle, bytes, gray.len(), 4, 4, 3, 0.5, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+        // A 4x4 frame with stride 4 needs 16 bytes, so a length of 15 is short.
+        let status = unsafe {
+            tv_inference_detect_gray8_scored(handle, bytes, 15, 4, 4, 4, 0.5, &mut result)
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert_eq!(result.status, INVALID_ARGUMENT);
+        assert_eq!(result.confidence, 0.0);
+    }
+
+    #[test]
+    fn detect_gray8_scored_rejects_invalid_min_confidence() {
+        let gray = [0_u8; 16];
+        let handle = unread_handle();
+        let bytes = gray.as_ptr();
+        // The all-zero frame would be unusable, so a rejection here shows the confidence range
+        // is checked before the usability test.
+        for min_confidence in [f32::NAN, 0.0, 0.04, 1.01] {
+            let mut result = TvInferenceResult {
+                status: -99,
+                confidence: -1.0,
+            };
+            let status = unsafe {
+                tv_inference_detect_gray8_scored(
+                    handle,
+                    bytes,
+                    gray.len(),
+                    4,
+                    4,
+                    4,
+                    min_confidence,
+                    &mut result,
+                )
+            };
+            assert_eq!(status, INVALID_ARGUMENT, "min_confidence {min_confidence}");
+            assert_eq!(result.status, INVALID_ARGUMENT);
+            assert_eq!(result.confidence, 0.0);
+        }
+    }
+
+    #[test]
+    fn detect_gray8_scored_reports_unusable_frame() {
+        // All-zero samples have zero mean, below IR_MIN_MEAN, so the detector never runs and
+        // the fake handle is not read.
+        let gray = [0_u8; 16];
+        let handle = unread_handle();
+        let bytes = gray.as_ptr();
+        let mut result = TvInferenceResult {
+            status: -99,
+            confidence: -1.0,
+        };
+        let status = unsafe {
+            tv_inference_detect_gray8_scored(handle, bytes, gray.len(), 4, 4, 4, 0.5, &mut result)
+        };
+        assert_eq!(status, UNUSABLE);
+        assert_eq!(result.status, UNUSABLE);
         assert_eq!(result.confidence, 0.0);
     }
 

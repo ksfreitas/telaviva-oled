@@ -79,6 +79,21 @@ int32_t tv_inference_detect_bgra(TvInferenceHandle *handle,
                                  size_t stride,
                                  TvInferenceResult *out_result);
 
+/* Same as tv_inference_detect_bgra, with a caller-supplied minimum confidence. The frame rules,
+ * statuses and errors are those of tv_inference_detect_bgra. min_confidence must be finite and
+ * from 0.05 to 1; any other value returns -1 and the model does not run. confidence is the
+ * highest face score in the frame whether or not it reaches min_confidence; it is 0 when the
+ * highest score is below 0.05, and for status 2 (insufficient light) and errors. Status is 1
+ * (present) when confidence >= min_confidence, otherwise 0. */
+int32_t tv_inference_detect_bgra_scored(TvInferenceHandle *handle,
+                                        const uint8_t *bytes,
+                                        size_t len,
+                                        uint32_t width,
+                                        uint32_t height,
+                                        size_t stride,
+                                        float min_confidence,
+                                        TvInferenceResult *out_result);
+
 /* Input is a top-down single-channel 8-bit (gray8) frame with stride >= width. Returns the
  * result status: 0 absent, 1 present, 4 unusable; negative values are errors (-1 invalid
  * argument, -2 runtime, -3 model, -4 panic). Never returns 2 (insufficient light) or 3
@@ -92,6 +107,21 @@ int32_t tv_inference_detect_gray8(TvInferenceHandle *handle,
                                   uint32_t height,
                                   size_t stride,
                                   TvInferenceResult *out_result);
+
+/* Same as tv_inference_detect_gray8, with a caller-supplied minimum confidence. The frame rules,
+ * statuses and errors are those of tv_inference_detect_gray8. min_confidence must be finite and
+ * from 0.05 to 1; any other value returns -1 and the model does not run. confidence is the
+ * highest face score in the frame whether or not it reaches min_confidence; it is 0 when the
+ * highest score is below 0.05, and for status 4 (unusable) and errors. Status is 1 (present)
+ * when confidence >= min_confidence, otherwise 0. */
+int32_t tv_inference_detect_gray8_scored(TvInferenceHandle *handle,
+                                         const uint8_t *bytes,
+                                         size_t len,
+                                         uint32_t width,
+                                         uint32_t height,
+                                         size_t stride,
+                                         float min_confidence,
+                                         TvInferenceResult *out_result);
 
 /* Quality-only sample for low-light recovery. Does not create or run an inference session.
  * Returns 0 when sufficiently illuminated, 2 when insufficient, or a negative error. */

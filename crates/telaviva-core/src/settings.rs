@@ -18,6 +18,8 @@ pub const PROTECTION_MIN_PERCENT: f64 = 1.0;
 pub const PROTECTION_MAX_PERCENT: f64 = 50.0;
 // Upper bound of the lock delay, in seconds. The lower bound is 1 and the default is 5.
 const LOCK_DELAY_MAX_S: f64 = 300.0;
+const FACE_CONFIDENCE_MIN_PERCENT: f64 = 30.0;
+const FACE_CONFIDENCE_MAX_PERCENT: f64 = 90.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +44,9 @@ pub struct Settings {
     pub lock_on_absence: bool,
     #[serde(default = "default_lock_delay_s")]
     pub lock_delay_s: f64,
+    // Lowest detector confidence that counts as a face, in percent, 30..=90.
+    #[serde(default = "default_face_confidence_percent")]
+    pub face_confidence_percent: f64,
     // The absence response: "lock" locks the session, "screensaver" starts the OS screensaver.
     #[serde(
         default = "default_absence_action",
@@ -241,6 +246,9 @@ fn default_presence_min_brightness() -> f64 {
 fn default_lock_delay_s() -> f64 {
     5.0
 }
+fn default_face_confidence_percent() -> f64 {
+    50.0
+}
 fn default_absence_action() -> String {
     "lock".into()
 }
@@ -303,6 +311,7 @@ impl Default for Settings {
             keep_awake_with_presence: false,
             lock_on_absence: false,
             lock_delay_s: 5.0,
+            face_confidence_percent: 50.0,
             absence_action: "lock".into(),
             presence_min_brightness_percent: 20.0,
             presence_min_brightness_by_display: Default::default(),
@@ -444,6 +453,12 @@ impl Settings {
         {
             return Err("lock delay out of range".into());
         }
+        if !self.face_confidence_percent.is_finite()
+            || !(FACE_CONFIDENCE_MIN_PERCENT..=FACE_CONFIDENCE_MAX_PERCENT)
+                .contains(&self.face_confidence_percent)
+        {
+            return Err("face confidence out of range".into());
+        }
         // Stored values outside 1..=50 are clamped when applied (see protection_percent), not
         // rejected here, so settings files written before the fixed range keep loading.
         if self
@@ -524,6 +539,15 @@ pub(crate) fn load(path: &Path) -> Result<Settings, String> {
                         s.lock_delay_s = s.lock_delay_s.clamp(1.0, LOCK_DELAY_MAX_S);
                     } else {
                         s.lock_delay_s = default_lock_delay_s();
+                    }
+                    // Same rule for the face confidence: a finite value is clamped, a non-finite
+                    // one becomes the default.
+                    if s.face_confidence_percent.is_finite() {
+                        s.face_confidence_percent = s
+                            .face_confidence_percent
+                            .clamp(FACE_CONFIDENCE_MIN_PERCENT, FACE_CONFIDENCE_MAX_PERCENT);
+                    } else {
+                        s.face_confidence_percent = default_face_confidence_percent();
                     }
                     // An unknown absence action is read as "lock", so a hand-edited value never
                     // resets the whole file.

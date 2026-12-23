@@ -149,6 +149,8 @@ pub struct Core {
     last_accepted_ms: u64,
     // Sensor of the accepted observation behind last_presence: "color" or "infrared".
     last_presence_sensor: Option<&'static str>,
+    // Detector confidence of the accepted observation behind last_presence; never persisted or logged.
+    last_face_confidence: Option<f64>,
 }
 
 impl Core {
@@ -156,6 +158,7 @@ impl Core {
         self.camera_generation = self.camera_generation.saturating_add(1);
         self.last_presence = None;
         self.last_presence_sensor = None;
+        self.last_face_confidence = None;
         // The infrared retry wait is not ended here. Only a settings save and a camera resume end
         // it, so power, display, brightness and lock events keep a pending failure.
         self.keep_awake_presence.invalidate();
@@ -188,6 +191,7 @@ impl Core {
             last_presence_ms: 0,
             last_presence: None,
             last_presence_sensor: None,
+            last_face_confidence: None,
             keep_awake_presence: KeepAwakePresence::default(),
             session_active: false,
             session_inactive_reported: false,
@@ -233,6 +237,7 @@ impl Core {
                     "camera_generation",
                     "camera_status",
                     "sensor",
+                    "confidence",
                 ],
                 "infrared_status" => &["type", "status", "captured_at_ms", "camera_generation"],
                 "keep_awake_session" => &["type", "active"],
@@ -725,6 +730,10 @@ impl Core {
                 "lock_delay_s" => {
                     next.lock_delay_s = val.as_f64().ok_or("lock delay must be number")?
                 }
+                "face_confidence_percent" => {
+                    next.face_confidence_percent =
+                        val.as_f64().ok_or("face confidence must be number")?
+                }
                 // A non-string fails the whole update. validate() rejects unknown strings.
                 "absence_action" => {
                     next.absence_action =
@@ -891,6 +900,7 @@ impl Core {
             self.last_presence_ms = 0;
             self.last_presence = None;
             self.last_presence_sensor = None;
+            self.last_face_confidence = None;
             self.low_light = false;
             self.usable_light_samples = 0;
             // The infrared capability belongs to the old camera; the shell reports it again.
@@ -974,6 +984,21 @@ impl Core {
                 return Err("invalid unavailable camera status".into());
             }
         }
+        // Optional detector confidence. Only a face result carries it, and a present key must be a
+        // number, so null and strings are rejected. All of this runs before any state changes.
+        let confidence = match v.get("confidence") {
+            None => None,
+            Some(value) => {
+                let number = value
+                    .as_f64()
+                    .filter(|n| (0.0..=1.0).contains(n))
+                    .ok_or("invalid presence confidence")?;
+                if !["present", "absent"].contains(&status) {
+                    return Err("invalid presence confidence".into());
+                }
+                Some(number)
+            }
+        };
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|e| e.to_string())?
@@ -1001,6 +1026,7 @@ impl Core {
             "present" => {
                 self.last_presence = Some("present");
                 self.last_presence_sensor = Some(sensor);
+                self.last_face_confidence = confidence;
                 if self.settings.keep_awake_with_presence && self.session_active {
                     self.keep_awake_presence.observe_present(
                         ts,
@@ -1034,6 +1060,7 @@ impl Core {
                 }
                 self.last_presence = Some("absent");
                 self.last_presence_sensor = Some(sensor);
+                self.last_face_confidence = confidence;
                 if !self.brightness_presence_active() {
                     return Ok(());
                 }
@@ -1090,6 +1117,7 @@ impl Core {
                 self.keep_awake_presence.invalidate();
                 self.last_presence = None;
                 self.last_presence_sensor = None;
+                self.last_face_confidence = None;
                 self.low_light = true;
                 self.usable_light_samples = 0;
                 if self.brightness_presence_active() {
@@ -1105,6 +1133,7 @@ impl Core {
                 self.keep_awake_presence.invalidate();
                 self.last_presence = None;
                 self.last_presence_sensor = None;
+                self.last_face_confidence = None;
                 self.camera_status = v
                     .get("camera_status")
                     .and_then(Value::as_str)
@@ -1287,6 +1316,7 @@ impl Core {
             self.camera_status = "unknown".into();
             self.last_presence = None;
             self.last_presence_sensor = None;
+            self.last_face_confidence = None;
             if !keep_dims {
                 for monitor in self.monitors.values_mut() {
                     monitor.presence_dimmed = false;
@@ -1302,6 +1332,7 @@ impl Core {
             }
             self.last_presence = None;
             self.last_presence_sensor = None;
+            self.last_face_confidence = None;
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
                 monitor.misses = 0;
@@ -1312,6 +1343,7 @@ impl Core {
         if matches!(self.camera_mode(), "disabled" | "suspended") {
             self.last_presence = None;
             self.last_presence_sensor = None;
+            self.last_face_confidence = None;
         }
     }
     // Clears state that a suspended period leaves behind so the first sample after a resume
@@ -1328,6 +1360,7 @@ impl Core {
             self.camera_status = "unknown".into();
             self.last_presence = None;
             self.last_presence_sensor = None;
+            self.last_face_confidence = None;
         }
         self.resume_pending = true;
     }
@@ -2279,6 +2312,10 @@ impl Core {
             (Some("present" | "absent"), Some(name)) => json!(name),
             _ => Value::Null,
         };
+        let face_confidence = match (presence.as_str(), self.last_face_confidence) {
+            (Some("present" | "absent"), Some(confidence)) => json!(confidence),
+            _ => Value::Null,
+        };
         let infrared_available = self.infrared.is_available();
         let infrared_status_name = self
             .infrared
@@ -2332,7 +2369,7 @@ impl Core {
             "ambient":{"enabled":self.settings.ambient_follow_enabled,"available":self.builtin_available,"active":self.settings.ambient_follow_enabled&&self.builtin_available,"calibrating":self.calibrating,"builtin_percent":self.builtin_percent},
             "builtin_protection":{"protectable":self.builtin.protectable,"protected":self.builtin.protectable&&!self.settings.protection_disabled.contains(builtin::BUILTIN_ID),"available":self.builtin_available,"reasons":builtin_reasons,"target_percent":self.builtin_target_percent(),"hold_auto_brightness":self.settings.builtin_auto_brightness_off_on_protection&&!builtin_reasons.is_empty(),"holding":self.builtin.holding},
             "monitored_display":{"id":monitored_id,"automatic":self.settings.monitored_display_history.is_empty()},
-            "camera":{"mode":camera_mode,"capture_mode":capture_mode,"status":self.camera_status,"display_status":display_status,"next_sample_in_ms":if camera_mode=="disabled"||camera_mode=="suspended"{Value::Null}else{json!(cadence)},"generation":self.camera_generation,"presence":presence,"retry_in_ms":retry_in_ms,"sensor":sensor,"presence_sensor":presence_sensor,"infrared_available":infrared_available,"infrared_status":infrared_status_name},
+            "camera":{"mode":camera_mode,"capture_mode":capture_mode,"status":self.camera_status,"display_status":display_status,"next_sample_in_ms":if camera_mode=="disabled"||camera_mode=="suspended"{Value::Null}else{json!(cadence)},"generation":self.camera_generation,"presence":presence,"retry_in_ms":retry_in_ms,"sensor":sensor,"presence_sensor":presence_sensor,"face_confidence":face_confidence,"infrared_available":infrared_available,"infrared_status":infrared_status_name},
             "keep_awake":{"enabled":self.settings.keep_awake_with_presence,"requested":keep_awake_requested,"observation_id":observation_id,"generation":self.camera_generation,"valid_for_ms":keep_awake_valid_for_ms,"reason":keep_awake_reason},
             "lock":{"enabled":self.settings.lock_on_absence,"stage":self.lock.name(),"requested":self.lock.requested(),"token":self.lock.token(),"action":self.lock.action(AbsenceAction::from_setting(&self.settings.absence_action)).as_str()},
             "power":{"on_battery":self.on_battery},"screensaver":{"state":self.saver_state},"status":"ready"});

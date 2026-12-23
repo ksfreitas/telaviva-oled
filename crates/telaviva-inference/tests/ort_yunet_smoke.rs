@@ -4,8 +4,9 @@ use std::{ffi::CString, path::PathBuf};
 use telaviva_inference::{
     tv_inference_assess_light_bgra, tv_inference_coreml_available, tv_inference_create,
     tv_inference_create_with_provider, tv_inference_create_with_provider_device,
-    tv_inference_destroy, tv_inference_detect_bgra, tv_inference_detect_gray8,
-    tv_inference_selected_provider, TvInferenceHandle, TvInferenceResult,
+    tv_inference_destroy, tv_inference_detect_bgra, tv_inference_detect_bgra_scored,
+    tv_inference_detect_gray8, tv_inference_detect_gray8_scored, tv_inference_selected_provider,
+    TvInferenceHandle, TvInferenceResult,
 };
 
 #[test]
@@ -403,4 +404,194 @@ fn bundled_runtime_executes_pinned_model_on_cpu_gray8() {
         result.status, result.confidence
     );
     unsafe { tv_inference_destroy(handle) };
+}
+
+#[test]
+fn scored_detection_matches_the_existing_functions_and_reports_the_score() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let runtime_path = root.join("tools/inference/runtime/macos-arm64/libonnxruntime.dylib");
+    if !runtime_path.exists() {
+        // CI sets TELAVIVA_REQUIRE_RUNTIME so that a missing runtime fails instead of skipping.
+        if std::env::var_os("TELAVIVA_REQUIRE_RUNTIME").is_some_and(|value| !value.is_empty()) {
+            panic!(
+                "TELAVIVA_REQUIRE_RUNTIME is set but the ONNX Runtime is missing at {}; \
+                 run tools/inference/fetch-macos-runtime.sh first",
+                runtime_path.display()
+            );
+        }
+        println!("skipped: {} does not exist", runtime_path.display());
+        return;
+    }
+    let runtime = CString::new(runtime_path.to_string_lossy().as_bytes()).unwrap();
+    let model = CString::new(
+        root.join("assets/model/face_detection_retinaface_mb025.onnx")
+            .to_string_lossy()
+            .as_bytes(),
+    )
+    .unwrap();
+    let mut handle: *mut TvInferenceHandle = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { tv_inference_create(runtime.as_ptr(), model.as_ptr(), &mut handle) },
+        0
+    );
+    assert!(!handle.is_null());
+
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/occlusion");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&fixtures)
+        .expect("read occlusion fixtures")
+        .map(|entry| entry.expect("read occlusion fixture entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jpg"))
+        .collect();
+    paths.sort();
+    assert!(
+        paths.len() >= 40,
+        "expected at least 40 occlusion fixtures, found {}",
+        paths.len()
+    );
+
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let (width, height, bgra) = decode_bgra(path);
+        let (plain_status, plain) = detect_bgra(handle, &bgra, width, height);
+        let (scored_status, scored) = detect_bgra_scored(handle, &bgra, width, height, 0.5);
+        assert_eq!(scored_status, plain_status, "{name}: return value");
+        assert_eq!(scored.status, plain.status, "{name}: status");
+    }
+
+    // Unoccluded faces must stay present even at the stricter 0.70 minimum.
+    let unoccluded = [
+        "plain-01.jpg",
+        "plain-02.jpg",
+        "plain-03.jpg",
+        "glasses-01.jpg",
+        "glasses-02.jpg",
+        "glasses-03.jpg",
+        "glasses-04.jpg",
+        "tilt-01.jpg",
+        "tilt-02.jpg",
+        "tilt-03.jpg",
+    ];
+    for name in unoccluded {
+        let (width, height, bgra) = decode_bgra(&fixtures.join(name));
+        let (status, found) = detect_bgra_scored(handle, &bgra, width, height, 0.70);
+        assert_eq!(status, 1, "{name} is present at 0.70");
+        assert_eq!(found.status, 1, "{name} status at 0.70");
+    }
+
+    // The score sits between the two minimums, so the same frame flips with the threshold.
+    let (width, height, bgra) = decode_bgra(&fixtures.join("mask-13.jpg"));
+    let (at_060, found_060) = detect_bgra_scored(handle, &bgra, width, height, 0.60);
+    let (at_065, found_065) = detect_bgra_scored(handle, &bgra, width, height, 0.65);
+    assert_eq!(at_060, 1, "mask-13 is present at 0.60");
+    assert_eq!(at_065, 0, "mask-13 is absent at 0.65");
+    assert_eq!(
+        found_060.confidence, found_065.confidence,
+        "the reported score does not depend on the minimum"
+    );
+    assert!(
+        found_060.confidence > 0.60 && found_060.confidence < 0.65,
+        "mask-13 confidence {} is outside (0.60, 0.65)",
+        found_060.confidence
+    );
+
+    // The same portrait as the BGRA case, converted to Gray8 with BT.709 luma
+    // (Y = 0.2126 R + 0.7152 G + 0.0722 B, rounded).
+    let ppm = include_bytes!("fixtures/cc0-face.ppm");
+    assert!(ppm.starts_with(b"P6\n320 320\n255\n"));
+    let rgb = &ppm[b"P6\n320 320\n255\n".len()..];
+    assert_eq!(rgb.len(), 320 * 320 * 3);
+    let face: Vec<u8> = rgb
+        .chunks_exact(3)
+        .map(|pixel| {
+            let luma = 0.2126 * f64::from(pixel[0])
+                + 0.7152 * f64::from(pixel[1])
+                + 0.0722 * f64::from(pixel[2]);
+            luma.round() as u8
+        })
+        .collect();
+    assert_eq!(face.len(), 320 * 320);
+    let mut gray_result = TvInferenceResult {
+        status: -99,
+        confidence: -1.0,
+    };
+    let status = unsafe {
+        tv_inference_detect_gray8_scored(
+            handle,
+            face.as_ptr(),
+            face.len(),
+            320,
+            320,
+            320,
+            0.5,
+            &mut gray_result,
+        )
+    };
+    assert_eq!(status, 1);
+    assert_eq!(gray_result.status, 1);
+    assert!(gray_result.confidence >= 0.5);
+    unsafe { tv_inference_destroy(handle) };
+}
+
+/// Decodes an occlusion fixture into top-down BGRA rows with a stride of `width * 4`.
+fn decode_bgra(path: &std::path::Path) -> (u32, u32, Vec<u8>) {
+    let rgba = image::open(path)
+        .unwrap_or_else(|err| panic!("decode {}: {err}", path.display()))
+        .to_rgba8();
+    let (width, height) = rgba.dimensions();
+    // The image crate yields RGBA rows top-down; the detector takes BGRA.
+    let bgra: Vec<u8> = rgba
+        .pixels()
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
+        .collect();
+    (width, height, bgra)
+}
+
+fn detect_bgra(
+    handle: *mut TvInferenceHandle,
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+) -> (i32, TvInferenceResult) {
+    let mut result = TvInferenceResult {
+        status: -99,
+        confidence: -1.0,
+    };
+    let status = unsafe {
+        tv_inference_detect_bgra(
+            handle,
+            bgra.as_ptr(),
+            bgra.len(),
+            width,
+            height,
+            width as usize * 4,
+            &mut result,
+        )
+    };
+    (status, result)
+}
+
+fn detect_bgra_scored(
+    handle: *mut TvInferenceHandle,
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    min_confidence: f32,
+) -> (i32, TvInferenceResult) {
+    let mut result = TvInferenceResult {
+        status: -99,
+        confidence: -1.0,
+    };
+    let status = unsafe {
+        tv_inference_detect_bgra_scored(
+            handle,
+            bgra.as_ptr(),
+            bgra.len(),
+            width,
+            height,
+            width as usize * 4,
+            min_confidence,
+            &mut result,
+        )
+    };
+    (status, result)
 }
