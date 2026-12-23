@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.9 - 2026-12-23
+
 ### Added
 
 - A minimum face confidence slider in Settings > Advanced, from 30 % to 90 % in steps of 5 (default 50 %), with a button that restores the default and the score of the last check (macOS and Windows). Raise it when the app sees someone who is not there, such as an object taken for a face. See ADR 0055.
