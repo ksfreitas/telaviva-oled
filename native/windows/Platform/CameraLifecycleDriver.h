@@ -46,6 +46,8 @@ public:
     //  - If camera.retryInMs is set, one retry is armed for the generation. When it elapses and the
     //    last reported status was busy or unavailable, camera_status "unknown" is submitted. A null
     //    retryInMs, a policy change or shutdown cancels it; other same-generation snapshots keep it.
+    //  - settings.face_confidence_percent is the minimum for the next analysis. A change applies from the next frame and
+    //    neither restarts nor reopens the camera.
     //  - Once the driver has shut down, later snapshots are ignored.
     void onSnapshot(const Snapshot& snapshot);
 
@@ -73,6 +75,7 @@ public:
     //    stale or disabled session is dropped.
     //  - camera_status is included only for the unavailable outcomes (permission,
     //    unavailable, busy, error). The core sets "ready" itself for the other outcomes.
+    //  - present and absent carry the analyzer's confidence when it has one; other outcomes carry none.
     //  - Infrared (the session was opened on the infrared sensor): present and absent are
     //    presence_observation with sensor infrared. Unusable, error, a missed acquisition deadline and
     //    any infrared open or backend failure are infrared_status instead. They never reach presence or

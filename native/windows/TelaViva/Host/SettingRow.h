@@ -85,4 +85,16 @@ struct UnitNumberBox
 // Callers set LargeChange themselves.
 UnitNumberBox MakeNumberBox(double minimum, double maximum, double value, double smallChange, std::wstring_view unit);
 
+// A slider with its value as a whole percent: element is the slider followed by the percent text, which is
+// what a row takes as its control. slider is the slider itself, for reading and setting the value.
+struct PercentSlider
+{
+    winrt::Microsoft::UI::Xaml::Controls::Slider slider{ nullptr };
+    winrt::Microsoft::UI::Xaml::FrameworkElement element{ nullptr };
+};
+
+// Horizontal slider about 160 px wide that snaps to step, with the percent text beside it. The percent text
+// follows the value, and the slider's automation name is name with its item status set to the same percent.
+PercentSlider MakePercentSlider(double minimum, double maximum, double value, double step, winrt::hstring const& name);
+
 }  // namespace telaviva::host

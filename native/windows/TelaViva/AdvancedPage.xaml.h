@@ -30,6 +30,8 @@ namespace winrt::TelaViva::implementation
         void fillDeviceBox();
         // Sets the camera switch from the stored setting without submitting the change.
         void syncAlwaysOn();
+        // Sets the minimum face confidence slider from the stored setting without submitting the change.
+        void syncFaceConfidence();
         // Starts the one-second poll that updates the in-use line and the notice.
         void startPolling();
         void updateReport();
@@ -41,6 +43,12 @@ namespace winrt::TelaViva::implementation
         std::vector<std::string> deviceIds_;
 
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch alwaysOnSwitch_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Slider faceConfidenceSlider_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button faceConfidenceDefault_{ nullptr };
+        // Shows the last check's reading; updateReport sets its text.
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock faceConfidenceReading_{ nullptr };
+        // Whole percent last submitted or synced, so the slider's echo of a synced value is not submitted again. -1 before the first sync.
+        int faceConfidenceSynced_ = -1;
         winrt::Microsoft::UI::Xaml::Controls::ComboBox deviceBox_{ nullptr };
         // The device-in-use status line, built by MakeStatusLine and updated by the poll.
         winrt::Microsoft::UI::Xaml::FrameworkElement inUseLine_{ nullptr };

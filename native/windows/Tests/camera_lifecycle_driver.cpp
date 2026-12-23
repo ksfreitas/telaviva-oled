@@ -47,9 +47,10 @@ bool contains(const std::string& text, const std::string& needle)
 
 class FakeAnalyzer final : public IFrameAnalyzer {
 public:
-    FrameAnalysis detect(const CameraFrame&) override
+    FrameAnalysis detect(const CameraFrame&, float minConfidence) override
     {
         ++detectCalls;
+        minConfidences.push_back(minConfidence);
         return detectResult;
     }
 
@@ -66,6 +67,7 @@ public:
     int detectCalls = 0;
     int assessCalls = 0;
     int releaseCalls = 0;
+    std::vector<float> minConfidences;  // minimum passed to each detect call, in order
 };
 
 // Records every submitted command, in order.
@@ -1350,4 +1352,104 @@ TEST(lifecycle_driver_infrared_frame_at_0_81_seconds_after_open_is_analysed)
     CHECK_EQ(rig.analyzer.detectCalls, 1);
     CHECK(hasPresence(rig.submitter, "present", ""));
     CHECK(!rig.camera.isOpen());
+}
+
+// The minimum confidence is the snapshot's face_confidence_percent over 100. 25 and 75 are exact in float.
+TEST(lifecycle_driver_color_frame_passes_the_snapshot_minimum_to_the_analyzer)
+{
+    Rig rig;
+    Snapshot snapshot = snapshotFor("face", "single_frame", 5, 1000.0, false);
+    snapshot.settings.face_confidence_percent = 25.0;
+    rig.driver.onSnapshot(snapshot);
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK(rig.analyzer.minConfidences.size() == 1 && rig.analyzer.minConfidences[0] == 0.25f);
+}
+
+TEST(lifecycle_driver_infrared_frame_passes_the_snapshot_minimum_to_the_analyzer)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    Snapshot snapshot = infraredSnapshot(5);
+    snapshot.settings.face_confidence_percent = 75.0;
+    rig.driver.onSnapshot(snapshot);
+    advanceSeconds(rig, 1);
+    deliverLitInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK(rig.analyzer.minConfidences.size() == 1 && rig.analyzer.minConfidences[0] == 0.75f);
+}
+
+// A new minimum applies to the next frame of an open session, and the camera is neither closed nor reopened.
+TEST(lifecycle_driver_changed_minimum_applies_to_the_next_frame_without_reopening_the_camera)
+{
+    Rig rig;
+    Snapshot first = snapshotFor("face", "continuous_monitoring", 3, 1000.0, true);
+    first.settings.face_confidence_percent = 25.0;
+    rig.driver.onSnapshot(first);
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(rig.analyzer.minConfidences.size() == 1 && rig.analyzer.minConfidences[0] == 0.25f);
+
+    // Same generation and policy, so the session stays open and the next check uses the new minimum.
+    Snapshot second = snapshotFor("face", "continuous_monitoring", 3, 1000.0, true);
+    second.settings.face_confidence_percent = 75.0;
+    rig.driver.onSnapshot(second);
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 2);
+    CHECK(rig.analyzer.minConfidences.size() == 2 && rig.analyzer.minConfidences[1] == 0.75f);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK_EQ(rig.camera.counters().close, 0);
+    CHECK(rig.camera.isOpen());
+}
+
+// Without a value in the snapshot the minimum is the 50 percent default, which is 0.5.
+TEST(lifecycle_driver_minimum_is_half_when_the_snapshot_sets_no_value)
+{
+    Rig rig;
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(rig.analyzer.minConfidences.size() == 1 && rig.analyzer.minConfidences[0] == 0.5f);
+}
+
+// The analyzer's confidence is reported with present and absent results.
+TEST(lifecycle_driver_confidence_is_reported_with_present_and_absent)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present, 0.75f};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(contains(lastPresence(rig.submitter), "\"confidence\":0.75"));
+
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent, 0.25f};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 6, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "absent", ""));
+    CHECK(contains(lastPresence(rig.submitter), "\"confidence\":0.25"));
+}
+
+// Insufficient light and errors carry no confidence, even when the analyzer sets one.
+TEST(lifecycle_driver_confidence_is_not_reported_for_insufficient_light_or_errors)
+{
+    Rig dark;
+    dark.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight, 0.75f};
+    dark.driver.onSnapshot(snapshotFor("face", "continuous_return", 9, 1000.0, false));
+    advanceSeconds(dark, 1);
+    deliverFrame(dark);
+    CHECK(hasPresence(dark.submitter, "insufficient_light", ""));
+    CHECK(!contains(lastPresence(dark.submitter), "\"confidence\""));
+
+    Rig failed;
+    failed.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Error, 0.75f};
+    failed.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(failed, 1);
+    deliverFrame(failed);
+    CHECK(hasPresence(failed.submitter, "unavailable", "error"));
+    CHECK(!contains(lastPresence(failed.submitter), "\"confidence\""));
 }

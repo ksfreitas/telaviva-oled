@@ -1,5 +1,7 @@
 #include "SettingsModel.h"
 
+#include "FaceConfidence.h"
+
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -205,6 +207,7 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings)
     // The core accepts only "lock" and "screensaver" and falls back to lock.
     draft.absenceAction = settings.absence_action == "screensaver" ? "screensaver" : "lock";
     draft.infraredPresence = settings.infrared_presence;
+    draft.faceConfidencePercent = settings.face_confidence_percent;
     return draft;
 }
 
@@ -223,6 +226,9 @@ SettingsDraft clampToCoreRanges(SettingsDraft draft)
     draft.volumeKeyStep = clampStep(draft.volumeKeyStep);
     // Whole seconds: round first, then clamp, so 0.4 becomes 1 and 2.5 becomes 3. NaN still becomes 5.
     draft.lockDelayS = clampNumber(std::round(draft.lockDelayS), kLockDelayMin, kLockDelayMax, 5.0);
+    draft.faceConfidencePercent =
+        clampNumber(draft.faceConfidencePercent, kFaceConfidenceMinPercent, kFaceConfidenceMaxPercent,
+                    kFaceConfidenceDefaultPercent);
 
     std::map<std::string, double> targets;
     for (const auto& [id, value] : draft.screensaverTargets) {
@@ -303,6 +309,7 @@ std::string buildSettingsPayload(const SettingsDraft& input)
     settings.add("lock_delay_s", numberText(draft.lockDelayS));
     settings.add("absence_action", jsonQuote(draft.absenceAction));
     settings.add("infrared_presence", boolText(draft.infraredPresence));
+    settings.add("face_confidence_percent", numberText(draft.faceConfidencePercent));
 
     return buildUpdateSettings(settings.finish());
 }

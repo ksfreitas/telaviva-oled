@@ -8,12 +8,15 @@
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Microsoft.UI.Xaml.Media.h>
 #include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Text.h>
 
+#include <cmath>
 #include <functional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -104,6 +107,8 @@ xc::StackPanel buildLabels(winrt::hstring const& header, winrt::hstring const& d
     title.Text(header);
     title.Style(themeStyle(L"BodyTextBlockStyle"));
     title.TextWrapping(xaml::TextWrapping::Wrap);
+    // An empty header collapses, so a row that only continues the one above has no blank first line.
+    title.Visibility(header.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
 
     xc::StackPanel labels;
     labels.VerticalAlignment(xaml::VerticalAlignment::Center);
@@ -272,6 +277,14 @@ void bindChildDimming(xc::StackPanel const& labels, xaml::UIElement const& contr
             });
         }
     }
+}
+
+// Shows the value as a whole percent beside the slider, and as the slider's item status for screen readers.
+void setPercentText(xc::Slider const& slider, xc::TextBlock const& label, double value)
+{
+    const winrt::hstring text{ std::to_wstring(std::lround(value)) + L"%" };
+    label.Text(text);
+    xaml::Automation::AutomationProperties::SetItemStatus(slider, text);
 }
 
 }  // namespace
@@ -578,6 +591,45 @@ UnitNumberBox MakeNumberBox(double minimum, double maximum, double value, double
 
     UnitNumberBox result;
     result.box = box;
+    result.element = element;
+    return result;
+}
+
+PercentSlider MakePercentSlider(double minimum, double maximum, double value, double step, winrt::hstring const& name)
+{
+    xc::Slider slider;
+    slider.Minimum(minimum);
+    slider.Maximum(maximum);
+    slider.Value(value);
+    slider.StepFrequency(step);
+    slider.SmallChange(step);
+    slider.LargeChange(2 * step);
+    slider.SnapsTo(xc::Primitives::SliderSnapsTo::StepValues);
+    slider.Width(160);
+    slider.VerticalAlignment(xaml::VerticalAlignment::Center);
+    xaml::Automation::AutomationProperties::SetName(slider, name);
+
+    xc::TextBlock label;
+    label.FontSize(14);
+    // Wide enough for "NN%", so the row does not shift as the value changes between two and three digits.
+    label.MinWidth(40);
+    label.VerticalAlignment(xaml::VerticalAlignment::Center);
+    label.Margin(xaml::Thickness{ 8, 0, 0, 0 });
+    // Decorative: the slider's item status carries the percent for screen readers.
+    xaml::Automation::AutomationProperties::SetAccessibilityView(label, xaml::Automation::Peers::AccessibilityView::Raw);
+    setPercentText(slider, label, slider.Value());
+    slider.ValueChanged([label](auto const& sender, auto const&) {
+        const auto current = sender.as<xc::Slider>();
+        setPercentText(current, label, current.Value());
+    });
+
+    xc::StackPanel element;
+    element.Orientation(xc::Orientation::Horizontal);
+    element.Children().Append(slider);
+    element.Children().Append(label);
+
+    PercentSlider result;
+    result.slider = slider;
     result.element = element;
     return result;
 }

@@ -77,6 +77,8 @@ struct SettingsSnapshot {
     std::string absence_action = "lock";
     // Infrared presence detection. The default matches the core for a snapshot that omits it.
     bool infrared_presence = true;
+    // Minimum face confidence in percent. The default matches the core for a snapshot that omits it.
+    double face_confidence_percent = 50.0;
 };
 
 struct ChannelSnapshot {
@@ -155,6 +157,8 @@ struct CameraSnapshot {
     bool infraredAvailable = false;
     // The infrared status from the core: off, none, ready, active, or the last infrared failure.
     std::string infraredStatus = "none";
+    // Face confidence the core reports for the camera; empty unless the snapshot sends a number.
+    std::optional<double> faceConfidence;
 };
 
 struct PowerSnapshot {
@@ -217,9 +221,11 @@ std::string buildPower(std::optional<bool> onBattery);
 std::string buildScreensaver(const std::string& state);
 std::string buildKeepAwakeSession(bool active);
 // Color is the default and adds no sensor key; Infrared adds "sensor":"infrared".
+// A confidence is written only with a value, and only for present and absent observations.
 std::string buildPresenceObservation(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration,
                                      const std::optional<std::string>& cameraStatus,
-                                     CameraSensor sensor = CameraSensor::Color);
+                                     CameraSensor sensor = CameraSensor::Color,
+                                     std::optional<double> confidence = std::nullopt);
 // Reports the state of the infrared sensor. It is never a presence observation.
 std::string buildInfraredStatus(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration);
 std::string buildCameraStatus(const std::string& status, std::optional<uint64_t> generation);

@@ -247,6 +247,24 @@
   <data name="alwaysOnCameraWarning" xml:space="preserve">
     <value>Algumas câmeras passam a ter problemas de detecção e eventos de "pouca iluminação", porque a câmera é aberta só a cada verificação.</value>
   </data>
+  <data name="faceConfidence.title" xml:space="preserve">
+    <value>Confiança mínima do rosto</value>
+  </data>
+  <data name="faceConfidence.help" xml:space="preserve">
+    <value>O quanto o detector precisa ter certeza para contar um rosto. Aumente se o app vê alguém quando não há ninguém. Diminua se o app não reconhece você. Valores baixos podem tomar objetos por um rosto e manter a tela acesa.</value>
+  </data>
+  <data name="faceConfidence.useDefault" xml:space="preserve">
+    <value>Usar padrão (50%)</value>
+  </data>
+  <data name="faceConfidence.reading" xml:space="preserve">
+    <value>Última verificação: {0}%</value>
+  </data>
+  <data name="faceConfidence.noReading" xml:space="preserve">
+    <value>Última verificação: ainda sem leitura</value>
+  </data>
+  <data name="faceConfidence.readingHelp" xml:space="preserve">
+    <value>Para testar o ambiente, saia da imagem da câmera, mas onde ainda consiga ler este número. Se um valor continuar aparecendo, escolha um acima dele.</value>
+  </data>
   <data name="saver" xml:space="preserve">
     <value>Reduzir durante o protetor de tela</value>
   </data>

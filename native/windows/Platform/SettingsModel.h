@@ -41,6 +41,8 @@ struct SettingsDraft {
     std::string absenceAction = "lock";
     // Infrared presence detection, on by default as the core defaults it.
     bool infraredPresence = true;
+    // Minimum face confidence in percent, 30 to 90.
+    double faceConfidencePercent = 50;
 };
 
 SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings);
@@ -50,6 +52,7 @@ SettingsDraft draftFromSnapshotSettings(const SettingsSnapshot& settings);
 // The presence threshold, global and per-display, clamps to 1..90 (a stored 0 is raised
 // to 1), and NaN becomes the default (20 globally). The return interval defaults to 0.5 s.
 // The lock delay rounds to whole seconds, then clamps to 1..300; NaN becomes 5.
+// The face confidence clamps to 30..90 percent; NaN becomes 50.
 // Locales other than auto, en-US and pt-BR become auto. Empty or over-512-byte keys
 // are dropped. protection_disabled keeps at most 128 entries, the core's limit.
 // An inference device other than auto, cpu, ane, gpu or a gpu:vvvv:dddd:n selector

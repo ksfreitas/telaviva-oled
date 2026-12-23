@@ -30,9 +30,12 @@
 namespace telaviva {
 
 // Seam over the C ABI in telaviva_inference.h, so tests run without the runtime.
-// Status values follow TV_INFERENCE_*: detect returns 0 absent, 1 present,
-// 2 insufficient light, or a negative error; detectGray8 returns 0, 1, 4 unusable or
-// a negative error; assessLight returns 0, 2 or negative.
+// Status values follow TV_INFERENCE_*: detect and detectScored return 0 absent, 1 present,
+// 2 insufficient light, or a negative error; detectGray8 and detectGray8Scored return 0, 1,
+// 4 unusable or a negative error; assessLight returns 0, 2 or negative.
+// The scored variants take the minimum face confidence and write the highest face score to
+// confidence, which is 0 for insufficient light, unusable and errors. Live frames use them;
+// the unscored detect and detectGray8 serve only the device self-test.
 // provider is TV_INFERENCE_PROVIDER_CPU or TV_INFERENCE_PROVIDER_DIRECTML_CANDIDATE.
 struct IDetectorApi {
     virtual ~IDetectorApi() = default;
@@ -40,8 +43,12 @@ struct IDetectorApi {
     virtual void* create(const std::wstring& runtimePath, const std::wstring& modelPath, int provider,
                          uint32_t deviceIndex) = 0;
     virtual int detect(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride) = 0;
+    virtual int detectScored(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride,
+                             float minConfidence, float& confidence) = 0;
     // Top-down single-channel gray8 frame with stride >= width. Same statuses as detect, plus 4 (unusable).
     virtual int detectGray8(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride) = 0;
+    virtual int detectGray8Scored(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride,
+                                  float minConfidence, float& confidence) = 0;
     virtual int assessLight(const uint8_t* bgra, size_t len, int width, int height, int stride) = 0;
     virtual int selectedProvider(void* handle) = 0;
     // 1 when the loaded runtime can register DirectML, 0 otherwise.
@@ -55,7 +62,11 @@ public:
     void* create(const std::wstring& runtimePath, const std::wstring& modelPath, int provider,
                  uint32_t deviceIndex) override;
     int detect(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride) override;
+    int detectScored(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride,
+                     float minConfidence, float& confidence) override;
     int detectGray8(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride) override;
+    int detectGray8Scored(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride,
+                          float minConfidence, float& confidence) override;
     int assessLight(const uint8_t* bgra, size_t len, int width, int height, int stride) override;
     int selectedProvider(void* handle) override;
     int directmlAvailable() override;
@@ -89,7 +100,7 @@ public:
     InferenceHost(const InferenceHost&) = delete;
     InferenceHost& operator=(const InferenceHost&) = delete;
 
-    FrameAnalysis detect(const CameraFrame& frame) override;
+    FrameAnalysis detect(const CameraFrame& frame, float minConfidence) override;
     FrameAnalysis assessLight(const CameraFrame& frame) override;
     void releaseIdle() override;
 
@@ -131,8 +142,9 @@ private:
     // Requires mutex_. Runs the self-test frame through one session and times the call.
     SelfTestSample timedSelfTestLocked(void* handle);
     // Requires mutex_. Called when an accelerated session errors on a frame: records the
-    // marker (automatic only), moves to CPU for the process and retries the frame there.
-    int fallBackToCpuLocked(const CameraFrame& frame);
+    // marker (automatic only), moves to CPU for the process and retries the frame there with
+    // the same minimum. The retry's confidence is written to confidence.
+    int fallBackToCpuLocked(const CameraFrame& frame, float minConfidence, float& confidence);
     // Requires mutex_. Records a failure marker for activeKey_, only for an automatic candidate.
     void recordLocked(FailureReason reason);
     // Requires mutex_. Writes one Info line when diagnostics are configured.

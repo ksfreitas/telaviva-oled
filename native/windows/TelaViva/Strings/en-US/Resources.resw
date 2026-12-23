@@ -247,6 +247,24 @@
   <data name="alwaysOnCameraWarning" xml:space="preserve">
     <value>Some cameras start having detection problems and "low light" events, because the camera is opened only for each check.</value>
   </data>
+  <data name="faceConfidence.title" xml:space="preserve">
+    <value>Minimum face confidence</value>
+  </data>
+  <data name="faceConfidence.help" xml:space="preserve">
+    <value>How sure the detector must be before it counts a face. Raise it if the app sees someone when nobody is there. Lower it if the app misses you. Low values can take objects for a face and keep the screen lit.</value>
+  </data>
+  <data name="faceConfidence.useDefault" xml:space="preserve">
+    <value>Use default (50%)</value>
+  </data>
+  <data name="faceConfidence.reading" xml:space="preserve">
+    <value>Last check: {0}%</value>
+  </data>
+  <data name="faceConfidence.noReading" xml:space="preserve">
+    <value>Last check: no reading yet</value>
+  </data>
+  <data name="faceConfidence.readingHelp" xml:space="preserve">
+    <value>To test the room, step out of the camera's view where you can still read this. If a number stays here, choose a value above it.</value>
+  </data>
   <data name="saver" xml:space="preserve">
     <value>Dim while the screensaver is active</value>
   </data>

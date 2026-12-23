@@ -3,6 +3,7 @@
 #include "CameraSelection.h"
 #include "CameraSensor.h"
 #include "CameraStatus.h"
+#include "FaceConfidence.h"
 
 #include <algorithm>
 #include <charconv>
@@ -140,6 +141,16 @@ const char* statusName(AnalysisStatus status)
     return "unavailable";
 }
 
+// Only present and absent results carry the face confidence; insufficient light and errors never do.
+std::optional<double> presenceConfidence(const FrameAnalysis& analysis)
+{
+    const bool presence = analysis.status == AnalysisStatus::Present || analysis.status == AnalysisStatus::Absent;
+    if (!presence || !analysis.confidence) {
+        return std::nullopt;
+    }
+    return static_cast<double>(*analysis.confidence);
+}
+
 }  // namespace
 
 struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
@@ -167,6 +178,8 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         selectedCameraId_ = snapshot.settings.selected_camera_id;
         cameraHistory_ = snapshot.settings.camera_history;
         alwaysOn_ = snapshot.settings.always_on_camera;
+        // Read by the next analysis only, so a change of the minimum does not restart or reopen the session.
+        minConfidence_ = faceConfidenceFraction(snapshot.settings.face_confidence_percent);
         const std::string cameraIds = lifecycleCameraIdList({}, selectedCameraId_);
         const std::string reply = lifecycle_.step(reconcileEvent(snapshot.camera.mode, snapshot.camera.captureMode,
                                                                  snapshot.camera.generation, cameraIds, alwaysOn_,
@@ -327,11 +340,12 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
         ++timeoutEpoch_;
         inferenceRequested_ = false;
         const bool keepOpen = keepSessionOpen();
+        const float minConfidence = minConfidence_;
         lock.unlock();
         flush(fx);
 
         // Analysis runs without the mutex. The result is dropped if the session ended meanwhile.
-        const FrameAnalysis analysis = light ? analyzer_.assessLight(frame) : analyzer_.detect(frame);
+        const FrameAnalysis analysis = light ? analyzer_.assessLight(frame) : analyzer_.detect(frame, minConfidence);
 
         lock.lock();
         if (stopped_ || !sampling_ || session != session_) {
@@ -343,7 +357,8 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
             // Only present and absent are infrared presence results. Anything else is a non-result: it
             // reports infrared_status, closes the session and leaves presence and the camera status alone.
             if (analysis.status == AnalysisStatus::Present || analysis.status == AnalysisStatus::Absent) {
-                reportLocked(statusName(analysis.status), nullptr, CameraSensor::Infrared);
+                reportLocked(statusName(analysis.status), nullptr, CameraSensor::Infrared,
+                             presenceConfidence(analysis));
             } else if (analysis.status == AnalysisStatus::Unusable &&
                        frame.steadySeconds < sessionOpenedAt_ + kInfraredUnusableGraceSeconds) {
                 // An unusable frame early in the open is ignored: nothing is submitted and the session stays open for
@@ -363,7 +378,7 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
             // The settle reports the outcome later, so nothing is sent now.
             keep = true;
         } else {
-            reportLocked(statusName(analysis.status), nullptr);
+            reportLocked(statusName(analysis.status), nullptr, CameraSensor::Color, presenceConfidence(analysis));
         }
         if (!keep) {
             stopCapture(end);
@@ -407,6 +422,8 @@ private:
     std::string captureMode_ = "single_frame";
     uint64_t generation_ = 0;
     bool alwaysOn_ = false;
+    // The face confidence minimum as a fraction, from the latest snapshot. The default applies until the first one.
+    float minConfidence_ = faceConfidenceFraction(kFaceConfidenceDefaultPercent);
     std::optional<std::string> selectedCameraId_;
     std::vector<std::string> cameraHistory_;  // settings.camera_history, most recent first.
     bool lidClosed_ = false;  // The lid is closed; built-in cameras are not used (FR-020).
@@ -480,7 +497,8 @@ private:
 
     // Under the mutex. Sends the result only when the lifecycle accepts the sample's generation.
     // The sensor is named only for infrared, so color observations keep their wire form.
-    void reportLocked(const char* status, const char* cameraStatus, CameraSensor sensor = CameraSensor::Color)
+    void reportLocked(const char* status, const char* cameraStatus, CameraSensor sensor = CameraSensor::Color,
+                      std::optional<double> confidence = std::nullopt)
     {
         const std::string reply = lifecycle_.step(generationEvent(sampleGeneration_));
         if (rawField(reply, "value") != "true") {
@@ -491,7 +509,8 @@ private:
         if (cameraStatus != nullptr) {
             field = cameraStatus;
         }
-        submitter_.submit(buildPresenceObservation(status, clock_.epochMillis(), sampleGeneration_, field, sensor));
+        submitter_.submit(
+            buildPresenceObservation(status, clock_.epochMillis(), sampleGeneration_, field, sensor, confidence));
     }
 
     // Under the mutex. Reports one infrared attempt as infrared_status. It is a non-result: presence, the

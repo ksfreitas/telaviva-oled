@@ -233,6 +233,45 @@ TEST(json_codec_presence_observation_sensor)
              std::string(R"({"type":"presence_observation","status":"present","captured_at_ms":1700000000456,"camera_generation":4,"camera_status":"busy","sensor":"infrared"})"));
 }
 
+// The confidence is an optional number on present and absent observations, written after the sensor key.
+TEST(json_codec_presence_observation_confidence_fields)
+{
+    const std::string color = telaviva::buildPresenceObservation(
+        "present", 1700000000123ULL, 4, std::nullopt, telaviva::CameraSensor::Color, 0.5);
+    CHECK_EQ(compact(color),
+             std::string(R"({"type":"presence_observation","status":"present","captured_at_ms":1700000000123,"camera_generation":4,"confidence":0.5})"));
+
+    const std::string infrared = telaviva::buildPresenceObservation(
+        "absent", 1700000000123ULL, 4, std::nullopt, telaviva::CameraSensor::Infrared, 0.25);
+    CHECK_EQ(compact(infrared),
+             std::string(R"({"type":"presence_observation","status":"absent","captured_at_ms":1700000000123,"camera_generation":4,"sensor":"infrared","confidence":0.25})"));
+
+    const std::string infraredWithStatus = telaviva::buildPresenceObservation(
+        "present", 1700000000456ULL, 4, std::optional<std::string>{"busy"}, telaviva::CameraSensor::Infrared, 0.25);
+    CHECK_EQ(compact(infraredWithStatus),
+             std::string(R"({"type":"presence_observation","status":"present","captured_at_ms":1700000000456,"camera_generation":4,"camera_status":"busy","sensor":"infrared","confidence":0.25})"));
+}
+
+// Only present and absent observations carry the confidence; other statuses omit it even when a value is given.
+TEST(json_codec_presence_observation_confidence_omitted_for_other_statuses)
+{
+    const std::string unavailable = telaviva::buildPresenceObservation(
+        "unavailable", 1700000000123ULL, 4, std::nullopt, telaviva::CameraSensor::Color, 0.5);
+    CHECK_EQ(compact(unavailable),
+             std::string(R"({"type":"presence_observation","status":"unavailable","captured_at_ms":1700000000123,"camera_generation":4})"));
+}
+
+// Without a confidence value the wire text is the same as before the parameter existed.
+TEST(json_codec_presence_observation_no_confidence_value_keeps_wire_text)
+{
+    const std::string withoutConfidence = telaviva::buildPresenceObservation(
+        "present", 1700000000123ULL, 4, std::nullopt, telaviva::CameraSensor::Infrared);
+    const std::string explicitNullopt = telaviva::buildPresenceObservation(
+        "present", 1700000000123ULL, 4, std::nullopt, telaviva::CameraSensor::Infrared, std::nullopt);
+    CHECK_EQ(explicitNullopt, withoutConfidence);
+    CHECK(!contains(explicitNullopt, R"("confidence")"));
+}
+
 TEST(json_codec_infrared_status_fields)
 {
     CHECK_EQ(compact(telaviva::buildInfraredStatus("ready", 1700000000123ULL, 4)),
@@ -668,6 +707,28 @@ TEST(json_codec_settings_defaults_without_settings_object)
     CHECK(nearly(defaults.lock_delay_s, 5.0));
 }
 
+// face_confidence_percent is read as written; a missing, null or wrong-typed value reads as the 50 default.
+TEST(json_codec_face_confidence_percent_parses_and_defaults)
+{
+    const telaviva::Snapshot present = telaviva::parseSnapshot(R"({"settings":{"face_confidence_percent":62.5}})");
+    CHECK(nearly(present.settings.face_confidence_percent, 62.5));
+
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    CHECK(nearly(absent.settings.face_confidence_percent, 50.0));
+
+    const telaviva::Snapshot explicitNull = telaviva::parseSnapshot(R"({"settings":{"face_confidence_percent":null}})");
+    CHECK(nearly(explicitNull.settings.face_confidence_percent, 50.0));
+
+    const telaviva::Snapshot wrongType = telaviva::parseSnapshot(R"({"settings":{"face_confidence_percent":"70"}})");
+    CHECK(nearly(wrongType.settings.face_confidence_percent, 50.0));
+
+    const telaviva::Snapshot noSettings = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(nearly(noSettings.settings.face_confidence_percent, 50.0));
+
+    const telaviva::SettingsSnapshot defaults{};
+    CHECK(nearly(defaults.face_confidence_percent, 50.0));
+}
+
 // The return interval and presence threshold pass through the parser unchanged at their limits.
 TEST(json_codec_settings_limits_pass_through_exactly)
 {
@@ -814,6 +875,30 @@ TEST(json_codec_camera_infrared_fields_default_when_missing_null_or_wrong_type)
     CHECK(!noCamera.camera.presenceSensor.has_value());
     CHECK(!noCamera.camera.infraredAvailable);
     CHECK_EQ(noCamera.camera.infraredStatus, std::string("none"));
+}
+
+// camera.face_confidence is read as a number; a null, missing or wrong-typed value leaves it empty.
+TEST(json_codec_camera_face_confidence_number_or_empty)
+{
+    const telaviva::Snapshot present = telaviva::parseSnapshot(R"({"camera":{"status":"ready","face_confidence":0.25}})");
+    CHECK(nearlyOpt(present.camera.faceConfidence, 0.25));
+
+    const telaviva::Snapshot explicitNull =
+        telaviva::parseSnapshot(R"({"camera":{"status":"ready","face_confidence":null}})");
+    CHECK(!explicitNull.camera.faceConfidence.has_value());
+
+    const telaviva::Snapshot absent = telaviva::parseSnapshot(R"({"camera":{"status":"ready"}})");
+    CHECK(!absent.camera.faceConfidence.has_value());
+
+    const telaviva::Snapshot wrongType =
+        telaviva::parseSnapshot(R"({"camera":{"status":"ready","face_confidence":"0.25"}})");
+    CHECK(!wrongType.camera.faceConfidence.has_value());
+
+    const telaviva::Snapshot noCamera = telaviva::parseSnapshot(R"({"revision":1})");
+    CHECK(!noCamera.camera.faceConfidence.has_value());
+
+    const telaviva::CameraSnapshot defaults{};
+    CHECK(!defaults.faceConfidence.has_value());
 }
 
 TEST(json_codec_inference_device_defaults_to_auto_when_missing)

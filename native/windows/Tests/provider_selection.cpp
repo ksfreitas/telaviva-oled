@@ -110,6 +110,21 @@ public:
 
     int detectGray8(void*, const uint8_t*, size_t, int, int, int) override { return 0; }
 
+    // The scored entry points answer like the unscored ones; the provider tests never read confidence.
+    int detectScored(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride, float,
+                     float& confidence) override
+    {
+        confidence = 1.0f;
+        return detect(handle, bgra, len, width, height, stride);
+    }
+
+    int detectGray8Scored(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride, float,
+                          float& confidence) override
+    {
+        confidence = 1.0f;
+        return detectGray8(handle, gray, len, width, height, stride);
+    }
+
     int assessLight(const uint8_t*, size_t, int, int, int) override { return 0; }
 
     int selectedProvider(void* handle) override { return providerOf(handle); }
@@ -318,7 +333,7 @@ TEST(provider_selection_auto_uses_integrated_adapter_index_and_ends_accelerated)
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
     CHECK(!host.report().decided);
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kDirectMl);
     // Accelerated create carries the integrated index; the CPU reference follows it.
     CHECK(api.createProviders.size() == 2 && api.createProviders[0] == kDirectMl &&
@@ -347,7 +362,7 @@ TEST(provider_selection_auto_with_only_discrete_adapter_never_creates_directml_s
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK_EQ(api.createsWith(kDirectMl), std::size_t(0));
     CHECK_EQ(api.directMlDetects, 0);
@@ -370,7 +385,7 @@ TEST(provider_selection_software_adapter_at_index_zero_does_not_shift_integrated
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kDirectMl);
     CHECK(api.createProviders.size() == 2 && api.createProviders[0] == kDirectMl &&
           api.createDeviceIndices[0] == 1u);
@@ -391,7 +406,7 @@ TEST(provider_selection_explicit_discrete_adapter_ignores_its_marker_and_uses_ow
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
     host.setPreference(kDiscreteId);
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kDirectMl);
     CHECK(api.createProviders.size() == 2 && api.createProviders[0] == kDirectMl &&
           api.createDeviceIndices[0] == 0u);
@@ -414,7 +429,7 @@ TEST(provider_selection_auto_register_failure_falls_back_to_cpu_and_records_mark
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK_EQ(api.directMlDetects, 0);
     CHECK_EQ(api.createsWith(kCpu), std::size_t(1));
@@ -437,7 +452,7 @@ TEST(provider_selection_explicit_register_failure_fails_without_marker)
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
     host.setPreference(kIntegratedId);
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK_EQ(api.directMlDetects, 0);
     CHECK(store.records().empty());
@@ -458,7 +473,7 @@ TEST(provider_selection_auto_self_test_mismatch_falls_back_to_cpu_and_records_ma
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK(store.records().size() == 1 && store.records()[0].reason == FailureReason::SelfTestMismatch);
     CHECK(store.records().size() == 1 && store.records()[0].key == integratedKey());
@@ -478,7 +493,7 @@ TEST(provider_selection_auto_self_test_slow_falls_back_to_cpu_and_records_marker
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK(store.records().size() == 1 && store.records()[0].reason == FailureReason::SelfTestSlow);
     CHECK(store.records().size() == 1 && store.records()[0].key == integratedKey());
@@ -497,7 +512,7 @@ TEST(provider_selection_explicit_self_test_mismatch_fails_without_marker)
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
     host.setPreference(kIntegratedId);
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK(store.records().empty());
     const InferenceReport report = host.report();
@@ -517,7 +532,7 @@ TEST(provider_selection_explicit_self_test_slow_fails_without_marker)
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
     host.setPreference(kIntegratedId);
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK(store.records().empty());
     const InferenceReport report = host.report();
@@ -537,14 +552,14 @@ TEST(provider_selection_second_host_skips_integrated_adapter_with_marker)
         ScriptedDetectorApi first(clock);
         first.directMlStatus = 0;
         InferenceHost host(first, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
-        CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+        CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     }
     CHECK(store.records().size() == 1 && store.records()[0].reason == FailureReason::SelfTestMismatch);
 
     // A second host over the same store does not try the marked adapter again.
     ScriptedDetectorApi second(clock);
     InferenceHost host(second, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK_EQ(second.createsWith(kDirectMl), std::size_t(0));
     CHECK_EQ(second.directMlDetects, 0);
@@ -564,7 +579,7 @@ TEST(provider_selection_marker_for_other_driver_is_cleared_and_adapter_retried)
     store.record(integratedKey("31.0.0.1"), FailureReason::RuntimeError);
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kDirectMl);
     CHECK(host.report().state == DeviceState::Ok);
     CHECK(store.records().empty());
@@ -581,7 +596,7 @@ TEST(provider_selection_marker_for_other_app_version_is_cleared_and_adapter_retr
     store.record(integratedKey(kDriver, "0.0.9"), FailureReason::SelfTestMismatch);
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kDirectMl);
     CHECK(host.report().state == DeviceState::Ok);
     CHECK(store.records().empty());
@@ -598,7 +613,7 @@ TEST(provider_selection_auto_session_failure_falls_back_to_cpu_and_records_marke
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK_EQ(api.createsWith(kDirectMl), std::size_t(1));
     CHECK_EQ(api.directMlDetects, 0);
@@ -618,10 +633,10 @@ TEST(provider_selection_auto_runtime_error_switches_to_cpu_and_records_marker)
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kDirectMl);
     // The failing call is retried on CPU, so presence is not reported absent.
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kCpu);
     CHECK(store.records().size() == 1 && store.records()[0].reason == FailureReason::RuntimeError);
     CHECK(store.records().size() == 1 && store.records()[0].key == integratedKey());
@@ -629,7 +644,7 @@ TEST(provider_selection_auto_runtime_error_switches_to_cpu_and_records_marker)
     CHECK(host.report().reason.has_value() && *host.report().reason == FailureReason::RuntimeError);
 
     // Later frames stay on CPU for the rest of the session.
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(api.directMlDetects, 3);
     CHECK_EQ(api.createsWith(kDirectMl), std::size_t(1));
 }
@@ -644,9 +659,9 @@ TEST(provider_selection_idle_release_recreates_accelerated_session_without_secon
     InferenceFailureStore store(dir.path());
     InferenceHost host(api, scheduler, kRuntime, kModelPath, acceleratedOptions(catalog, store, clock));
 
-    host.detect(validFrame());
+    host.detect(validFrame(), 0.5f);
     host.releaseIdle();
-    CHECK(host.detect(validFrame()).status == AnalysisStatus::Present);
+    CHECK(host.detect(validFrame(), 0.5f).status == AnalysisStatus::Present);
     CHECK_EQ(host.activeProvider(), kDirectMl);
     CHECK_EQ(api.createsWith(kDirectMl), std::size_t(2));
     CHECK_EQ(api.cpuDetects, 1);  // the reference from the first self-test only

@@ -186,6 +186,7 @@ const std::set<std::string> kSettingsKeys = {
     "lock_delay_s",
     "absence_action",
     "infrared_presence",
+    "face_confidence_percent",
 };
 
 }  // namespace
@@ -199,7 +200,7 @@ TEST(settings_payload_has_exactly_the_core_keys)
     CHECK_EQ(root.size(), std::size_t{2});
 
     const std::vector<std::string> keys = keysAtDepth(json, 2);
-    CHECK_EQ(keys.size(), std::size_t{25});
+    CHECK_EQ(keys.size(), std::size_t{26});
     const std::set<std::string> actual(keys.begin(), keys.end());
     CHECK(actual == kSettingsKeys);
 
@@ -859,4 +860,73 @@ TEST(settings_payload_omits_update_check_keys)
     CHECK(actual.count("lastUpdateAttempt") == 0);
     CHECK(!contains(json, R"("autoUpdateCheck")"));
     CHECK(!contains(json, R"("lastUpdateAttempt")"));
+}
+
+// The face confidence is a Settings field: 50 by default, clamped to 30 to 90, written as face_confidence_percent.
+TEST(settings_payload_face_confidence_default_is_fifty)
+{
+    const telaviva::SettingsDraft draft{};
+    CHECK(nearly(draft.faceConfidencePercent, 50.0));
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("50"));
+}
+
+TEST(settings_payload_clamps_face_confidence_both_ends)
+{
+    telaviva::SettingsDraft draft;
+
+    draft.faceConfidencePercent = 10.0;
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("30"));
+    draft.faceConfidencePercent = 29.5;
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("30"));
+    draft.faceConfidencePercent = 95.0;
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("90"));
+    draft.faceConfidencePercent = std::numeric_limits<double>::infinity();
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("90"));
+    // NaN has no order, so it takes the field default (50).
+    draft.faceConfidencePercent = std::numeric_limits<double>::quiet_NaN();
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("50"));
+    draft.faceConfidencePercent = 62.5;
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("62.5"));
+}
+
+TEST(settings_payload_face_confidence_exact_bounds_are_kept)
+{
+    telaviva::SettingsDraft draft;
+    draft.faceConfidencePercent = 30.0;
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("30"));
+    draft.faceConfidencePercent = 90.0;
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("90"));
+}
+
+TEST(settings_payload_clamp_function_handles_face_confidence)
+{
+    telaviva::SettingsDraft draft;
+    draft.faceConfidencePercent = 120.0;
+    CHECK(nearly(telaviva::clampToCoreRanges(draft).faceConfidencePercent, 90.0));
+    draft.faceConfidencePercent = std::numeric_limits<double>::quiet_NaN();
+    CHECK(nearly(telaviva::clampToCoreRanges(draft).faceConfidencePercent, 50.0));
+}
+
+TEST(settings_payload_face_confidence_copied_from_snapshot)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"face_confidence_percent":62.5}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK(nearly(draft.faceConfidencePercent, 62.5));
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("62.5"));
+}
+
+TEST(settings_payload_face_confidence_missing_key_defaults_to_fifty)
+{
+    // A settings file without the key, such as one written before the option existed, reads as 50.
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK(nearly(draft.faceConfidencePercent, 50.0));
+    CHECK_EQ(scalarFor(draft, "face_confidence_percent"), std::string("50"));
+}
+
+// A stored value outside 30 to 90 is clamped when the save payload is built.
+TEST(settings_payload_face_confidence_from_snapshot_clamps_on_save)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"face_confidence_percent":95}})");
+    CHECK_EQ(scalarFor(telaviva::draftFromSnapshotSettings(s.settings), "face_confidence_percent"), std::string("90"));
 }

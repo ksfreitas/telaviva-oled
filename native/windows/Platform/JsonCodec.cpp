@@ -679,7 +679,8 @@ std::string buildKeepAwakeSession(bool active)
 }
 
 std::string buildPresenceObservation(const std::string& status, uint64_t capturedAtMs, uint64_t cameraGeneration,
-                                     const std::optional<std::string>& cameraStatus, CameraSensor sensor)
+                                     const std::optional<std::string>& cameraStatus, CameraSensor sensor,
+                                     std::optional<double> confidence)
 {
     ObjectWriter message;
     message.addString("type", "presence_observation")
@@ -692,6 +693,10 @@ std::string buildPresenceObservation(const std::string& status, uint64_t capture
     // Color is the default, so only an infrared observation names its sensor.
     if (sensor == CameraSensor::Infrared) {
         message.addString("sensor", "infrared");
+    }
+    // Other statuses have no reading to report, so they carry no confidence.
+    if (confidence && (status == "present" || status == "absent")) {
+        message.addNumber("confidence", *confidence);
     }
     return message.finish();
 }
@@ -974,6 +979,8 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.settings.absence_action = stringOr(*settings, "absence_action", "lock");
         // Infrared presence detection is on unless the snapshot says otherwise.
         snapshot.settings.infrared_presence = boolOr(*settings, "infrared_presence", true);
+        // Read as written; the draft clamps it to 30 to 90 before a save.
+        snapshot.settings.face_confidence_percent = numberOr(*settings, "face_confidence_percent", 50.0);
     }
 
     if (const auto monitored = objectField(root, "monitored_display")) {
@@ -1030,6 +1037,7 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.camera.presenceSensor = stringField(*camera, "presence_sensor");
         snapshot.camera.infraredAvailable = boolOr(*camera, "infrared_available", false);
         snapshot.camera.infraredStatus = stringOr(*camera, "infrared_status", "none");
+        snapshot.camera.faceConfidence = numberField(*camera, "face_confidence");
     }
 
     if (const auto power = objectField(root, "power")) {

@@ -6,6 +6,7 @@
 #include "Host/SettingRow.h"
 #include "Host/Strings.h"
 #include "Platform/DeviceSelection.h"
+#include "Platform/FaceConfidence.h"
 #include "Platform/SettingsModel.h"
 
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -14,9 +15,11 @@
 #include <winrt/Windows.Foundation.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,6 +79,33 @@ winrt::hstring optionLabel(const telaviva::DeviceOption& option)
     return utf8(option.description);
 }
 
+// Whole percent of a slider value, the unit the setting is stored in.
+int percentOf(double value)
+{
+    return static_cast<int>(std::lround(value));
+}
+
+// The default button does nothing at the default value, so it is enabled only away from it.
+void setDefaultEnabled(xc::Button const& button, int percent)
+{
+    button.IsEnabled(percent != telaviva::kFaceConfidenceDefaultPercent);
+}
+
+// "Last check: NN%", or the no-reading text until the core reports a face confidence.
+winrt::hstring faceReadingText(std::optional<int> percent)
+{
+    if (!percent) {
+        return loc("faceConfidence.noReading");
+    }
+    std::wstring text = telaviva::host::Str("faceConfidence.reading");
+    const std::wstring placeholder = L"{0}";
+    const std::size_t at = text.find(placeholder);
+    if (at != std::wstring::npos) {
+        text.replace(at, placeholder.size(), std::to_wstring(*percent));
+    }
+    return winrt::hstring{ text };
+}
+
 // Switch with empty On and Off text; the row header already names the setting.
 xc::ToggleSwitch makeSwitch(winrt::hstring const& name)
 {
@@ -112,6 +142,7 @@ namespace winrt::TelaViva::implementation
         host_ = host;
         fillDeviceBox();
         syncAlwaysOn();
+        syncFaceConfidence();
         updateReport();
     }
 
@@ -136,6 +167,43 @@ namespace winrt::TelaViva::implementation
         const auto alwaysOnRow = telaviva::host::MakeSettingRow(L"camera", loc("alwaysOnCamera"), loc("alwaysOnCameraHelp"), alwaysOnSwitch_);
         const auto warningRow = telaviva::host::MakeChildRow(loc("alwaysOnCameraWarningTitle"), loc("alwaysOnCameraWarning"), nullptr);
         RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(alwaysOnRow, { warningRow }));
+
+        // The slider submits only the moves the user makes: a value written from the stored setting is not submitted.
+        const auto faceConfidence = telaviva::host::MakePercentSlider(telaviva::kFaceConfidenceMinPercent,
+            telaviva::kFaceConfidenceMaxPercent, telaviva::kFaceConfidenceDefaultPercent,
+            telaviva::kFaceConfidenceStepPercent, loc("faceConfidence.title"));
+        faceConfidenceSlider_ = faceConfidence.slider;
+        faceConfidenceSlider_.ValueChanged([this](auto const& sender, auto const&) {
+            const int percent = percentOf(sender.as<xc::Slider>().Value());
+            setDefaultEnabled(faceConfidenceDefault_, percent);
+            if (suppress_ || !host_ || percent == faceConfidenceSynced_) {
+                return;
+            }
+            faceConfidenceSynced_ = percent;
+            edit([percent](telaviva::SettingsDraft& draft) { draft.faceConfidencePercent = static_cast<double>(percent); });
+        });
+
+        faceConfidenceDefault_ = xc::Button{};
+        faceConfidenceDefault_.Content(winrt::box_value(loc("faceConfidence.useDefault")));
+        faceConfidenceDefault_.Click([this](auto const&, auto const&) {
+            faceConfidenceSlider_.Value(telaviva::kFaceConfidenceDefaultPercent);
+        });
+        setDefaultEnabled(faceConfidenceDefault_, percentOf(faceConfidenceSlider_.Value()));
+
+        // updateReport sets this text each second from the latest snapshot.
+        faceConfidenceReading_ = xc::TextBlock{};
+        faceConfidenceReading_.TextWrapping(xaml::TextWrapping::Wrap);
+        faceConfidenceReading_.Text(loc("faceConfidence.noReading"));
+
+        const auto faceConfidenceRow = telaviva::host::MakeSettingRow(L"camera", loc("faceConfidence.title"),
+            loc("faceConfidence.help"), faceConfidence.element);
+        // Not MakeChildRow: that row dims its text while its control is disabled, which would dim the reading at the default.
+        xc::StackPanel readingPanel;
+        readingPanel.Spacing(4);
+        readingPanel.Children().Append(faceConfidenceReading_);
+        readingPanel.Children().Append(telaviva::host::MakeCaption(loc("faceConfidence.readingHelp")));
+        const auto readingRow = telaviva::host::MakeSettingRow(L"", winrt::hstring{}, winrt::hstring{}, faceConfidenceDefault_, readingPanel);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(faceConfidenceRow, { readingRow }));
 
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("inference.title"), false));
 
@@ -167,6 +235,7 @@ namespace winrt::TelaViva::implementation
 
         fillDeviceBox();
         syncAlwaysOn();
+        syncFaceConfidence();
         updateReport();
     }
 
@@ -218,6 +287,21 @@ namespace winrt::TelaViva::implementation
         suppress_ = false;
     }
 
+    void AdvancedPage::syncFaceConfidence()
+    {
+        if (!faceConfidenceSlider_ || !host_) {
+            return;
+        }
+        // suppress_ keeps the programmatic move from submitting a change.
+        suppress_ = true;
+        faceConfidenceSlider_.Value(host_->currentSettings().face_confidence_percent);
+        suppress_ = false;
+        // Read back from the slider, which clamps the stored value into its range, so the synced value matches what is shown.
+        const int percent = percentOf(faceConfidenceSlider_.Value());
+        faceConfidenceSynced_ = percent;
+        setDefaultEnabled(faceConfidenceDefault_, percent);
+    }
+
     void AdvancedPage::startPolling()
     {
         if (!poll_) {
@@ -230,6 +314,11 @@ namespace winrt::TelaViva::implementation
 
     void AdvancedPage::updateReport()
     {
+        // The reading comes from the snapshot, not the device report, so it is set even when the device status line is not built.
+        if (host_ && faceConfidenceReading_) {
+            const auto percent = telaviva::faceReadingPercent(host_->latestSnapshot().camera.faceConfidence);
+            faceConfidenceReading_.Text(faceReadingText(percent));
+        }
         if (!host_ || !inUseLine_ || !noticeBar_) {
             return;
         }

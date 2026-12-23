@@ -65,7 +65,7 @@ std::size_t frameLength(const CameraFrame& frame)
     return static_cast<std::size_t>(static_cast<uint64_t>(frame.stride) * static_cast<uint64_t>(frame.height));
 }
 
-// Runs one frame through the detector entry point for its layout.
+// Runs one self-test frame through the unscored detector entry point for its layout.
 int detectFrame(IDetectorApi& api, void* handle, const CameraFrame& frame)
 {
     const std::size_t length = frameLength(frame);
@@ -73,6 +73,19 @@ int detectFrame(IDetectorApi& api, void* handle, const CameraFrame& frame)
         return api.detectGray8(handle, frame.pixels.data(), length, frame.width, frame.height, frame.stride);
     }
     return api.detect(handle, frame.pixels.data(), length, frame.width, frame.height, frame.stride);
+}
+
+// Runs one live frame through the scored detector entry point for its layout.
+int detectScoredFrame(IDetectorApi& api, void* handle, const CameraFrame& frame, float minConfidence,
+                      float& confidence)
+{
+    const std::size_t length = frameLength(frame);
+    if (frame.layout == PixelLayout::Gray8) {
+        return api.detectGray8Scored(handle, frame.pixels.data(), length, frame.width, frame.height, frame.stride,
+                                     minConfidence, confidence);
+    }
+    return api.detectScored(handle, frame.pixels.data(), length, frame.width, frame.height, frame.stride,
+                            minConfidence, confidence);
 }
 
 // "0x1002" for a PCI id, for the engine line.
@@ -154,6 +167,21 @@ int TvInferenceApi::detect(void* handle, const uint8_t* bgra, size_t len, int wi
     return result.status;
 }
 
+int TvInferenceApi::detectScored(void* handle, const uint8_t* bgra, size_t len, int width, int height, int stride,
+                                 float minConfidence, float& confidence)
+{
+    TvInferenceResult result{};
+    const int32_t code = tv_inference_detect_bgra_scored(static_cast<TvInferenceHandle*>(handle), bgra, len,
+                                                         static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                                         static_cast<size_t>(stride), minConfidence, &result);
+    // Same contract as detect; the confidence is 0 on error, as the ABI reports it.
+    confidence = result.confidence;
+    if (code < 0) {
+        return code;
+    }
+    return result.status;
+}
+
 int TvInferenceApi::detectGray8(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride)
 {
     TvInferenceResult result{};
@@ -161,6 +189,21 @@ int TvInferenceApi::detectGray8(void* handle, const uint8_t* gray, size_t len, i
         tv_inference_detect_gray8(static_cast<TvInferenceHandle*>(handle), gray, len, static_cast<uint32_t>(width),
                                   static_cast<uint32_t>(height), static_cast<size_t>(stride), &result);
     // Same contract as detect: negative codes are errors, otherwise the status is in result.
+    if (code < 0) {
+        return code;
+    }
+    return result.status;
+}
+
+int TvInferenceApi::detectGray8Scored(void* handle, const uint8_t* gray, size_t len, int width, int height, int stride,
+                                      float minConfidence, float& confidence)
+{
+    TvInferenceResult result{};
+    const int32_t code = tv_inference_detect_gray8_scored(static_cast<TvInferenceHandle*>(handle), gray, len,
+                                                          static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                                          static_cast<size_t>(stride), minConfidence, &result);
+    // Same contract as detectGray8; the confidence is 0 on error, as the ABI reports it.
+    confidence = result.confidence;
     if (code < 0) {
         return code;
     }
@@ -206,7 +249,7 @@ InferenceHost::~InferenceHost()
     releaseIdle();
 }
 
-FrameAnalysis InferenceHost::detect(const CameraFrame& frame)
+FrameAnalysis InferenceHost::detect(const CameraFrame& frame, float minConfidence)
 {
     FrameAnalysis analysis;
     if (!hasValidLayout(frame)) {
@@ -215,14 +258,15 @@ FrameAnalysis InferenceHost::detect(const CameraFrame& frame)
 
     TimerId stale = kInvalidTimerId;
     int code = 0;
+    float confidence = 0.0f;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!ensureSessionLocked()) {
             return analysis;
         }
-        code = detectFrame(api_, handle_, frame);
+        code = detectScoredFrame(api_, handle_, frame, minConfidence, confidence);
         if (code < 0 && mode_ == Mode::Accelerated) {
-            code = fallBackToCpuLocked(frame);
+            code = fallBackToCpuLocked(frame, minConfidence, confidence);
         }
 
         // Re-arm after every use, so the detector lives idleRelease after the last call.
@@ -238,6 +282,9 @@ FrameAnalysis InferenceHost::detect(const CameraFrame& frame)
         scheduler_.cancel(stale);
     }
     analysis.status = mapDetect(code);
+    if (analysis.status == AnalysisStatus::Present || analysis.status == AnalysisStatus::Absent) {
+        analysis.confidence = confidence;
+    }
     return analysis;
 }
 
@@ -478,7 +525,7 @@ SelfTestSample InferenceHost::timedSelfTestLocked(void* handle)
     return sample;
 }
 
-int InferenceHost::fallBackToCpuLocked(const CameraFrame& frame)
+int InferenceHost::fallBackToCpuLocked(const CameraFrame& frame, float minConfidence, float& confidence)
 {
     recordLocked(FailureReason::RuntimeError);
     destroyLocked();
@@ -490,7 +537,7 @@ int InferenceHost::fallBackToCpuLocked(const CameraFrame& frame)
     if (handle_ == nullptr) {
         return TV_INFERENCE_ERROR_RUNTIME;
     }
-    return detectFrame(api_, handle_, frame);
+    return detectScoredFrame(api_, handle_, frame, minConfidence, confidence);
 }
 
 void InferenceHost::recordLocked(FailureReason reason)
