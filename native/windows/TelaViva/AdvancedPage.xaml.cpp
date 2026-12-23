@@ -4,7 +4,10 @@
 #include "pch.h"
 #include "AdvancedPage.xaml.h"
 #include "Host/SettingRow.h"
+#include "Host/SettingsPageSupport.h"
 #include "Host/Strings.h"
+#include "Platform/CameraSelection.h"
+#include "Platform/CameraStatusText.h"
 #include "Platform/DeviceSelection.h"
 #include "Platform/FaceConfidence.h"
 #include "Platform/SettingsModel.h"
@@ -13,15 +16,19 @@
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.System.Threading.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cwctype>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #if __has_include("AdvancedPage.g.cpp")
@@ -36,24 +43,8 @@ namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 // One second in 100 ns ticks, the unit of TimeSpan.
 constexpr std::int64_t kOneSecondTicks = 10'000'000;
 
-winrt::hstring loc(std::string_view key)
-{
-    return winrt::hstring{ telaviva::host::Str(key) };
-}
-
-winrt::hstring utf8(std::string_view text)
-{
-    if (text.empty()) {
-        return {};
-    }
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (size <= 0) {
-        return {};
-    }
-    std::wstring out(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
-    return winrt::hstring{ out };
-}
+using telaviva::host::loc;
+using telaviva::host::utf8;
 
 // "<adapter> (integrated GPU)" or "<adapter> (discrete GPU)".
 winrt::hstring withKind(std::string_view description, std::string_view kindKey)
@@ -116,6 +107,39 @@ xc::ToggleSwitch makeSwitch(winrt::hstring const& name)
     return toggle;
 }
 
+// The status dot kind the shared camera helper names, as the status line draws it.
+telaviva::host::StatusKind hostStatusKind(telaviva::StatusKind kind)
+{
+    switch (kind) {
+    case telaviva::StatusKind::Ok:
+        return telaviva::host::StatusKind::Ok;
+    case telaviva::StatusKind::Warning:
+        return telaviva::host::StatusKind::Warning;
+    case telaviva::StatusKind::Neutral:
+        break;
+    }
+    return telaviva::host::StatusKind::Neutral;
+}
+
+// The picker's list: selectable cameras with no repeated id. Every path that fills the ComboBox uses it.
+std::vector<telaviva::CameraInfo> pickerCameras(const std::vector<telaviva::CameraInfo>& all)
+{
+    return telaviva::dedupeCameras(telaviva::selectableCameras(all), {});
+}
+
+bool sameCameras(const std::vector<telaviva::CameraInfo>& a, const std::vector<telaviva::CameraInfo>& b)
+{
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].id != b[i].id || a[i].name != b[i].name) {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 namespace winrt::TelaViva::implementation
@@ -123,10 +147,11 @@ namespace winrt::TelaViva::implementation
     AdvancedPage::AdvancedPage()
     {
         InitializeComponent();
-        // The host arrives after construction, so the device list is filled when the page is first shown.
+        // The host arrives after construction, so the lists are filled when the page is first shown.
         Loaded([this](auto const&, auto const&) {
             fillDeviceBox();
-            updateReport();
+            reloadCameras();
+            onPoll();
             startPolling();
         });
         Unloaded([this](auto const&, auto const&) {
@@ -143,18 +168,71 @@ namespace winrt::TelaViva::implementation
         fillDeviceBox();
         syncAlwaysOn();
         syncFaceConfidence();
-        updateReport();
+        updateReport(host_ ? host_->latestSnapshot() : telaviva::Snapshot{});
     }
 
     void AdvancedPage::RefreshStrings()
     {
         PageTitle().Text(loc("settings.tab.advanced"));
 
-        // Rebuilt rather than edited in place, as on the General page. The list is refilled below.
+        // Rebuilt rather than edited in place, as on the General page. The lists are refilled below.
         RowsPanel().Children().Clear();
+        const telaviva::Snapshot snapshot = host_ ? host_->latestSnapshot() : telaviva::Snapshot{};
+        builtRevision_ = snapshot.revision;
 
-        // Camera: the keep-alive switch and its warning. Built here so it follows the same rebuild as the rows below.
+        // Camera: the warning bar, the picker and the infrared switch, then the keep-alive switch and its warning.
+        // Built here so it follows the same rebuild as the rows below.
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("camera"), true));
+
+        // Camera problems: a warning bar just above the picker, filled by updateCameraStatus.
+        cameraLink_ = xc::HyperlinkButton{};
+        cameraLink_.Content(winrt::box_value(loc("cameraPrivacyLink")));
+        cameraLink_.Click([](auto const&, auto const&) {
+            static_cast<void>(winrt::Windows::System::Launcher::LaunchUriAsync(
+                winrt::Windows::Foundation::Uri{ L"ms-settings:privacy-webcam" }));
+        });
+        cameraInfoBar_ = xc::InfoBar{};
+        cameraInfoBar_.Severity(xc::InfoBarSeverity::Warning);
+        cameraInfoBar_.IsClosable(false);
+        cameraInfoBar_.IsOpen(false);
+        cameraInfoBar_.Content(cameraLink_);
+        RowsPanel().Children().Append(cameraInfoBar_);
+
+        // Camera: the picker with its status in the row, filled below from the latest snapshot.
+        cameraBox_ = xc::ComboBox{};
+        xaml::Automation::AutomationProperties::SetName(cameraBox_, loc("camera"));
+        cameraBox_.SelectionChanged([this](auto const& sender, auto const&) {
+            if (suppress_ || !host_) {
+                return;
+            }
+            const int index = sender.as<xc::ComboBox>().SelectedIndex();
+            if (index < 0 || index > static_cast<int>(cameras_.size())) {
+                return;
+            }
+            // Index 0 is the default camera, which clears the selection.
+            std::optional<std::string> id;
+            if (index > 0) {
+                id = cameras_[static_cast<std::size_t>(index - 1)].id;
+            }
+            host_->submit(telaviva::buildSelectCameraPayload(id));
+        });
+
+        // Camera status line inside the row: a dot and the status. updateCameraStatus sets its kind and text on every poll.
+        cameraStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, true);
+        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"camera", loc("camera"), loc("cameraHelp"), cameraBox_, cameraStatus_));
+
+        // Infrared presence: its own row after the camera, shown only while the camera has an infrared sensor (updateInfrared).
+        const winrt::hstring infraredHeader = loc("infrared.toggle");
+        xc::ToggleSwitch infraredSwitch = telaviva::host::makeSwitch(snapshot.settings.infrared_presence, infraredHeader);
+        infraredSwitch.Toggled([this](auto const& sender, auto const&) {
+            const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+            edit([enabled](telaviva::SettingsDraft& draft) { draft.infraredPresence = enabled; });
+        });
+        // Infrared status line inside the row: a dot and the infrared state. updateInfrared sets its kind and text and hides it when there is none.
+        infraredStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, true);
+        infraredRow_ = telaviva::host::MakeSettingRow(L"eye", infraredHeader, loc("infrared.help"), infraredSwitch, infraredStatus_);
+        RowsPanel().Children().Append(infraredRow_);
+
         alwaysOnSwitch_ = makeSwitch(loc("alwaysOnCamera"));
         alwaysOnSwitch_.Toggled([this](auto const& sender, auto const&) {
             if (suppress_ || !host_) {
@@ -236,17 +314,17 @@ namespace winrt::TelaViva::implementation
         fillDeviceBox();
         syncAlwaysOn();
         syncFaceConfidence();
-        updateReport();
+        // Fills the camera picker and its status from the same snapshot the poll reads from.
+        cameras_ = pickerCameras(host_ ? host_->cameras() : std::vector<telaviva::CameraInfo>{});
+        fillCameraBox(snapshot.settings.selected_camera_id);
+        updateCameraStatus(snapshot);
+        updateInfrared(snapshot);
+        updateReport(snapshot);
     }
 
     void AdvancedPage::edit(const std::function<void(telaviva::SettingsDraft&)>& change)
     {
-        if (!host_) {
-            return;
-        }
-        auto draft = telaviva::draftFromSnapshotSettings(host_->currentSettings());
-        change(draft);
-        host_->submit(telaviva::buildSettingsPayload(draft));
+        telaviva::host::editSettings(host_, change);
     }
 
     void AdvancedPage::fillDeviceBox()
@@ -307,16 +385,117 @@ namespace winrt::TelaViva::implementation
         if (!poll_) {
             poll_ = DispatcherQueue().CreateTimer();
             poll_.Interval(winrt::Windows::Foundation::TimeSpan{ kOneSecondTicks });
-            poll_.Tick([this](auto const&, auto const&) { updateReport(); });
+            poll_.Tick([this](auto const&, auto const&) { onPoll(); });
         }
         poll_.Start();
     }
 
-    void AdvancedPage::updateReport()
+    void AdvancedPage::onPoll()
+    {
+        if (!host_) {
+            return;
+        }
+        // One snapshot per tick: the camera rows and the report below all read this copy.
+        const telaviva::Snapshot snapshot = host_->latestSnapshot();
+        if (builtRevision_ == 0 && snapshot.revision != 0) {
+            // Built before the first snapshot arrived, so the camera picker holds placeholder values.
+            RefreshStrings();
+            return;
+        }
+        syncCameras(snapshot.settings.selected_camera_id);
+        updateCameraStatus(snapshot);
+        updateInfrared(snapshot);
+        updateReport(snapshot);
+    }
+
+    void AdvancedPage::reloadCameras()
+    {
+        if (!host_) {
+            return;
+        }
+        telaviva::host::ISettingsHost* host = host_;
+        // Enumeration blocks on WinRT calls, so it runs on the thread pool; the poll reads the cache.
+        winrt::Windows::System::Threading::ThreadPool::RunAsync([host](auto const&) { host->refreshCameras(); });
+    }
+
+    void AdvancedPage::syncCameras(const std::optional<std::string>& selected)
+    {
+        std::vector<telaviva::CameraInfo> found = pickerCameras(host_->cameras());
+        if (sameCameras(found, cameras_)) {
+            return;
+        }
+        cameras_ = std::move(found);
+        fillCameraBox(selected);
+    }
+
+    void AdvancedPage::fillCameraBox(const std::optional<std::string>& selected)
+    {
+        if (!cameraBox_) {
+            return;
+        }
+        // Defensive: one item per id, so the index-to-camera mapping stays one to one.
+        cameras_ = telaviva::dedupeCameras(cameras_, {});
+        // suppress_ keeps the programmatic selection from submitting a change.
+        suppress_ = true;
+        cameraBox_.Items().Clear();
+        cameraBox_.Items().Append(winrt::box_value(loc("cameraPicker")));
+        for (std::size_t i = 0; i < cameras_.size(); ++i) {
+            cameraBox_.Items().Append(winrt::box_value(winrt::hstring{ cameras_[i].name }));
+        }
+        // An id missing from the list (unplugged camera) shows the default item; the stored setting is left as is.
+        const std::optional<std::size_t> found = telaviva::findCameraIndex(cameras_, selected);
+        cameraBox_.SelectedIndex(found ? static_cast<int>(*found) + 1 : 0);
+        suppress_ = false;
+    }
+
+    void AdvancedPage::updateCameraStatus(const telaviva::Snapshot& snapshot)
+    {
+        // The status key, the kind and the sensor suffix come from the helper, which the flyout's camera line also uses.
+        const telaviva::CameraStatusText status = telaviva::cameraStatusText(snapshot.camera);
+        const std::wstring statusText = telaviva::host::Str("cameraStatus." + status.statusKey);
+        // A face or absence read from infrared ends with the sensor name in parentheses.
+        std::wstring suffix;
+        if (status.sensorSuffixKey) {
+            suffix = L" (" + telaviva::host::Str(*status.sensorSuffixKey) + L")";
+        }
+        // The warning shows the full "Camera: status" line; the camera row shows the status alone, capitalized.
+        const winrt::hstring line{ telaviva::host::Str("camera") + L": " + statusText + suffix };
+        std::wstring rowText = statusText;
+        if (!rowText.empty()) {
+            rowText[0] = static_cast<wchar_t>(std::towupper(rowText[0]));
+        }
+        rowText += suffix;
+
+        // Denied, busy, unavailable and error open the warning; only denial links to the Windows setting.
+        telaviva::host::UpdateStatusLine(cameraStatus_, hostStatusKind(status.statusKind), winrt::hstring{ rowText });
+        cameraInfoBar_.Message(line);
+        cameraInfoBar_.IsOpen(status.attention);
+        cameraLink_.Visibility(status.statusKey == "permission" ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+    }
+
+    void AdvancedPage::updateInfrared(const telaviva::Snapshot& snapshot)
+    {
+        if (!infraredRow_ || !infraredStatus_) {
+            return;
+        }
+        // The switch row appears only while the selected camera reports an infrared source.
+        infraredRow_.Visibility(snapshot.camera.infraredAvailable ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+
+        // The line's text and dot come from the helper. It is hidden for off and none, which have no key.
+        const telaviva::CameraStatusText status = telaviva::cameraStatusText(snapshot.camera);
+        if (!status.infraredKey) {
+            infraredStatus_.Visibility(xaml::Visibility::Collapsed);
+            return;
+        }
+        telaviva::host::UpdateStatusLine(infraredStatus_, hostStatusKind(status.infraredKind), loc(*status.infraredKey));
+        infraredStatus_.Visibility(xaml::Visibility::Visible);
+    }
+
+    void AdvancedPage::updateReport(const telaviva::Snapshot& snapshot)
     {
         // The reading comes from the snapshot, not the device report, so it is set even when the device status line is not built.
         if (host_ && faceConfidenceReading_) {
-            const auto percent = telaviva::faceReadingPercent(host_->latestSnapshot().camera.faceConfidence);
+            const auto percent = telaviva::faceReadingPercent(snapshot.camera.faceConfidence);
             faceConfidenceReading_.Text(faceReadingText(percent));
         }
         if (!host_ || !inUseLine_ || !noticeBar_) {

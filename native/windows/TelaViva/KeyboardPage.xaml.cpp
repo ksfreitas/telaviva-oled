@@ -4,7 +4,7 @@
 #include "pch.h"
 #include "KeyboardPage.xaml.h"
 #include "Host/SettingRow.h"
-#include "Host/Strings.h"
+#include "Host/SettingsPageSupport.h"
 #include "Platform/SettingsModel.h"
 
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -34,26 +34,13 @@ constexpr double kVolumeStepMax = 15.0;
 // One second in 100 ns ticks, the unit of TimeSpan.
 constexpr std::int64_t kOneSecondTicks = 10'000'000;
 
-winrt::hstring loc(std::string_view key)
-{
-    return winrt::hstring{ telaviva::host::Str(key) };
-}
+using telaviva::host::loc;
+using telaviva::host::makeSwitch;
 
 // The core's stored step, held inside the control's range so the control never rejects it.
 double clampedStep(int step)
 {
     return std::clamp(static_cast<double>(step), kVolumeStepMin, kVolumeStepMax);
-}
-
-// Switch with empty On and Off text; the row header already names the setting.
-xc::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name)
-{
-    xc::ToggleSwitch toggle;
-    toggle.OnContent(winrt::box_value(winrt::hstring{}));
-    toggle.OffContent(winrt::box_value(winrt::hstring{}));
-    toggle.IsOn(on);
-    xaml::Automation::AutomationProperties::SetName(toggle, name);
-    return toggle;
 }
 
 }  // namespace
@@ -155,12 +142,7 @@ namespace winrt::TelaViva::implementation
 
     void KeyboardPage::edit(const std::function<void(telaviva::SettingsDraft&)>& change)
     {
-        if (!host_) {
-            return;
-        }
-        auto draft = telaviva::draftFromSnapshotSettings(host_->currentSettings());
-        change(draft);
-        host_->submit(telaviva::buildSettingsPayload(draft));
+        telaviva::host::editSettings(host_, change);
     }
 
     void KeyboardPage::startPolling()

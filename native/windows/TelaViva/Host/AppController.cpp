@@ -510,13 +510,14 @@ FlyoutState buildFlyoutState(const Snapshot& snapshot, const telaviva::ControlsD
     BuiltInNotice builtinNotice)
 {
     FlyoutState state;
-    state.monitors.reserve(snapshot.monitors.size());
-    for (const auto& monitor : snapshot.monitors) {
-        state.monitors.push_back(buildCard(snapshot, monitor, controls));
-    }
-    // The built-in screen is listed only while it is protectable and available (the visibility rule).
+    state.monitors.reserve(snapshot.monitors.size() + 1);
+    // The built-in screen comes first, as on macOS, and is listed only while it is protectable and available
+    // (the visibility rule).
     if (builtinCardVisible(snapshot.builtinProtection)) {
         state.monitors.push_back(buildBuiltinCard(snapshot, builtinHolding, builtinNotice));
+    }
+    for (const auto& monitor : snapshot.monitors) {
+        state.monitors.push_back(buildCard(snapshot, monitor, controls));
     }
 
     state.presence = presenceFor(snapshot);

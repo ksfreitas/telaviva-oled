@@ -25,6 +25,7 @@
                         XYFocusKeyboardNavigation="Enabled">
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="GeneralItem" />
+                <NavigationViewItem x:Name="ProtectionItem" />
                 <NavigationViewItem x:Name="KeyboardItem" />
                 <NavigationViewItem x:Name="AmbientItem" />
                 <NavigationViewItem x:Name="AdvancedItem" />

@@ -6,6 +6,7 @@
 #include "ThirdPartyNoticesDialog.xaml.h"
 #include "Host/LineIcon.h"
 #include "Host/SettingRow.h"
+#include "Host/SettingsPageSupport.h"
 #include "Host/Strings.h"
 
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -32,17 +33,14 @@ namespace {
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 
+using telaviva::host::loc;
+
 constexpr wchar_t kProductName[] = L"TelaViva OLED";
 constexpr wchar_t kProjectUrl[] = L"https://github.com/ksfreitas/telaviva-oled";
 
 std::wstring wstr(std::string_view key)
 {
     return telaviva::host::Str(key);
-}
-
-winrt::hstring loc(std::string_view key)
-{
-    return winrt::hstring{ telaviva::host::Str(key) };
 }
 
 std::wstring utf8ToWide(const std::string& value)

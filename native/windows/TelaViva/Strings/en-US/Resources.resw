@@ -200,7 +200,10 @@
     <value>Check presence only above brightness</value>
   </data>
   <data name="presenceMinBrightnessHelp" xml:space="preserve">
-    <value>The camera stays off while the monitored display is at or below this brightness.</value>
+    <value>The camera stays off while the monitored display is at or below this brightness. Each display remembers its own value.</value>
+  </data>
+  <data name="presenceMinBrightnessForDisplay" xml:space="preserve">
+    <value>Saved for the monitored display: {0}</value>
   </data>
   <data name="keepAwake.title" xml:space="preserve">
     <value>Keep awake</value>
@@ -323,13 +326,10 @@
     <value>Monitored display</value>
   </data>
   <data name="monitoredDisplayHelp" xml:space="preserve">
-    <value>The display whose brightness decides when the camera runs.</value>
+    <value>The display whose brightness decides whether the camera runs. The choice is remembered by priority, like the camera: when it is not connected, the next remembered display is used.</value>
   </data>
   <data name="monitoredDisplayAutomatic" xml:space="preserve">
     <value>Automatic</value>
-  </data>
-  <data name="displayHelp" xml:space="preserve">
-    <value>Display support depends on the monitor, cable, dock, hub, adapter, and connection path.</value>
   </data>
   <data name="hardwareKeys.title" xml:space="preserve">
     <value>Keyboard controls</value>
@@ -390,6 +390,9 @@
   </data>
   <data name="settings.tab.advanced" xml:space="preserve">
     <value>Advanced</value>
+  </data>
+  <data name="settings.tab.protection" xml:space="preserve">
+    <value>Protection</value>
   </data>
   <data name="inference.title" xml:space="preserve">
     <value>Inference device</value>

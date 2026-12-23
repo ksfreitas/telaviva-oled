@@ -5,6 +5,7 @@
 #include "AutomaticBrightnessPage.xaml.h"
 #include "CalibrationDialog.xaml.h"
 #include "Host/SettingRow.h"
+#include "Host/SettingsPageSupport.h"
 #include "Host/Strings.h"
 #include "Platform/SettingsModel.h"
 
@@ -39,24 +40,9 @@ constexpr std::int64_t kPollIntervalTicks = 10'000'000;
 constexpr int kMinPercent = 1;
 constexpr int kMaxPercent = 100;
 
-winrt::hstring loc(std::string_view key)
-{
-    return winrt::hstring{ telaviva::host::Str(key) };
-}
-
-winrt::hstring utf8(std::string_view text)
-{
-    if (text.empty()) {
-        return {};
-    }
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (size <= 0) {
-        return {};
-    }
-    std::wstring out(static_cast<std::size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
-    return winrt::hstring{ out };
-}
+using telaviva::host::loc;
+using telaviva::host::makeSwitch;
+using telaviva::host::utf8;
 
 // Fills the printf-style %d placeholders of a resource string in order. %% is a literal percent sign.
 std::wstring fillInts(std::wstring_view text, std::initializer_list<int> values)
@@ -80,17 +66,6 @@ std::wstring fillInts(std::wstring_view text, std::initializer_list<int> values)
         out += text[i];
     }
     return out;
-}
-
-// Switch with empty On and Off text; the row header already names the setting.
-xc::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name)
-{
-    xc::ToggleSwitch toggle;
-    toggle.OnContent(winrt::box_value(winrt::hstring{}));
-    toggle.OffContent(winrt::box_value(winrt::hstring{}));
-    toggle.IsOn(on);
-    xaml::Automation::AutomationProperties::SetName(toggle, name);
-    return toggle;
 }
 
 bool isSaved(const std::vector<telaviva::host::CurvePointView>& points, int monitor)

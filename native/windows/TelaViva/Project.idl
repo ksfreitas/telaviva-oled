@@ -39,6 +39,13 @@ namespace TelaViva
         GeneralPage();
     }
 
+    // Protection page (OLED protection, presence check, keep awake, absence and monitors). SetHost and RefreshStrings are implementation-only, reached through get_self.
+    [default_interface]
+    runtimeclass ProtectionPage : Microsoft.UI.Xaml.Controls.UserControl
+    {
+        ProtectionPage();
+    }
+
     [default_interface]
     runtimeclass KeyboardPage : Microsoft.UI.Xaml.Controls.UserControl
     {

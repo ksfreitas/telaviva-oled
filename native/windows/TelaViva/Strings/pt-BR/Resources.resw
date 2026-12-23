@@ -200,7 +200,10 @@
     <value>Verificar presença só acima do brilho</value>
   </data>
   <data name="presenceMinBrightnessHelp" xml:space="preserve">
-    <value>A câmera fica desligada enquanto a tela monitorada estiver com brilho igual ou inferior a este valor.</value>
+    <value>A câmera fica desligada enquanto a tela monitorada estiver neste brilho ou abaixo. Cada tela lembra o seu próprio valor.</value>
+  </data>
+  <data name="presenceMinBrightnessForDisplay" xml:space="preserve">
+    <value>Salvo para a tela monitorada: {0}</value>
   </data>
   <data name="keepAwake.title" xml:space="preserve">
     <value>Manter ativo</value>
@@ -323,13 +326,10 @@
     <value>Tela monitorada</value>
   </data>
   <data name="monitoredDisplayHelp" xml:space="preserve">
-    <value>A tela cujo brilho decide quando a câmera funciona.</value>
+    <value>A tela cujo brilho decide se a câmera funciona. A escolha é lembrada por prioridade, como a câmera: se ela não estiver conectada, vale a próxima lembrada.</value>
   </data>
   <data name="monitoredDisplayAutomatic" xml:space="preserve">
     <value>Automática</value>
-  </data>
-  <data name="displayHelp" xml:space="preserve">
-    <value>O suporte depende do monitor, cabo, dock, hub, adaptador e caminho de conexão.</value>
   </data>
   <data name="hardwareKeys.title" xml:space="preserve">
     <value>Controles pelo teclado</value>
@@ -390,6 +390,9 @@
   </data>
   <data name="settings.tab.advanced" xml:space="preserve">
     <value>Avançado</value>
+  </data>
+  <data name="settings.tab.protection" xml:space="preserve">
+    <value>Proteção</value>
   </data>
   <data name="inference.title" xml:space="preserve">
     <value>Dispositivo de inferência</value>

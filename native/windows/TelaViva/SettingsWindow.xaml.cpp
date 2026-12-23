@@ -8,6 +8,7 @@
 #include "AutomaticBrightnessPage.xaml.h"
 #include "GeneralPage.xaml.h"
 #include "KeyboardPage.xaml.h"
+#include "ProtectionPage.xaml.h"
 #include "Host/LineIcon.h"
 #include "Host/Strings.h"
 #include "microsoft.ui.xaml.window.h"
@@ -42,8 +43,8 @@ namespace winrt::TelaViva::implementation
         // Sizes in DIP (effective pixels); the default is scaled to the target monitor's DPI.
         constexpr int kDefaultWidthDip = 1100;
         constexpr int kDefaultHeightDip = 800;
-        constexpr int kMinWidthDip = 640;
-        constexpr int kMinHeightDip = 480;
+        constexpr int kMinWidthDip = 760;
+        constexpr int kMinHeightDip = 560;
 
         // Resource 1 of TelaViva.exe is the application icon (TelaViva.rc).
         constexpr WORD kAppIconResourceId = 1;
@@ -155,6 +156,7 @@ namespace winrt::TelaViva::implementation
         }
 
         general_ = winrt::make<winrt::TelaViva::implementation::GeneralPage>();
+        protection_ = winrt::make<winrt::TelaViva::implementation::ProtectionPage>();
         keyboard_ = winrt::make<winrt::TelaViva::implementation::KeyboardPage>();
         ambient_ = winrt::make<winrt::TelaViva::implementation::AutomaticBrightnessPage>();
         advanced_ = winrt::make<winrt::TelaViva::implementation::AdvancedPage>();
@@ -170,6 +172,10 @@ namespace winrt::TelaViva::implementation
                 if (item == GeneralItem())
                 {
                     Nav().Content(general_);
+                }
+                else if (item == ProtectionItem())
+                {
+                    Nav().Content(protection_);
                 }
                 else if (item == KeyboardItem())
                 {
@@ -202,6 +208,7 @@ namespace winrt::TelaViva::implementation
     void SettingsWindow::SetHost(telaviva::host::ISettingsHost* host)
     {
         winrt::get_self<implementation::GeneralPage>(general_)->SetHost(host);
+        winrt::get_self<implementation::ProtectionPage>(protection_)->SetHost(host);
         winrt::get_self<implementation::KeyboardPage>(keyboard_)->SetHost(host);
         winrt::get_self<implementation::AutomaticBrightnessPage>(ambient_)->SetHost(host);
         winrt::get_self<implementation::AdvancedPage>(advanced_)->SetHost(host);
@@ -221,12 +228,14 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(Nav(), title);
 
         setNavigationItem(GeneralItem(), L"gear", "settings.tab.general");
+        setNavigationItem(ProtectionItem(), L"shield", "settings.tab.protection");
         setNavigationItem(KeyboardItem(), L"keyboard", "settings.tab.keyboard");
         setNavigationItem(AmbientItem(), L"sun", "settings.tab.ambient");
         setNavigationItem(AdvancedItem(), L"chip", "settings.tab.advanced");
         setNavigationItem(AboutItem(), L"info", "settings.tab.about");
 
         winrt::get_self<implementation::GeneralPage>(general_)->RefreshStrings();
+        winrt::get_self<implementation::ProtectionPage>(protection_)->RefreshStrings();
         winrt::get_self<implementation::KeyboardPage>(keyboard_)->RefreshStrings();
         winrt::get_self<implementation::AutomaticBrightnessPage>(ambient_)->RefreshStrings();
         winrt::get_self<implementation::AdvancedPage>(advanced_)->RefreshStrings();
@@ -239,6 +248,7 @@ namespace winrt::TelaViva::implementation
         switch (page)
         {
         case SettingsPage::General: target = GeneralItem(); break;
+        case SettingsPage::Protection: target = ProtectionItem(); break;
         case SettingsPage::Keyboard: target = KeyboardItem(); break;
         case SettingsPage::Ambient: target = AmbientItem(); break;
         case SettingsPage::Advanced: target = AdvancedItem(); break;

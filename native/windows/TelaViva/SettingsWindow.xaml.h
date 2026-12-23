@@ -13,7 +13,7 @@
 namespace winrt::TelaViva::implementation
 {
     // Pages that SelectPage can show; App uses it to open Settings on a given page.
-    enum class SettingsPage { General, Keyboard, Ambient, Advanced, About };
+    enum class SettingsPage { General, Protection, Keyboard, Ambient, Advanced, About };
 
     struct SettingsWindow : SettingsWindowT<SettingsWindow>
     {
@@ -37,6 +37,7 @@ namespace winrt::TelaViva::implementation
         void placeOnMonitorOf(RECT anchorRect, bool resetSize);
 
         winrt::TelaViva::GeneralPage general_{ nullptr };
+        winrt::TelaViva::ProtectionPage protection_{ nullptr };
         winrt::TelaViva::KeyboardPage keyboard_{ nullptr };
         winrt::TelaViva::AutomaticBrightnessPage ambient_{ nullptr };
         winrt::TelaViva::AdvancedPage advanced_{ nullptr };
