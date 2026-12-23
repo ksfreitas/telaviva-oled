@@ -81,6 +81,8 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var deviceObservers: [NSObjectProtocol] = []
     /// Last lid state from `setLidClosed`. Camera queue only.
     private var lidClosed = false
+    /// Minimum detector confidence for a face, as a fraction. Camera queue only; 0.5 is the core's default until the first snapshot.
+    private var minConfidence: Float = 0.5
 
     /// The effective selection history; a legacy selection without a history counts as a one-entry history.
     private var selectionHistory: [String] {
@@ -159,12 +161,14 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // the legacy ID is the key, which matches the one-entry history it implies.
         let nextCameraKey = nextCameraHistory.isEmpty ? nextCameraID : nextCameraHistory.joined(separator: "\n")
         let nextAlwaysOn = snapshot.settings?.always_on_camera ?? true
+        let nextMinConfidence = FaceConfidence.fraction(percent: snapshot.settings?.face_confidence_percent ?? FaceConfidence.defaultPercent)
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
             if let revision = snapshot.revision {
                 if let latest = self.latestSnapshotRevision, revision < latest { return }
                 self.latestSnapshotRevision = revision
             }
+            self.minConfidence = nextMinConfidence
             let previousGeneration = self.generation
             let previousMode = self.mode
             let previousCaptureMode = self.captureMode
@@ -529,8 +533,8 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         guard ensureDetector() else { report(status: "unavailable", cameraStatus: "unavailable"); return }
         var result = TvInferenceResult(status: Int32(TV_INFERENCE_ERROR_RUNTIME), confidence: 0)
         let code = inferenceHost.detect(&result) { handle, output in
-            self.detect(handle, bytes: base.assumingMemoryBound(to: UInt8.self), length: length,
-                        width: UInt32(width), height: UInt32(height), stride: stride, result: &output)
+            tv_inference_detect_bgra_scored(handle, base.assumingMemoryBound(to: UInt8.self), length,
+                                            UInt32(width), UInt32(height), stride, self.minConfidence, &output)
         }
         detector = inferenceHost.handle
         guard let code, code >= 0 else {
@@ -549,7 +553,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             scheduleDarkSettleCheck()
             return
         }
-        report(status: status, cameraStatus: status == "unavailable" ? "error" : "ready")
+        report(status: status, cameraStatus: status == "unavailable" ? "error" : "ready", confidence: result.confidence)
     }
 
     private func ensureDetector() -> Bool {
@@ -643,14 +647,19 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         self.detector = nil
     }
 
-    private func report(status: String, cameraStatus: String) {
+    /// `confidence` is sent only with present or absent, the only statuses the core accepts it with.
+    private func report(status: String, cameraStatus: String, confidence: Float? = nil) {
         guard !stopped, lifecycle.acceptsCallback(generation: sampleGeneration) else { return }
         let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
         lastReportedCameraStatus = cameraStatus
         wakeLog.debug("presence_report status=\(status, privacy: .public) camera_status=\(cameraStatus, privacy: .public) at_ms=\(timestamp, privacy: .public)")
-        core?.submit(["type": "presence_observation", "status": status,
-                      "captured_at_ms": timestamp, "camera_generation": sampleGeneration,
-                      "camera_status": cameraStatus])
+        var observation: [String: Any] = ["type": "presence_observation", "status": status,
+                                          "captured_at_ms": timestamp, "camera_generation": sampleGeneration,
+                                          "camera_status": cameraStatus]
+        if let confidence, status == "present" || status == "absent" {
+            observation["confidence"] = Double(confidence)
+        }
+        core?.submit(observation)
     }
 
     private func cameraClockNow() -> TimeInterval {

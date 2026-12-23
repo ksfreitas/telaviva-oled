@@ -8,6 +8,8 @@ struct MonitorPopup: View {
     /// Nil when the built-in screen is not wired in; the card is then never listed.
     var builtIn: BuiltInControls? = nil
     @State private var cardHeights: [String: CGFloat] = [:]
+    /// The Privacy & Security pane for the camera, opened from the notice when the camera permission is missing.
+    private static let cameraPrivacyURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!
 
     private var monitors: [CoreMonitor] { core.snapshot.monitors ?? [] }
 
@@ -28,6 +30,7 @@ struct MonitorPopup: View {
         VStack(alignment: .leading, spacing: 14) {
             header
             Divider()
+            cameraProblemNotice
             if AppText.cameraInLowLight(core.snapshot) {
                 LowLightBanner(title: AppText.string("popup.lowLight.title", locale: core.snapshot.settings?.locale),
                                text: AppText.string("popup.lowLight.text", locale: core.snapshot.settings?.locale))
@@ -42,12 +45,13 @@ struct MonitorPopup: View {
                         ForEach(monitors) { MonitorControls(monitor: $0, core: core, controls: controls).reportPopupCardHeight(id: $0.id) }
                     }
                 }
-                // The low-light banner sits outside the list and takes room from it.
+                // The low-light banner and the camera notice sit outside the list and take room from it.
                 .frame(height: PopupLayout.listHeight(
                     cardHeights: cardIDs.map { cardHeights[$0] ?? PopupLayout.estimatedCardHeight },
                     spacing: 12,
                     screenCap: PopupLayout.listCap(visibleScreenHeight: NSScreen.main?.visibleFrame.height ?? 800,
-                                                   extraChrome: AppText.cameraInLowLight(core.snapshot) ? PopupLayout.lowLightBannerHeight : 0)))
+                                                   extraChrome: (AppText.cameraInLowLight(core.snapshot) ? PopupLayout.lowLightBannerHeight : 0)
+                                                       + (cameraProblemStatus != nil ? PopupLayout.cameraNoticeHeight : 0))))
                 .onPreferenceChange(PopupCardHeightsKey.self) { cardHeights = $0 }
             } else {
                 ContentUnavailableView(AppText.string("noDisplays", locale: core.snapshot.settings?.locale), systemImage: "display", description: Text(AppText.string("ddcUnavailable", locale: core.snapshot.settings?.locale)))
@@ -111,6 +115,40 @@ struct MonitorPopup: View {
         AppText.cameraStatusKind(core.snapshot)
     }
 
+    /// The camera states the user can act on; the notice shows only for these.
+    private var cameraProblemStatus: String? {
+        guard let status = core.snapshot.camera?.display_status ?? core.snapshot.camera?.status else { return nil }
+        return ["permission", "busy", "unavailable", "error"].contains(status) ? status : nil
+    }
+
+    /// A notice near the top of the popup for a camera problem: the camera status line, and for a missing permission a
+    /// button to the Camera privacy settings. The header keeps its own status line.
+    @ViewBuilder private var cameraProblemNotice: some View {
+        if let status = cameraProblemStatus {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(cameraStatus)
+                        .font(.system(size: 13, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                if status == "permission" {
+                    Button(AppText.string("cameraPrivacyLink", locale: core.snapshot.settings?.locale)) {
+                        _ = NSWorkspace.shared.open(MonitorPopup.cameraPrivacyURL)
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).fill(Color.orange.opacity(0.14)))
+        }
+    }
+
     /// A full-width footer row: icon, title, and the shortcut at the right. The title is the tooltip and accessibility label.
     private func footerRow(symbol: String, titleKey: String, shortcut: String, action: @escaping () -> Void) -> some View {
         let title = AppText.string(titleKey, locale: core.snapshot.settings?.locale)
@@ -147,9 +185,9 @@ private struct MonitorControls: View {
                 PopupCardIcon(symbol: "display")
                 VStack(alignment: .leading, spacing: 1) {
                     Text(monitor.name).font(.system(size: 13, weight: .semibold))
-                    // A followed monitor hides its brightness slider, so say why.
-                    if isFollowed {
-                        Text(AppText.string("popup.followsBuiltIn", locale: core.snapshot.settings?.locale))
+                    // The caption says why a followed monitor hides its slider, or what is wrong with the card.
+                    if let caption = statusCaption {
+                        Text(caption)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -172,6 +210,18 @@ private struct MonitorControls: View {
     /// Followed monitors are driven by the ambient sensor, so the card hides the manual brightness control.
     private var isFollowed: Bool {
         core.snapshot.ambient?.active == true && monitor.follow == "eligible"
+    }
+
+    /// The line under the name: the follow notice while the monitor follows the built-in screen, otherwise its card status.
+    private var statusCaption: String? {
+        let locale = core.snapshot.settings?.locale
+        if isFollowed { return AppText.string("popup.followsBuiltIn", locale: locale) }
+        guard let key = MonitorCardStatus.key(identityStatus: monitor.identity_status, displayState: monitor.display_state,
+                                              brightnessSupported: monitor.brightness?.supported ?? false,
+                                              brightnessStatus: monitor.brightness?.status,
+                                              volumeSupported: monitor.volume?.supported ?? false,
+                                              volumeStatus: monitor.volume?.status) else { return nil }
+        return AppText.string(key, locale: locale)
     }
 
     /// Fixed 1...50 range, independent of the screen's brightness: with ambient follow the monitor's brightness can sit near 0.

@@ -45,6 +45,10 @@ private struct CoreBridgeTests {
         absenceDraftLoadsAndGates()
         infraredPresenceSettingRoundTrip()
         infraredPresenceSettingDefault()
+        faceConfidenceSettingRoundTrip()
+        faceConfidenceSettingDefault()
+        faceConfidenceRoundTripsThroughCore()
+        cameraFaceConfidenceSnapshotDecodes()
         lockSnapshotDecodes()
         sessionReportFollowsEitherOption()
         lockResultCommandShape()
@@ -869,6 +873,62 @@ private struct CoreBridgeTests {
                "an absent infrared_presence is emitted as the default of true")
         expect((CoreSettings().json["infrared_presence"] as? Bool) == true,
                "a fresh settings value emits infrared_presence as true")
+    }
+
+    /// The minimum face confidence decodes from a snapshot that carries it and survives a decode of the emitted payload.
+    private static func faceConfidenceSettingRoundTrip() {
+        let stored = decodeSettings(["face_confidence_percent": 65])
+        expect(stored.face_confidence_percent == 65, "face_confidence_percent decodes from a snapshot that carries it")
+        expect((stored.json["face_confidence_percent"] as? Double) == 65,
+               "face_confidence_percent is emitted as stored when set")
+        let emitted = try! JSONSerialization.data(withJSONObject: stored.json)
+        let again = try! JSONDecoder().decode(CoreSettings.self, from: emitted)
+        expect(again.face_confidence_percent == 65, "the emitted face_confidence_percent decodes back to 65")
+    }
+
+    /// Settings from before the setting existed decode it as nil, and every save emits the core default of 50.
+    private static func faceConfidenceSettingDefault() {
+        let absent = decodeSettings([:])
+        expect(absent.face_confidence_percent == nil, "a snapshot without face_confidence_percent decodes with it absent")
+        expect((absent.json["face_confidence_percent"] as? Double) == 50,
+               "an absent face_confidence_percent is emitted as the default of 50")
+        expect((CoreSettings().json["face_confidence_percent"] as? Double) == 50,
+               "a fresh settings value emits face_confidence_percent as 50")
+    }
+
+    /// The core publishes its default of 50 and then a saved value, so the setting is stored by the core.
+    private static func faceConfidenceRoundTripsThroughCore() {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("telaviva-face-confidence-tests-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let bridge = CoreBridge(configPath: directory.appendingPathComponent("settings.json"))
+        expect(waitUntil { bridge.snapshot.settings?.face_confidence_percent == 50 },
+               "core snapshots publish the default minimum face confidence of 50")
+        var settings = bridge.snapshot.settings!
+        settings.face_confidence_percent = 65
+        bridge.updateSettings(settings)
+        expect(waitUntil { bridge.snapshot.settings?.face_confidence_percent == 65 },
+               "a settings save publishes the chosen minimum face confidence")
+
+        var shutdownFinished = false
+        bridge.beginShutdown { shutdownFinished = true }
+        expect(waitUntil { shutdownFinished }, "core shuts down before the temporary directory is removed")
+    }
+
+    /// The camera's face confidence decodes as a number, and reads as nil when it is null or when the key is missing.
+    private static func cameraFaceConfidenceSnapshotDecodes() {
+        let withConfidence = decodeSnapshot(["camera": ["mode": "face", "presence": "absent", "face_confidence": 0.5]])
+        expect(withConfidence.camera?.face_confidence == 0.5, "camera.face_confidence decodes as a number")
+
+        let nullConfidence = decodeSnapshot(["camera": ["mode": "face", "presence": "insufficient_light",
+                                                        "face_confidence": NSNull()]])
+        expect(nullConfidence.camera?.face_confidence == nil, "a null camera.face_confidence decodes as nil")
+
+        let missingConfidence = decodeSnapshot(["camera": ["mode": "face", "presence": "absent"]])
+        expect(missingConfidence.camera?.face_confidence == nil,
+               "a snapshot without camera.face_confidence decodes with it absent")
     }
 
     /// The lock block decodes its fields when present, reads a null token as nil, and is nil when absent.

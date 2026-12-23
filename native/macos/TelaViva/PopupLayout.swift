@@ -10,6 +10,8 @@ enum PopupLayout {
     static let estimatedCardHeight: CGFloat = 150
     /// Height reserved while the low-light banner is shown: the banner (about 76 pt) plus the 14 pt spacing above it.
     static let lowLightBannerHeight: CGFloat = 90
+    /// Height the camera problem notice takes from the list, including the popup's spacing around it.
+    static let cameraNoticeHeight: CGFloat = 96
 
     /// Height of the card list: the first `maxVisibleCards` heights plus the spacing between them,
     /// clamped to `screenCap` when one is given.
@@ -23,7 +25,8 @@ enum PopupLayout {
 
     /// Upper bound for the list on a screen with the given visible height, leaving room for chrome and the menu bar.
     /// `extraChrome` is the height of chrome shown only sometimes, such as the low-light banner
-    /// (`lowLightBannerHeight`); pass 0, the default, when that chrome is not shown.
+    /// (`lowLightBannerHeight`) or the camera notice (`cameraNoticeHeight`); pass 0, the default,
+    /// when that chrome is not shown.
     static func listCap(visibleScreenHeight: CGFloat, extraChrome: CGFloat = 0) -> CGFloat {
         max(120, visibleScreenHeight - chromeHeight - extraChrome - 100)
     }

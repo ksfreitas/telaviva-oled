@@ -138,6 +138,12 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         text: { [weak self] key in AppText.string(key, locale: self?.core.snapshot.settings?.locale) }
     ))
     private var statusItem: NSStatusItem!
+    /// The right-click menu of the status item; About opens the Settings window on its About page.
+    private lazy var statusItemMenu = StatusItemMenu(
+        openSettings: { [weak self] in self?.openSettings() },
+        openAbout: { [weak self] in self?.openSettings(tab: .about) },
+        quit: { NSApp.terminate(nil) }
+    )
     private var popover: NSPopover!
     private var settingsWindow: NSWindow?
     private var powerSource: CFRunLoopSource?
@@ -530,8 +536,21 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem.button else { return }
-        if popover.isShown { popover.performClose(sender) }
+        if Self.opensStatusMenu(NSApp.currentEvent) {
+            if popover.isShown { popover.performClose(sender) }
+            // Just below the button: its bottom edge is maxY in a flipped view and minY otherwise.
+            let below = button.isFlipped ? button.bounds.maxY + 4 : button.bounds.minY - 4
+            statusItemMenu.makeMenu(locale: core.snapshot.settings?.locale)
+                .popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: button)
+        } else if popover.isShown { popover.performClose(sender) }
         else { core.refresh(); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
+    }
+
+    /// A right mouse up, or a left mouse up with Control held, opens the status menu instead of the popover.
+    private static func opensStatusMenu(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        if event.type == .rightMouseUp { return true }
+        return event.type == .leftMouseUp && event.modifierFlags.contains(.control)
     }
 
     @MainActor private func openSettings(tab: SettingsTab? = nil) {
@@ -539,6 +558,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             ?? statusItem.button?.window?.screen
             ?? settingsWindow?.screen
             ?? NSScreen.main
+        // The window opens at a size and minimum that fit the screen it opens on; an existing window keeps its own.
+        let visibleSize = invokingScreen?.visibleFrame.size ?? SettingsWindowLayout.defaultSize
+        let openingSize = SettingsWindowLayout.openingSize(visible: visibleSize)
+        let minimumSize = SettingsWindowLayout.fitting(SettingsWindowLayout.minimumSize, visible: visibleSize)
         popover.performClose(nil)
         if let tab { settingsNavigation.tab = tab }
         let window: NSWindow
@@ -553,10 +576,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             }, ambientAvailability: ambientAvailability, inferenceReport: camera.inferenceReport, calibration: calibration,
                                             builtIn: builtInControls)
                 .settingsWindowFrame()
-            let created = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowLayout.defaultSize),
+            let created = NSWindow(contentRect: NSRect(origin: .zero, size: openingSize),
                                    styleMask: SettingsWindowLayout.styleMask,
                                    backing: .buffered, defer: false)
-            created.contentMinSize = SettingsWindowLayout.minimumSize
+            created.contentMinSize = minimumSize
             created.title = "TelaViva OLED"
             // The split view's sidebar runs under a unified toolbar, and the selected page's title becomes the
             // window title, as in System Settings.
@@ -568,8 +591,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             hosting.sceneBridgingOptions = [.title, .toolbars]
             created.contentViewController = hosting
             // Assigning the controller resets the size and the minimum, so apply them again.
-            created.contentMinSize = SettingsWindowLayout.minimumSize
-            created.setContentSize(SettingsWindowLayout.defaultSize)
+            created.contentMinSize = minimumSize
+            created.setContentSize(openingSize)
             created.isReleasedWhenClosed = false
             settingsCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: created, queue: .main) { [weak self] _ in
                 self?.calibration.end(.windowClosed)

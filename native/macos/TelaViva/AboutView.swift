@@ -37,7 +37,7 @@ struct AboutView: View {
                         .accessibilityHidden(true)
                     Text(AboutView.productName)
                         .font(.system(size: 22, weight: .bold))
-                    Text("\(string("about.version")) \(installedVersion)")
+                    Text(string("about.versionLicense").replacingOccurrences(of: "{0}", with: installedVersion))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -70,7 +70,22 @@ struct AboutView: View {
                     }
                 }
             }
-            Section(string("about.section.title")) {
+            Section(string("about.site.title")) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(string("about.site.title"))
+                            .font(.system(size: 13))
+                        Text(AboutView.projectDisplay)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button(string("about.site.open")) {
+                        _ = NSWorkspace.shared.open(AboutView.projectURL)
+                    }
+                }
+            }
+            Section(string("about.thirdParty.title")) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(string("about.thirdParty.title"))
@@ -84,19 +99,6 @@ struct AboutView: View {
                         showNotices = true
                     }
                     .accessibilityHint(string("about.thirdParty.hint"))
-                }
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(string("about.site.title"))
-                            .font(.system(size: 13))
-                        Text(AboutView.projectDisplay)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Button(string("about.site.open")) {
-                        _ = NSWorkspace.shared.open(AboutView.projectURL)
-                    }
                 }
             }
         }

@@ -212,9 +212,8 @@ struct SettingsView: View {
             Section {
                 // Threshold below which the camera stays off; editable only while presence protection is on.
                 VStack(alignment: .leading, spacing: 4) {
-                    LabeledContent(AppText.string("presenceMinBrightness", locale: locale)) {
-                        HStack { Slider(value: presenceMinBrightnessSelection, in: PresenceThreshold.range, step: 1); Text("\(Int(presenceMinBrightness)) %").monospacedDigit() }
-                    }
+                    StepperRow(title: AppText.string("presenceMinBrightness", locale: locale), value: presenceMinBrightnessSelection,
+                               range: Int(PresenceThreshold.minimumPercent)...Int(PresenceThreshold.maximumPercent), unit: "%")
                     if let name = monitoredDisplayName {
                         Text(AppText.string("presenceMinBrightness.forDisplay", locale: locale)
                             .replacingOccurrences(of: "{0}", with: name))
@@ -232,12 +231,9 @@ struct SettingsView: View {
                 Text(AppText.string("monitored.help", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle(AppText.string("battery", locale: locale), isOn: $battery)
-                LabeledContent(AppText.string("check", locale: locale)) {
-                    HStack { Slider(value: $presentInterval, in: 5...300, step: 1); Text("\(Int(presentInterval)) s").monospacedDigit() }
-                }
-                LabeledContent(AppText.string("return", locale: locale)) {
-                    HStack { Slider(value: $returnInterval, in: 0.25...5, step: 0.25); Text(String(format: "%.2g s", returnInterval)).monospacedDigit() }
-                }
+                StepperRow(title: AppText.string("check", locale: locale), value: $presentInterval, range: 5...300, unit: "s")
+                DecimalStepperRow(title: AppText.string("return", locale: locale), value: $returnInterval,
+                                  range: 0.25...5, step: 0.25, decimals: 2, unit: "s")
             } header: {
                 Text(AppText.string("protection.section.presence", locale: locale))
             } footer: {
@@ -317,7 +313,6 @@ struct SettingsView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(AppText.string("protection.monitors.help", locale: locale))
-                    Text(AppText.string("displayHelp", locale: locale))
                 }
             }
         }
@@ -336,16 +331,74 @@ struct SettingsView: View {
                 // The dot is cyan only while the camera reports a face (AppText.cameraReportsFace); the text is unchanged.
                 StatusLabel(kind: AppText.cameraReportsFace(core.snapshot) ? .ok : .neutral,
                             text: AppText.cameraInlineStatus(core.snapshot, locale: locale))
+                cameraPrivacyRow
                 Toggle(AppText.string("alwaysOnCamera", locale: locale), isOn: $alwaysOnCamera)
                     .help(AppText.string("alwaysOnCameraHelp", locale: locale))
                 Text(AppText.string("alwaysOnCameraWarning", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
+                faceConfidenceRows
                 Text(AppText.string("cameraHelp", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
             }
             InferenceSettingsView(selection: $inferenceDevice, report: inferenceReport, locale: locale)
         }
         .formStyle(.grouped)
+    }
+
+    /// Opens the Camera privacy pane while the camera reads "permission", the status the camera line above shows.
+    @ViewBuilder private var cameraPrivacyRow: some View {
+        if cameraNeedsPermission {
+            Button(AppText.string("cameraPrivacyLink", locale: locale)) {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
+    }
+
+    /// Whether the status the camera line shows is "permission": display_status first, as AppText.cameraInlineStatus reads it.
+    private var cameraNeedsPermission: Bool {
+        (core.snapshot.camera?.display_status ?? core.snapshot.camera?.status) == "permission"
+    }
+
+    /// The minimum face confidence: the slider with its value, its help, the default button and the last reading.
+    /// Its own property keeps the Advanced camera section within the type checker's limits.
+    @ViewBuilder private var faceConfidenceRows: some View {
+        LabeledContent(AppText.string("faceConfidence.title", locale: locale)) {
+            HStack {
+                Slider(value: faceConfidenceSelection, in: FaceConfidence.range, step: FaceConfidence.stepPercent)
+                    .accessibilityLabel(AppText.string("faceConfidence.title", locale: locale))
+                    .accessibilityValue("\(Int(faceConfidenceValue))%")
+                Text("\(Int(faceConfidenceValue))%").monospacedDigit()
+            }
+        }
+        Text(AppText.string("faceConfidence.help", locale: locale))
+            .font(.caption).foregroundStyle(.secondary)
+        Button(AppText.string("faceConfidence.useDefault", locale: locale)) {
+            setFaceConfidence(FaceConfidence.defaultPercent)
+        }
+        .disabled(faceConfidenceValue == FaceConfidence.defaultPercent)
+        if let reading = FaceConfidence.readingPercent(core.snapshot.camera?.face_confidence) {
+            Text(AppText.string("faceConfidence.reading", locale: locale)
+                .replacingOccurrences(of: "{0}", with: String(reading)))
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text(AppText.string("faceConfidence.noReading", locale: locale))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Text(AppText.string("faceConfidence.readingHelp", locale: locale))
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    /// The minimum face confidence the slider shows: the stored percent, or the core's default before the first snapshot.
+    private var faceConfidenceValue: Double {
+        core.snapshot.settings?.face_confidence_percent ?? FaceConfidence.defaultPercent
+    }
+
+    /// The slider's binding. SwiftUI calls the setter only for a user move, so a sync from the snapshot never writes.
+    private var faceConfidenceSelection: Binding<Double> {
+        Binding(get: { core.snapshot.settings?.face_confidence_percent ?? FaceConfidence.defaultPercent },
+                set: { setFaceConfidence($0) })
     }
 
     /// Keyboard tab: hardware keys, step sizes, and the permissions they need.
@@ -492,6 +545,14 @@ struct SettingsView: View {
         var disabled = Set(next.protectionDisabled ?? [])
         if enabled { disabled.remove(monitorID) } else { disabled.insert(monitorID) }
         next.protectionDisabled = disabled.sorted()
+        core.updateSettings(next)
+    }
+
+    /// Writes the minimum face confidence directly, with no draft: save() keeps this field from the latest snapshot.
+    private func setFaceConfidence(_ value: Double) {
+        guard var next = core.snapshot.settings else { return }
+        guard (next.face_confidence_percent ?? FaceConfidence.defaultPercent) != value else { return }
+        next.face_confidence_percent = value
         core.updateSettings(next)
     }
 

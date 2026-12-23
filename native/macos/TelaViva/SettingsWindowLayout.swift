@@ -3,9 +3,9 @@ import CoreGraphics
 import SwiftUI
 
 enum SettingsWindowLayout {
-    /// Size the Settings window opens at, in points: the sidebar plus a page as wide as the former tabbed
-    /// window's content.
-    static let defaultSize = CGSize(width: 900, height: 720)
+    /// Size the Settings window opens at, in points, on any screen large enough for it; `openingSize(visible:)`
+    /// cuts it down on smaller screens.
+    static let defaultSize = CGSize(width: 1100, height: 800)
     /// Smallest content size: the 240 pt default sidebar plus a 520 pt page; dragging the sidebar wider narrows the page, which scrolls when its content does not fit.
     static let minimumSize = CGSize(width: 760, height: 560)
     /// Default width of the page list, wide enough for the longest page title in both languages, as in System Settings.
@@ -17,6 +17,16 @@ enum SettingsWindowLayout {
     /// Title bar controls with `.resizable`, so the window can be resized and zoomed. The full-size content view
     /// lets the sidebar run under the title bar, as in System Settings.
     static let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+
+    /// `size` cut down to `visible` on each axis, so the window never opens or stops larger than its screen.
+    static func fitting(_ size: CGSize, visible: CGSize) -> CGSize {
+        CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height))
+    }
+
+    /// Size the Settings window opens at on a screen whose visible area is `visible`.
+    static func openingSize(visible: CGSize) -> CGSize {
+        fitting(defaultSize, visible: visible)
+    }
 }
 
 extension View {

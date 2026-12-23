@@ -82,3 +82,93 @@ struct StepperRow: View {
         draft = String(next)
     }
 }
+
+/// A bounded decimal number shown as a number field, a stepper and a unit, for values such as seconds in quarter steps.
+/// The stored value is always a number inside `range`, rounded to `decimals` places. The field reads a comma or a point
+/// as the separator and shows the number without trailing zeros.
+struct DecimalStepperRow: View {
+    let title: String
+    let value: Binding<Double>
+    let range: ClosedRange<Double>
+    let step: Double
+    let decimals: Int
+    let unit: String
+
+    /// The text in the number field, kept in step with the stored value.
+    @State private var draft: String
+    @FocusState private var isFieldFocused: Bool
+
+    init(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, decimals: Int, unit: String) {
+        self.title = title
+        self.value = value
+        self.range = range
+        self.step = step
+        self.decimals = decimals
+        self.unit = unit
+        let initial = StepperValue.clampDecimal(value.wrappedValue, range: range, decimals: decimals)
+        _draft = State(initialValue: StepperValue.formatDecimal(initial, decimals: decimals))
+    }
+
+    /// The stored value as a number inside the range, rounded to the field's decimals.
+    private var current: Double {
+        StepperValue.clampDecimal(value.wrappedValue, range: range, decimals: decimals)
+    }
+
+    /// The stepper reads the clamped value and writes its result through the same clamp, so the stored Double stays on
+    /// the field's grid.
+    private var stepperBinding: Binding<Double> {
+        Binding(
+            get: { current },
+            set: { value.wrappedValue = StepperValue.clampDecimal($0, range: range, decimals: decimals) }
+        )
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                TextField("", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.body.monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 44)
+                    .focused($isFieldFocused)
+                    .onSubmit { commitDraft() }
+                    .accessibilityLabel(title)
+                Stepper("", value: stepperBinding, in: range, step: step)
+                    .labelsHidden()
+                    .accessibilityLabel(title)
+                    .accessibilityValue("\(StepperValue.formatDecimal(current, decimals: decimals)) \(unit)")
+                Text(unit)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: isFieldFocused) { _, focused in
+            if !focused {
+                commitDraft()
+            }
+        }
+        .onChange(of: current) { _, next in
+            // A draft that already means `next` keeps the typed spelling, such as "1,50"; any other draft is replaced.
+            if StepperValue.liveDecimalValue(draft, range: range, decimals: decimals) != next {
+                draft = StepperValue.formatDecimal(next, decimals: decimals)
+            }
+        }
+        .onChange(of: draft) { _, text in
+            // Stores a complete in-range number as it is typed. Setting `draft` from `current` comes back here with the
+            // number already stored, so nothing is written.
+            if let live = StepperValue.liveDecimalValue(text, range: range, decimals: decimals), live != value.wrappedValue {
+                value.wrappedValue = live
+            }
+        }
+    }
+
+    /// Applies the typed text. Bad input restores the current value and out-of-range input is clamped.
+    private func commitDraft() {
+        let next = StepperValue.parseDecimal(draft, range: range, decimals: decimals, fallback: current)
+        if next != value.wrappedValue {
+            value.wrappedValue = next
+        }
+        draft = StepperValue.formatDecimal(next, decimals: decimals)
+    }
+}
