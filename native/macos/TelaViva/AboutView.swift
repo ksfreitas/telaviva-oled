@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// About page: app identity and copyright, the update check and switch, and the third-party notices and project site.
-/// The page's own check runs when it opens or when Check now is pressed; `AutoUpdateScheduler` schedules the automatic background check separately, and this page only shows its result and the switch.
+/// The page's own check runs when it opens or when Check for updates is pressed; `AutoUpdateScheduler` schedules the automatic background check separately, and this page only shows its result and the switch.
 struct AboutView: View {
     static let projectURL = URL(string: "https://github.com/ksfreitas/telaviva-oled")!
     static let productName = "TelaViva OLED"

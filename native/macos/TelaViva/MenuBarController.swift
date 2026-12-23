@@ -139,9 +139,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     ))
     private var statusItem: NSStatusItem!
     /// The right-click menu of the status item; About opens the Settings window on its About page.
+    /// Menu actions are delivered on the main thread, which the closures state with assumeIsolated.
     private lazy var statusItemMenu = StatusItemMenu(
-        openSettings: { [weak self] in self?.openSettings() },
-        openAbout: { [weak self] in self?.openSettings(tab: .about) },
+        openSettings: { [weak self] in MainActor.assumeIsolated { self?.openSettings() } },
+        openAbout: { [weak self] in MainActor.assumeIsolated { self?.openSettings(tab: .about) } },
         quit: { NSApp.terminate(nil) }
     )
     private var popover: NSPopover!
