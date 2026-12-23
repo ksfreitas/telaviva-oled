@@ -864,6 +864,9 @@ impl Core {
         // The on-screen indicator switches are read by the shells only, so they are left out too.
         camera_next.osd_brightness_enabled = self.settings.osd_brightness_enabled;
         camera_next.osd_volume_enabled = self.settings.osd_volume_enabled;
+        // The shells read the minimum from every snapshot, so a new value applies to the next
+        // check. A new camera generation would drop the reading the user is calibrating against.
+        camera_next.face_confidence_percent = self.settings.face_confidence_percent;
         let settings_changed = camera_next != self.settings;
         // Per-monitor protection: a monitor that becomes unprotected drops its dims (reconcile_all
         // restores it), and any change of its protection restarts the presence miss count.

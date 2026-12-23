@@ -204,6 +204,26 @@ fn face_confidence_percent_out_of_range_in_a_file_is_clamped_on_load() {
 }
 
 #[test]
+fn face_confidence_change_keeps_generation_and_reading() {
+    let mut core = protection_core(CoreOptions::default());
+    let present = observe(&mut core, json!({"status":"present","confidence":0.8}));
+    assert_face_confidence(&present, 0.8);
+    let generation = present["camera"]["generation"].as_u64().unwrap();
+    // The minimum is only read by the shells, so saving it must not start a new generation.
+    let saved = send(
+        &mut core,
+        json!({"type":"update_settings","settings":{"face_confidence_percent":65}}),
+    );
+    assert_eq!(saved["camera"]["generation"].as_u64(), Some(generation));
+    assert_eq!(saved["camera"]["presence"], "present");
+    assert_face_confidence(&saved, 0.8);
+    assert_eq!(
+        saved["settings"]["face_confidence_percent"].as_f64(),
+        Some(65.0)
+    );
+}
+
+#[test]
 fn presence_observation_reports_its_confidence_for_present_and_absent() {
     let mut core = protection_core(CoreOptions::default());
     let present = observe(&mut core, json!({"status":"present","confidence":0.91}));
@@ -247,6 +267,41 @@ fn presence_observation_rejects_invalid_confidence_and_keeps_the_previous_value(
 }
 
 #[test]
+fn stale_observation_does_not_change_face_confidence() {
+    let mut core = protection_core(CoreOptions::default());
+    let old_generation = core.snapshot_value().unwrap()["camera"]["generation"]
+        .as_u64()
+        .unwrap();
+    // A settings save starts a new camera generation, which makes old_generation stale.
+    send(
+        &mut core,
+        json!({"type":"update_settings","settings":{"locale":"pt-BR"}}),
+    );
+    let present = observe(&mut core, json!({"status":"present","confidence":0.8}));
+    assert_face_confidence(&present, 0.8);
+    // A stale sample is accepted without error and ignored, so it must not change the reading.
+    submit_observation(
+        &mut core,
+        json!({"status":"absent","confidence":0.2,"camera_generation":old_generation}),
+    )
+    .unwrap();
+    let after = core.snapshot_value().unwrap();
+    assert_face_confidence(&after, 0.8);
+    assert_eq!(after["camera"]["presence"], "present");
+}
+
+#[test]
+fn infrared_observation_reports_its_confidence() {
+    let mut core = protection_core(CoreOptions::default());
+    let infrared = observe(
+        &mut core,
+        json!({"sensor":"infrared","status":"present","confidence":0.7}),
+    );
+    assert_face_confidence(&infrared, 0.7);
+    assert_eq!(infrared["camera"]["presence_sensor"], "infrared");
+}
+
+#[test]
 fn face_confidence_is_null_before_any_observation() {
     let core = protection_core(CoreOptions::default());
     assert_no_face_confidence(&core.snapshot_value().unwrap());
@@ -281,7 +336,16 @@ fn face_confidence_is_neither_persisted_nor_logged() {
     let path = root.join("settings.json");
     std::fs::write(&path, BASE_FILE).unwrap();
     let mut core = protection_core(options_for(&path));
-    let observed = observe(&mut core, json!({"status":"present","confidence":0.6543}));
+    // Two absent samples dim the display, so this run also reaches the presence_dim diagnostic
+    // that the confidence must stay out of. The loop stops at the first dim.
+    let mut observed = Value::Null;
+    for _ in 0..3 {
+        observed = observe(&mut core, json!({"status":"absent","confidence":0.6543}));
+        if observed["monitors"][0]["presence_dimmed"] == true {
+            break;
+        }
+    }
+    assert_eq!(observed["monitors"][0]["presence_dimmed"], true);
     assert_face_confidence(&observed, 0.6543);
     send(
         &mut core,
@@ -291,6 +355,12 @@ fn face_confidence_is_neither_persisted_nor_logged() {
     let file_text = std::fs::read_to_string(&path).unwrap();
     assert!(!file_text.contains("0.6543"), "config file: {file_text}");
     let diagnostics = core.drain_diagnostics();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line.starts_with("presence_dim")),
+        "diagnostics: {diagnostics:?}"
+    );
     assert!(!diagnostics.join("\n").contains("0.6543"));
     for line in &diagnostics {
         assert!(!line.contains("confidence"), "diagnostic: {line}");
