@@ -182,15 +182,19 @@ enum CameraLocalizationTests {
             "faceConfidence.title", "faceConfidence.help", "faceConfidence.useDefault", "faceConfidence.reading",
             "faceConfidence.noReading", "faceConfidence.readingHelp"
         ]
+        // These keys live in AppText.keepAwakeTranslations, so look in both tables as AppText.string does.
+        func lookup(_ key: String, _ locale: String) -> String? {
+            AppText.translations[locale]?[key] ?? AppText.keepAwakeTranslations[locale]?[key]
+        }
         for locale in ["en-US", "pt-BR"] {
             for key in expected {
-                guard let value = AppText.translations[locale]?[key], !value.isEmpty else {
+                guard let value = lookup(key, locale), !value.isEmpty else {
                     fputs("Missing face confidence string `\(key)` in \(locale)\n", stderr)
                     exit(1)
                 }
             }
             // The reading line shows the last percentage through {0}; a translation without it would hide the value.
-            let reading = AppText.translations[locale]?["faceConfidence.reading"] ?? ""
+            let reading = lookup("faceConfidence.reading", locale) ?? ""
             guard reading.contains("{0}") else {
                 fputs("Face confidence reading string in \(locale) lacks the placeholder {0}\n", stderr)
                 exit(1)
