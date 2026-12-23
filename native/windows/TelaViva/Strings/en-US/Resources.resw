@@ -194,7 +194,7 @@
     <value>Face detection is enabled only when the local detector is available.</value>
   </data>
   <data name="presenceCheck.title" xml:space="preserve">
-    <value>Presence check</value>
+    <value>Presence checks</value>
   </data>
   <data name="presenceMinBrightness" xml:space="preserve">
     <value>Check presence only above brightness</value>
@@ -665,7 +665,7 @@
     <value>The previous calibration could not be fully restored. Check the Laptop brightness and the adaptive brightness setting.</value>
   </data>
   <data name="calibration.notice.protectionActive" xml:space="preserve">
-    <value>Calibration is not possible while protection dims the Laptop screen. It can be done when protection ends.</value>
+    <value>Calibration is unavailable while the Laptop screen is protected. It can be done when protection ends.</value>
   </data>
   <data name="calibration.notice.monitorRecoveryGaveUp" xml:space="preserve">
     <value>A monitor did not respond in time, so its brightness could not be restored after calibration. Check the monitor brightness.</value>
@@ -674,7 +674,7 @@
     <value>Laptop screen</value>
   </data>
   <data name="builtin.protection.toggle.help" xml:space="preserve">
-    <value>Dims the Laptop screen while protection is active.</value>
+    <value>Dim the Laptop screen when you step away or the screensaver starts.</value>
   </data>
   <data name="builtin.protection.option.title" xml:space="preserve">
     <value>Turn off Windows automatic brightness during protection</value>
@@ -689,10 +689,10 @@
     <value>TelaViva could not turn off the Windows setting "Change brightness automatically when lighting changes". The Laptop screen may change brightness while it is dimmed.</value>
   </data>
   <data name="builtin.notice.restoreFailed" xml:space="preserve">
-    <value>The Laptop screen brightness could not be restored. TelaViva tries again the next time it starts.</value>
+    <value>The Laptop screen brightness could not be restored yet. The app will keep trying.</value>
   </data>
   <data name="builtin.slider.disabledWhileProtected" xml:space="preserve">
-    <value>The Laptop screen brightness is controlled by protection while it is active.</value>
+    <value>Locked while the Laptop screen is protected.</value>
   </data>
   <data name="systemLanguage" xml:space="preserve">
     <value>Use system language</value>

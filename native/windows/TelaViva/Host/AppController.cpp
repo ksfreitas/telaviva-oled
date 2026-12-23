@@ -458,9 +458,9 @@ constexpr const char* kBuiltinCardId = "builtin";
 // The built-in screen card: protection and brightness only, no volume. Its brightness is the Laptop level the
 // snapshot carries (ambient.builtin_percent). The slider is disabled while protection holds the screen, while
 // the core reports reasons, and while no level is known.
-// The note under the Laptop slider. One note at a time, in this order: the restore that failed, the automatic
-// brightness setting, then the lock note while the slider is disabled.
-std::wstring builtinNoticeText(BuiltInNotice notice, bool locked)
+// The text of one built-in notice, empty for none. The flyout card and the Settings page both read it here, so the
+// two cannot show different wording.
+std::wstring builtInNoticeMessage(BuiltInNotice notice)
 {
     switch (notice) {
     case BuiltInNotice::restoreFailed:
@@ -471,6 +471,16 @@ std::wstring builtinNoticeText(BuiltInNotice notice, bool locked)
         return Str("builtin.notice.autoBrightnessNotChanged");
     case BuiltInNotice::none:
         break;
+    }
+    return {};
+}
+
+// The note under the Laptop slider. One note at a time, in this order: the restore that failed, the automatic
+// brightness setting, then the lock note while the slider is disabled.
+std::wstring builtinNoticeText(BuiltInNotice notice, bool locked)
+{
+    if (notice != BuiltInNotice::none) {
+        return builtInNoticeMessage(notice);
     }
     return locked ? Str("builtin.slider.disabledWhileProtected") : std::wstring();
 }
@@ -726,6 +736,9 @@ struct AppController::Services {
     std::shared_ptr<LaptopMessageTarget> laptopTarget;
     // Written by publish() under settingsMutex, read by laptopStatus().
     LaptopStatus latestLaptop;
+    // The built-in notice the flyout shows. Written under settingsMutex by publish() and by the retry callback, read by
+    // builtInNoticeText(), so the Settings page never waits on the protection controller's lock.
+    BuiltInNotice latestBuiltinNotice = BuiltInNotice::none;
 
     std::shared_ptr<SessionEvents> session;
     // Written on the core's snapshot thread and read by the Settings pages on the UI thread.
@@ -1002,6 +1015,7 @@ struct AppController::Services {
                 status.panelPercent = snapshot.ambient.builtinPercent;
                 std::lock_guard<std::mutex> settingsLock(settingsMutex);
                 latestLaptop = std::move(status);
+                latestBuiltinNotice = builtinNotice;
             }
         }
         // Completes a pending monitor restore of the calibration. Outside every lock, as its header requires.
@@ -1550,6 +1564,12 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
         // A notice change from the retry timer is not in a snapshot, so the flyout is rebuilt from the latest one,
         // as a draft change is. notice() is read after the lock is released, so this may call it.
         [&s] {
+            // Cached for the Settings page first, which needs the change whether or not the flyout is open.
+            const BuiltInNotice notice = s.builtInProtection->notice();
+            {
+                std::lock_guard<std::mutex> lock(s.settingsMutex);
+                s.latestBuiltinNotice = notice;
+            }
             if (!s.onFlyoutState || !s.bridge->isOpen()) {
                 return;
             }
@@ -2229,6 +2249,17 @@ LaptopStatus AppController::laptopStatus()
     Services& s = *services_;
     std::lock_guard<std::mutex> lock(s.settingsMutex);
     return s.latestLaptop;
+}
+
+std::wstring AppController::builtInNoticeText()
+{
+    Services& s = *services_;
+    BuiltInNotice notice = BuiltInNotice::none;
+    {
+        std::lock_guard<std::mutex> lock(s.settingsMutex);
+        notice = s.latestBuiltinNotice;
+    }
+    return builtInNoticeMessage(notice);
 }
 
 std::vector<CurvePointView> AppController::curvePoints(const std::string& monitorId)

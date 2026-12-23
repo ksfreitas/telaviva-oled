@@ -43,6 +43,7 @@ namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 // One second in 100 ns ticks, the unit of TimeSpan.
 constexpr std::int64_t kOneSecondTicks = 10'000'000;
 
+using telaviva::host::fillPlaceholder;
 using telaviva::host::loc;
 using telaviva::host::utf8;
 
@@ -88,23 +89,8 @@ winrt::hstring faceReadingText(std::optional<int> percent)
     if (!percent) {
         return loc("faceConfidence.noReading");
     }
-    std::wstring text = telaviva::host::Str("faceConfidence.reading");
-    const std::wstring placeholder = L"{0}";
-    const std::size_t at = text.find(placeholder);
-    if (at != std::wstring::npos) {
-        text.replace(at, placeholder.size(), std::to_wstring(*percent));
-    }
+    const std::wstring text = fillPlaceholder(telaviva::host::Str("faceConfidence.reading"), L"{0}", std::to_wstring(*percent));
     return winrt::hstring{ text };
-}
-
-// Switch with empty On and Off text; the row header already names the setting.
-xc::ToggleSwitch makeSwitch(winrt::hstring const& name)
-{
-    xc::ToggleSwitch toggle;
-    toggle.OnContent(winrt::box_value(winrt::hstring{}));
-    toggle.OffContent(winrt::box_value(winrt::hstring{}));
-    xaml::Automation::AutomationProperties::SetName(toggle, name);
-    return toggle;
 }
 
 // The status dot kind the shared camera helper names, as the status line draws it.
@@ -233,7 +219,8 @@ namespace winrt::TelaViva::implementation
         infraredRow_ = telaviva::host::MakeSettingRow(L"eye", infraredHeader, loc("infrared.help"), infraredSwitch, infraredStatus_);
         RowsPanel().Children().Append(infraredRow_);
 
-        alwaysOnSwitch_ = makeSwitch(loc("alwaysOnCamera"));
+        // Starts off; syncAlwaysOn sets the stored value later, with suppress_ set so that write is not submitted.
+        alwaysOnSwitch_ = telaviva::host::makeSwitch(false, loc("alwaysOnCamera"));
         alwaysOnSwitch_.Toggled([this](auto const& sender, auto const&) {
             if (suppress_ || !host_) {
                 return;

@@ -51,6 +51,15 @@ winrt::hstring utf8(std::string_view text)
     return winrt::hstring{ out };
 }
 
+std::wstring fillPlaceholder(std::wstring text, const std::wstring& placeholder, const std::wstring& value)
+{
+    const std::size_t at = text.find(placeholder);
+    if (at != std::wstring::npos) {
+        text.replace(at, placeholder.size(), value);
+    }
+    return text;
+}
+
 // Switch with empty On and Off text; the row header already names the setting.
 xc::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name)
 {

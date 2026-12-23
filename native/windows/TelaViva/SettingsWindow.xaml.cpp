@@ -11,6 +11,7 @@
 #include "ProtectionPage.xaml.h"
 #include "Host/LineIcon.h"
 #include "Host/Strings.h"
+#include "Platform/SettingsLayoutRules.h"
 #include "microsoft.ui.xaml.window.h"
 
 #include <winrt/Microsoft.UI.h>
@@ -40,7 +41,7 @@ namespace winrt
 namespace winrt::TelaViva::implementation
 {
     namespace {
-        // Sizes in DIP (effective pixels); the default is scaled to the target monitor's DPI.
+        // Sizes in DIP (effective pixels); the default and the minimum are scaled to the target monitor's DPI.
         constexpr int kDefaultWidthDip = 1100;
         constexpr int kDefaultHeightDip = 800;
         constexpr int kMinWidthDip = 760;
@@ -143,11 +144,15 @@ namespace winrt::TelaViva::implementation
         // The default presenter keeps the normal resizable frame and caption buttons.
         auto appWindow = AppWindow();
         appWindow.SetPresenter(winrt::Microsoft::UI::Windowing::AppWindowPresenterKind::Default);
-        if (auto presenter = appWindow.Presenter().try_as<winrt::Microsoft::UI::Windowing::OverlappedPresenter>())
-        {
-            presenter.PreferredMinimumWidth(winrt::Windows::Foundation::IReference<int32_t>{ kMinWidthDip });
-            presenter.PreferredMinimumHeight(winrt::Windows::Foundation::IReference<int32_t>{ kMinHeightDip });
-        }
+        // The minimum is physical pixels, so it follows the DPI of the monitor the window is on. It is first
+        // set in placeOnMonitorOf, once the window is placed. A move between monitors reports a position
+        // change, and a DPI change resizes the window, which reports a size change. applyMinimumSize returns
+        // early when the minimum is unchanged, so these events cost nothing otherwise.
+        appWindow.Changed([this](auto const&, auto const& args) {
+            if (args.DidPositionChange() || args.DidSizeChange()) {
+                applyMinimumSize();
+            }
+        });
 
         // AppWindow.SetIcon takes the IconId from the HICON, which keeps the title bar and taskbar on the app icon.
         if (HICON icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(kAppIconResourceId)))
@@ -302,5 +307,32 @@ namespace winrt::TelaViva::implementation
         const int left = work.left + (workWidth - width) / 2;
         const int top = work.top + (workHeight - height) / 2;
         appWindow.MoveAndResize(winrt::Windows::Graphics::RectInt32{ left, top, width, height });
+        applyMinimumSize();
+    }
+
+    void SettingsWindow::applyMinimumSize()
+    {
+        Window window = *this;
+        const HWND hwnd = windowHandle(window);
+
+        MONITORINFO info{ sizeof(info) };
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info);
+        const RECT& work = info.rcWork;
+        const int workWidth = work.right - work.left;
+        const int workHeight = work.bottom - work.top;
+
+        // GetDpiForWindow returns 0 for a dead handle; scaledMinimumSize counts that as 96.
+        const telaviva::PixelSize minimum = telaviva::scaledMinimumSize(
+            kMinWidthDip, kMinHeightDip, GetDpiForWindow(hwnd), workWidth, workHeight);
+        if (minimum.width == minimumSize_.width && minimum.height == minimumSize_.height) {
+            return;
+        }
+        minimumSize_ = minimum;
+
+        if (auto presenter = AppWindow().Presenter().try_as<winrt::Microsoft::UI::Windowing::OverlappedPresenter>())
+        {
+            presenter.PreferredMinimumWidth(winrt::Windows::Foundation::IReference<int32_t>{ minimum.width });
+            presenter.PreferredMinimumHeight(winrt::Windows::Foundation::IReference<int32_t>{ minimum.height });
+        }
     }
 }

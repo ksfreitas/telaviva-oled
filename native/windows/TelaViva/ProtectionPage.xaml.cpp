@@ -8,6 +8,7 @@
 #include "Host/Strings.h"
 #include "Platform/MonitoredDisplayRules.h"
 #include "Platform/ProtectionRules.h"
+#include "Platform/SettingsLayoutRules.h"
 #include "Platform/SettingsModel.h"
 
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -35,6 +36,7 @@ namespace {
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 
+using telaviva::host::fillPlaceholder;
 using telaviva::host::indexOfLocale;
 using telaviva::host::kLocaleCount;
 using telaviva::host::kLocales;
@@ -188,12 +190,8 @@ void setThresholdCaption(const winrt::Microsoft::UI::Xaml::FrameworkElement& cap
         caption.Visibility(xaml::Visibility::Collapsed);
         return;
     }
-    std::wstring text = telaviva::host::Str("presenceMinBrightnessForDisplay");
-    const std::wstring placeholder = L"{0}";
-    const std::size_t at = text.find(placeholder);
-    if (at != std::wstring::npos) {
-        text.replace(at, placeholder.size(), name.c_str(), name.size());
-    }
+    const std::wstring value{ name.c_str(), name.size() };
+    const std::wstring text = fillPlaceholder(telaviva::host::Str("presenceMinBrightnessForDisplay"), L"{0}", value);
     caption.as<xc::TextBlock>().Text(winrt::hstring{ text });
     caption.Visibility(xaml::Visibility::Visible);
 }
@@ -284,11 +282,12 @@ namespace winrt::TelaViva::implementation
             if (lockSwitch_) {
                 lockSwitch_.IsEnabled(enabled);
             }
+            const bool absenceControls = telaviva::absenceControlsEnabled(absenceOn, enabled);
             if (absenceActionBox_) {
-                absenceActionBox_.IsEnabled(enabled && absenceOn);
+                absenceActionBox_.IsEnabled(absenceControls);
             }
             if (lockDelayBox_) {
-                lockDelayBox_.IsEnabled(enabled && absenceOn);
+                lockDelayBox_.IsEnabled(absenceControls);
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.presenceProtectionEnabled = enabled; });
         });
@@ -432,11 +431,12 @@ namespace winrt::TelaViva::implementation
             const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
             // The action and the wait also need presence protection on.
             const bool presenceEnabled = presenceSwitch_ && presenceSwitch_.IsOn();
+            const bool absenceControls = telaviva::absenceControlsEnabled(enabled, presenceEnabled);
             if (absenceActionBox_) {
-                absenceActionBox_.IsEnabled(presenceEnabled && enabled);
+                absenceActionBox_.IsEnabled(absenceControls);
             }
             if (lockDelayBox_) {
-                lockDelayBox_.IsEnabled(presenceEnabled && enabled);
+                lockDelayBox_.IsEnabled(absenceControls);
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.lockOnAbsence = enabled; });
         });
@@ -463,11 +463,11 @@ namespace winrt::TelaViva::implementation
         absenceActionBox_.Items().Append(winrt::box_value(loc("absence.actionScreensaver")));
         absenceActionBox_.SelectedIndex(settings.absence_action == "screensaver" ? 1 : 0);
         suppress_ = false;
-        absenceActionBox_.IsEnabled(presenceOn && lockOn);
+        absenceActionBox_.IsEnabled(telaviva::absenceControlsEnabled(lockOn, presenceOn));
 
         auto lockDelay = telaviva::host::MakeNumberBox(kLockDelayMin, kLockDelayMax, settings.lock_delay_s, 1.0, L"s");
         lockDelayBox_ = lockDelay.box;
-        lockDelayBox_.IsEnabled(presenceOn && lockOn);
+        lockDelayBox_.IsEnabled(telaviva::absenceControlsEnabled(lockOn, presenceOn));
         xaml::Automation::AutomationProperties::SetName(lockDelayBox_, loc("absence.delay"));
         // The explanation is only a help text: the attached row shows the wait by its title alone.
         xaml::Automation::AutomationProperties::SetHelpText(lockDelayBox_, loc("absence.delayHelp"));
@@ -527,13 +527,20 @@ namespace winrt::TelaViva::implementation
             buildMonitorRows(snapshot);
         }
         syncMonitoredDisplay(snapshot);
+        // The flyout can change the built-in protection while the page is open, so the option and its notice follow on every poll.
+        syncBuiltinOption(telaviva::isMonitorProtected(snapshot.settings.protection_disabled, telaviva::kBuiltinDisplayId));
     }
 
     void ProtectionPage::buildMonitorRows(const telaviva::Snapshot& snapshot)
     {
         monitorSignature_ = monitorSignature(snapshot);
         monitorsPanel_.Children().Clear();
-        if (snapshot.monitors.empty()) {
+        // The built-in row is listed under the visibility rule. The no-monitor caption would contradict a listed row, so it waits for both.
+        const bool builtinListed = telaviva::builtinEntryVisible(snapshot.builtinProtection);
+        // Rebuilt with its row below; left unset when the row is not listed, so the poll has nothing to update.
+        builtinOptionToggle_ = nullptr;
+        builtinNoticeCaption_ = nullptr;
+        if (snapshot.monitors.empty() && !builtinListed) {
             monitorsPanel_.Children().Append(telaviva::host::MakeCaption(loc("protection.monitors.none")));
         }
 
@@ -558,7 +565,7 @@ namespace winrt::TelaViva::implementation
         }
 
         // The built-in screen, listed only under the visibility rule. Its automatic brightness option is an attached row.
-        if (telaviva::builtinEntryVisible(snapshot.builtinProtection)) {
+        if (builtinListed) {
             const auto& settings = snapshot.settings;
             const std::string builtinId = telaviva::kBuiltinDisplayId;
             const winrt::hstring builtinName = loc("builtin.name");
@@ -568,6 +575,8 @@ namespace winrt::TelaViva::implementation
             xc::ToggleSwitch builtinToggle = makeSwitch(builtinProtected, builtinName);
             builtinToggle.Toggled([this, builtinId](auto const& sender, auto const&) {
                 const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
+                // The option only matters while the built-in screen is protected, so it follows this switch at once.
+                syncBuiltinOption(enabled);
                 edit([builtinId, enabled](telaviva::SettingsDraft& draft) {
                     if (enabled) {
                         draft.protectionDisabled.erase(builtinId);
@@ -580,14 +589,37 @@ namespace winrt::TelaViva::implementation
 
             // Turns automatic brightness off while the built-in screen is protected. It is its own setting, not part of the monitor set.
             xc::ToggleSwitch optionToggle = makeSwitch(settings.builtin_auto_brightness_off_on_protection, loc("builtin.protection.option.title"));
+            // The option and its notice are kept in members, so the toggle and the poll can update them.
+            builtinOptionToggle_ = optionToggle;
+            builtinNoticeCaption_ = telaviva::host::MakeCaption(winrt::hstring{});
             optionToggle.Toggled([this](auto const& sender, auto const&) {
                 const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
                 edit([enabled](telaviva::SettingsDraft& draft) { draft.builtinAutoBrightnessOffOnProtection = enabled; });
             });
             const auto optionRow = telaviva::host::MakeChildRow(
                 loc("builtin.protection.option.title"), loc("builtin.protection.option.help"), optionToggle);
+            // The option is usable only while the built-in screen is protected, so it starts disabled when protection is off.
+            syncBuiltinOption(builtinProtected);
             monitorsPanel_.Children().Append(telaviva::host::MakeSettingGroup(builtinRow, { optionRow }));
+            // Under the option's card, not inside its row: the row dims its text while the option is off, and a notice must stay readable.
+            monitorsPanel_.Children().Append(builtinNoticeCaption_);
         }
+    }
+
+    void ProtectionPage::syncBuiltinOption(bool builtinProtected)
+    {
+        if (!builtinOptionToggle_) {
+            return;
+        }
+        builtinOptionToggle_.IsEnabled(builtinProtected);
+        // Asked from the host each time, so a notice raised by the retry timer shows without waiting for a snapshot.
+        const std::wstring notice = host_ ? host_->builtInNoticeText() : std::wstring{};
+        if (notice.empty()) {
+            builtinNoticeCaption_.Visibility(xaml::Visibility::Collapsed);
+            return;
+        }
+        builtinNoticeCaption_.as<xc::TextBlock>().Text(winrt::hstring{ notice });
+        builtinNoticeCaption_.Visibility(xaml::Visibility::Visible);
     }
 
     void ProtectionPage::fillMonitoredBox(const telaviva::Snapshot& snapshot)

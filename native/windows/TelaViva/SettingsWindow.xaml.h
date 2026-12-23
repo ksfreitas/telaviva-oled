@@ -7,6 +7,7 @@
 #include <winrt/TelaViva.h>
 
 #include "Host/SettingsHost.h"
+#include "Platform/SettingsLayoutRules.h"
 
 #include <functional>
 
@@ -35,6 +36,8 @@ namespace winrt::TelaViva::implementation
 
     private:
         void placeOnMonitorOf(RECT anchorRect, bool resetSize);
+        // Sets the minimum size for the monitor the window is on. It never moves or resizes the window.
+        void applyMinimumSize();
 
         winrt::TelaViva::GeneralPage general_{ nullptr };
         winrt::TelaViva::ProtectionPage protection_{ nullptr };
@@ -42,6 +45,8 @@ namespace winrt::TelaViva::implementation
         winrt::TelaViva::AutomaticBrightnessPage ambient_{ nullptr };
         winrt::TelaViva::AdvancedPage advanced_{ nullptr };
         winrt::TelaViva::AboutPage about_{ nullptr };
+        // The minimum last set on the presenter, so it is set again only when the DPI or work area changes.
+        telaviva::PixelSize minimumSize_{};
     };
 }
 

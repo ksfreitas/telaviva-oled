@@ -42,6 +42,8 @@ namespace winrt::TelaViva::implementation
         void updateKeepAwakeStatus(bool on);
         // Runs the keep-awake status refresh only while the switch is on and the page is loaded.
         void setKeepAwakeTimerRunning(bool running);
+        // Sets the built-in option's enabled state from the built-in protection, and its notice caption from the host.
+        void syncBuiltinOption(bool builtinProtected);
 
         telaviva::host::ISettingsHost* host_ = nullptr;
         // Index into the locale list for the return interval's number format: 0 auto, 1 en-US, 2 pt-BR.
@@ -72,6 +74,10 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Controls::ComboBox absenceActionBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::NumberBox lockDelayBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel monitorsPanel_{ nullptr };
+        // The built-in screen's automatic brightness option. Usable only while that screen is protected; reset when the monitor rows are rebuilt.
+        winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch builtinOptionToggle_{ nullptr };
+        // The built-in notice under the option's card. Collapsed while there is no notice; reset with the option.
+        winrt::Microsoft::UI::Xaml::FrameworkElement builtinNoticeCaption_{ nullptr };
         // Keep-awake status line under its switch, and the timer that refreshes it while the switch is on.
         winrt::Microsoft::UI::Xaml::FrameworkElement keepAwakeStatus_{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer keepAwakeTimer_{ nullptr };

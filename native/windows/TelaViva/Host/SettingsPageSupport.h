@@ -9,6 +9,7 @@
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 
 #include <functional>
+#include <string>
 #include <string_view>
 
 namespace telaviva::host {
@@ -25,6 +26,9 @@ winrt::hstring loc(std::string_view key);
 
 // UTF-8 text as an hstring. Empty text, or text that does not convert, gives an empty hstring.
 winrt::hstring utf8(std::string_view text);
+
+// Replaces the first placeholder in text, such as {0} or {version}, with value. Text without the placeholder is returned unchanged.
+std::wstring fillPlaceholder(std::wstring text, const std::wstring& placeholder, const std::wstring& value);
 
 // Switch with empty On and Off text; the row header already names the setting.
 winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch makeSwitch(bool on, winrt::hstring const& name);

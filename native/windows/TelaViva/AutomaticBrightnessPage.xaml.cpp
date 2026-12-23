@@ -278,13 +278,8 @@ namespace winrt::TelaViva::implementation
 
     void AutomaticBrightnessPage::setFollow(bool enabled)
     {
-        if (!host_) {
-            return;
-        }
         // Only the follow field changes; the rest of the settings are read fresh.
-        auto draft = telaviva::draftFromSnapshotSettings(host_->currentSettings());
-        draft.ambientFollowEnabled = enabled;
-        host_->submit(telaviva::buildSettingsPayload(draft));
+        telaviva::host::editSettings(host_, [enabled](telaviva::SettingsDraft& draft) { draft.ambientFollowEnabled = enabled; });
     }
 
     void AutomaticBrightnessPage::updateAvailability(const telaviva::host::LaptopStatus& laptop, bool followOn)

@@ -101,11 +101,7 @@ namespace winrt::TelaViva::implementation
             }
             localeIndex_ = index;
             const std::string locale = kLocales[index];
-            if (host_) {
-                auto draft = telaviva::draftFromSnapshotSettings(host_->currentSettings());
-                draft.locale = locale;
-                host_->submit(telaviva::buildSettingsPayload(draft));
-            }
+            telaviva::host::editSettings(host_, [locale](telaviva::SettingsDraft& draft) { draft.locale = locale; });
             telaviva::host::setLanguage(locale);
             notifyLanguageChanged();
         });
@@ -122,9 +118,7 @@ namespace winrt::TelaViva::implementation
             const auto result = host_->setLaunchAtLogin(enable);
             if (result.ok) {
                 launchAtLogin_ = enable;
-                auto draft = telaviva::draftFromSnapshotSettings(host_->currentSettings());
-                draft.launchAtLogin = enable;
-                host_->submit(telaviva::buildSettingsPayload(draft));
+                telaviva::host::editSettings(host_, [enable](telaviva::SettingsDraft& draft) { draft.launchAtLogin = enable; });
                 return;
             }
 

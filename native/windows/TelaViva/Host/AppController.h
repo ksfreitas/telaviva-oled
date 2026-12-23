@@ -110,6 +110,9 @@ public:
     // ISettingsHost, keep awake with presence. Safe from any thread.
     std::string keepAwakeStatus() override;
 
+    // ISettingsHost, built-in notice. Safe from any thread: read from a value cached under settingsMutex.
+    std::wstring builtInNoticeText() override;
+
 private:
     // Sends the keep-awake session state to the core. Callable from the UI thread, the snapshot thread and
     // scheduler threads. Runs entirely under keepAwakeReportMutex_, so a stale value cannot follow a newer one.

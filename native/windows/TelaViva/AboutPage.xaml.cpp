@@ -33,6 +33,7 @@ namespace {
 namespace xaml = winrt::Microsoft::UI::Xaml;
 namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 
+using telaviva::host::fillPlaceholder;
 using telaviva::host::loc;
 
 constexpr wchar_t kProductName[] = L"TelaViva OLED";
@@ -55,16 +56,6 @@ std::wstring utf8ToWide(const std::string& value)
     std::wstring out(static_cast<std::size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), out.data(), size);
     return out;
-}
-
-// Replaces the first placeholder in text, such as {0}. Text without the placeholder is returned unchanged.
-std::wstring fillPlaceholder(std::wstring text, const std::wstring& placeholder, const std::wstring& value)
-{
-    const std::size_t at = text.find(placeholder);
-    if (at != std::wstring::npos) {
-        text.replace(at, placeholder.size(), value);
-    }
-    return text;
 }
 
 // Application resources resolve theme keys for the active theme, so the page follows
@@ -170,11 +161,8 @@ namespace winrt::TelaViva::implementation
 
         // The switch shows the saved preference. It is set before the handler is attached, so
         // showing the preference does not call back into the host.
-        xc::ToggleSwitch autoSwitch;
-        autoSwitch.OnContent(winrt::box_value(winrt::hstring{}));
-        autoSwitch.OffContent(winrt::box_value(winrt::hstring{}));
-        autoSwitch.IsOn(host_ ? host_->autoUpdateCheckEnabled() : false);
-        xaml::Automation::AutomationProperties::SetName(autoSwitch, loc("about.update.auto"));
+        xc::ToggleSwitch autoSwitch = telaviva::host::makeSwitch(
+            host_ ? host_->autoUpdateCheckEnabled() : false, loc("about.update.auto"));
         autoSwitch.Toggled([this](auto const& sender, auto const&) {
             // The revert below raises Toggled again; while it runs, this handler does nothing.
             if (suppressAutoToggle_ || !host_) {

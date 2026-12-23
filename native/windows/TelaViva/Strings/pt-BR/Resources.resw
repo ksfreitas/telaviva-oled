@@ -665,7 +665,7 @@
     <value>A calibração anterior não pôde ser totalmente restaurada. Verifique o brilho do notebook e o ajuste de brilho adaptável.</value>
   </data>
   <data name="calibration.notice.protectionActive" xml:space="preserve">
-    <value>A calibração não pode ser feita enquanto a proteção escurece a tela do notebook. Ela pode ser feita quando a proteção terminar.</value>
+    <value>A calibração não está disponível enquanto a tela do notebook está protegida. Ela pode ser feita quando a proteção terminar.</value>
   </data>
   <data name="calibration.notice.monitorRecoveryGaveUp" xml:space="preserve">
     <value>Um monitor não respondeu a tempo, então o brilho dele não pôde ser restaurado depois da calibração. Verifique o brilho do monitor.</value>
@@ -674,7 +674,7 @@
     <value>Tela do Notebook</value>
   </data>
   <data name="builtin.protection.toggle.help" xml:space="preserve">
-    <value>Escurece a tela do notebook enquanto a proteção estiver ativa.</value>
+    <value>Escurecer a tela do notebook quando você se afastar ou o protetor de tela iniciar.</value>
   </data>
   <data name="builtin.protection.option.title" xml:space="preserve">
     <value>Desativar o brilho automático do Windows durante a proteção</value>
@@ -689,10 +689,10 @@
     <value>O TelaViva não conseguiu desativar a configuração do Windows "Alterar o brilho automaticamente quando a iluminação for alterada". A tela do notebook pode mudar de brilho enquanto estiver escurecida.</value>
   </data>
   <data name="builtin.notice.restoreFailed" xml:space="preserve">
-    <value>Não foi possível restaurar o brilho da tela do notebook. O TelaViva tenta de novo na próxima vez que iniciar.</value>
+    <value>Ainda não foi possível restaurar o brilho da tela do notebook. O app continuará tentando.</value>
   </data>
   <data name="builtin.slider.disabledWhileProtected" xml:space="preserve">
-    <value>O brilho da tela do notebook é controlado pela proteção enquanto ela estiver ativa.</value>
+    <value>Bloqueado enquanto a tela do notebook está protegida.</value>
   </data>
   <data name="systemLanguage" xml:space="preserve">
     <value>Usar idioma do sistema</value>

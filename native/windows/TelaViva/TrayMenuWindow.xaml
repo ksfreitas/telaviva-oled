@@ -77,6 +77,8 @@
                 <TextBlock x:Name="AboutText" VerticalAlignment="Center" />
             </StackPanel>
         </Button>
+        <!-- A divider between the actions and Quit. A Border is not focusable, so Tab skips it. -->
+        <Border x:Name="MenuSeparator" Height="1" Margin="0,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" AutomationProperties.AccessibilityView="Raw" />
         <Button x:Name="QuitItem" Style="{StaticResource TrayMenuItemStyle}">
             <StackPanel Orientation="Horizontal" Spacing="12">
                 <Border x:Name="QuitItemIcon" Width="16" Height="16" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />

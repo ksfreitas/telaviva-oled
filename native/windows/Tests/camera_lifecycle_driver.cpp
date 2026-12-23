@@ -1381,6 +1381,20 @@ TEST(lifecycle_driver_infrared_frame_passes_the_snapshot_minimum_to_the_analyzer
     CHECK(rig.analyzer.minConfidences.size() == 1 && rig.analyzer.minConfidences[0] == 0.75f);
 }
 
+// An infrared presence result carries the analyzer's confidence, and the observation names the infrared sensor.
+TEST(lifecycle_driver_infrared_presence_reports_confidence_with_the_sensor)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present, 0.75f};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    deliverLitInfraredFrame(rig);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(contains(lastPresence(rig.submitter), "\"sensor\":\"infrared\""));
+    CHECK(contains(lastPresence(rig.submitter), "\"confidence\":0.75"));
+}
+
 // A new minimum applies to the next frame of an open session, and the camera is neither closed nor reopened.
 TEST(lifecycle_driver_changed_minimum_applies_to_the_next_frame_without_reopening_the_camera)
 {
@@ -1393,6 +1407,8 @@ TEST(lifecycle_driver_changed_minimum_applies_to_the_next_frame_without_reopenin
     CHECK(rig.analyzer.minConfidences.size() == 1 && rig.analyzer.minConfidences[0] == 0.25f);
 
     // Same generation and policy, so the session stays open and the next check uses the new minimum.
+    // The core keeps the generation when only the minimum changes; the core test
+    // face_confidence_change_keeps_generation_and_reading guarantees that this snapshot may keep generation 3.
     Snapshot second = snapshotFor("face", "continuous_monitoring", 3, 1000.0, true);
     second.settings.face_confidence_percent = 75.0;
     rig.driver.onSnapshot(second);

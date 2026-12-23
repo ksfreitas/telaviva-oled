@@ -96,6 +96,10 @@ struct ISettingsHost {
     // Keep awake with presence status name: disabled, awaiting, active, policy, unavailable or suspended.
     // Defaults keep existing implementations compiling. Safe from any thread.
     virtual std::string keepAwakeStatus() { return "disabled"; }
+
+    // The built-in (Laptop) notice text, as the flyout card shows it: the localized text, or empty when there is none.
+    // The controller keeps it current, including the changes the retry timer makes between snapshots. Safe from any thread.
+    virtual std::wstring builtInNoticeText() = 0;
 };
 
 }  // namespace telaviva::host
