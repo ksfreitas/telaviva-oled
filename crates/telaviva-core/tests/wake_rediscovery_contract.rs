@@ -95,8 +95,9 @@ fn presence_sample(core: &mut Core, status: &str, offset_ms: u64) -> Value {
     )
 }
 
-// Monitor "m1" at raw 45, dimmed to the protection level 1 by two absent samples. The dim write is
-// acknowledged, so the core owns the device value.
+// Monitor "m1" at raw 45, dimmed to the protection level 1 by the first absent sample, because no
+// face came earlier. The second absent sample keeps the dim. The dim write is acknowledged, so
+// the core owns the device value.
 fn dimmed_monitor() -> Core {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "m1", json!(45));

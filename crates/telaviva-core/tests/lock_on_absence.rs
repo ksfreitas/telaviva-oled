@@ -99,9 +99,13 @@ fn capture_time(offset_ms: u64) -> u64 {
     now_ms - 60_000 + offset_ms
 }
 
-// Two absent samples dim the protected display. The stage arms on the second one, at offset 2_000.
+// A face, then four absent samples. The first three absent samples after the face only confirm
+// the absence. The fourth dims the protected display and arms the stage, at offset 2_000.
 fn arm(core: &mut Core) {
-    presence_sample(core, "absent", 1_000);
+    presence_sample(core, "present", 1_000);
+    presence_sample(core, "absent", 1_250);
+    presence_sample(core, "absent", 1_500);
+    presence_sample(core, "absent", 1_750);
     presence_sample(core, "absent", 2_000);
 }
 
@@ -163,16 +167,31 @@ fn absence_action_defaults_to_lock() {
 
 #[test]
 fn lock_stage_arms_on_the_sample_that_dims() {
+    // A fresh core has no earlier face, so the first absent sample dims and arms at once.
     let mut core = camera_core(true);
     let first = presence_sample(&mut core, "absent", 1_000);
-    assert!(!dimmed(&first));
-    assert_eq!(first["lock"]["stage"], "idle");
-    let second = presence_sample(&mut core, "absent", 2_000);
-    assert!(dimmed(&second));
-    assert_eq!(second["lock"]["stage"], "armed");
-    assert_eq!(second["lock"]["enabled"], true);
-    assert_eq!(second["lock"]["requested"], false);
-    assert!(second["lock"]["token"].is_null());
+    assert!(dimmed(&first));
+    assert_eq!(first["lock"]["stage"], "armed");
+    assert_eq!(first["lock"]["enabled"], true);
+    assert_eq!(first["lock"]["requested"], false);
+    assert!(first["lock"]["token"].is_null());
+}
+
+#[test]
+fn lock_stage_waits_for_the_fourth_absent_after_a_face() {
+    let mut core = camera_core(true);
+    presence_sample(&mut core, "present", 1_000);
+    // The first three absent samples after the face only confirm the absence.
+    for offset in [1_250, 1_500, 1_750] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert!(!dimmed(&s));
+        assert_eq!(s["lock"]["stage"], "idle");
+    }
+    let fourth = presence_sample(&mut core, "absent", 2_000);
+    assert!(dimmed(&fourth));
+    assert_eq!(fourth["lock"]["stage"], "armed");
+    assert_eq!(fourth["lock"]["requested"], false);
+    assert!(fourth["lock"]["token"].is_null());
 }
 
 #[test]
@@ -331,10 +350,13 @@ fn insufficient_light_never_requests_a_lock() {
     arm(&mut core);
     let s = presence_sample(&mut core, "insufficient_light", 3_000);
     assert_eq!(s["lock"]["stage"], "idle");
-    // One absent sample at least five seconds after the original arming must not request a lock.
+    // Two usable-light samples bring the camera back to face mode. The next absent sample then
+    // starts a new episode at once: it dims and arms, and the delay counts from that sample.
+    presence_sample(&mut core, "usable_light", 4_000);
+    presence_sample(&mut core, "usable_light", 5_000);
     let s = presence_sample(&mut core, "absent", 8_000);
-    // The first absent sample after the clear does not dim again, so nothing arms.
-    assert_eq!(s["lock"]["stage"], "idle");
+    assert!(dimmed(&s));
+    assert_eq!(s["lock"]["stage"], "armed");
     assert_eq!(s["lock"]["requested"], false);
     assert!(s["lock"]["token"].is_null());
 }
@@ -412,11 +434,17 @@ fn failed_lock_keeps_the_dim_and_does_not_retry() {
     let s = presence_sample(&mut core, "present", 9_000);
     assert_eq!(s["lock"]["stage"], "idle");
     assert!(!dimmed(&s));
-    // A new absence episode arms on its second absent sample, then the delay issues token 2.
-    presence_sample(&mut core, "absent", 10_000);
-    let s = presence_sample(&mut core, "absent", 11_000);
+    // A new absence episode needs four absent samples after the face. The fourth arms the stage,
+    // and the delay then issues token 2.
+    for offset in [10_000, 11_000, 12_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert!(!dimmed(&s));
+        assert_eq!(s["lock"]["stage"], "idle");
+    }
+    let s = presence_sample(&mut core, "absent", 13_000);
+    assert!(dimmed(&s));
     assert_eq!(s["lock"]["stage"], "armed");
-    let s = presence_sample(&mut core, "absent", 16_000);
+    let s = presence_sample(&mut core, "absent", 18_000);
     assert_eq!(s["lock"]["stage"], "requested");
     assert_eq!(s["lock"]["requested"], true);
     assert_eq!(s["lock"]["token"], 2);
@@ -602,10 +630,14 @@ fn lock_result_from_an_earlier_episode_is_ignored() {
     assert_eq!(s["lock"]["stage"], "idle");
     let s = lock_result(&mut core, 1, true);
     assert_eq!(s["lock"]["stage"], "idle");
-    // A new episode takes token 2, and the old token still matches nothing.
+    // A new episode takes token 2, and the old token still matches nothing. It starts after the
+    // face of 8_000: four absent samples arm the stage, and the delay then requests.
     presence_sample(&mut core, "absent", 9_000);
     presence_sample(&mut core, "absent", 10_000);
-    let s = presence_sample(&mut core, "absent", 15_000);
+    presence_sample(&mut core, "absent", 11_000);
+    let s = presence_sample(&mut core, "absent", 12_000);
+    assert_eq!(s["lock"]["stage"], "armed");
+    let s = presence_sample(&mut core, "absent", 17_000);
     assert_eq!(s["lock"]["stage"], "requested");
     assert_eq!(s["lock"]["token"], 2);
     let s = lock_result(&mut core, 1, true);
@@ -644,11 +676,15 @@ fn second_lock_after_unlock_uses_token_two() {
     session(&mut core, false);
     let s = session(&mut core, true);
     assert_eq!(s["lock"]["stage"], "idle");
-    // The next absence episode arms again and the delay issues the next token.
+    // The next absence episode starts with a face, then four absent samples arm the stage again,
+    // and the delay issues the next token.
+    presence_sample(&mut core, "present", 19_000);
     presence_sample(&mut core, "absent", 20_000);
-    let s = presence_sample(&mut core, "absent", 21_000);
+    presence_sample(&mut core, "absent", 21_000);
+    presence_sample(&mut core, "absent", 22_000);
+    let s = presence_sample(&mut core, "absent", 23_000);
     assert_eq!(s["lock"]["stage"], "armed");
-    let s = presence_sample(&mut core, "absent", 26_000);
+    let s = presence_sample(&mut core, "absent", 28_000);
     assert_eq!(s["lock"]["stage"], "requested");
     assert_eq!(s["lock"]["token"], 2);
 }
@@ -1088,15 +1124,14 @@ fn screensaver_request_waits_for_a_monitor_dimmed_on_the_same_sample() {
         &mut core,
         json!({"absence_action": "screensaver", "lock_delay_s": 1}),
     );
-    presence_sample(&mut core, "absent", 1_000);
-    // The second display joins after the first absent sample, so it reaches two misses one sample
-    // later than the first display does.
-    discover(&mut core, monitor_at("m2", 50));
-    // The second absent sample dims the first display and arms the stage.
-    let s = presence_sample(&mut core, "absent", 2_000);
+    // The face and four absent samples dim the first display at 2_000, and that arms the stage.
+    arm(&mut core);
+    let s = core.snapshot_value().unwrap();
     assert_eq!(s["lock"]["stage"], "armed");
+    // The second display joins after the arming, so the next absent sample dims it.
+    discover(&mut core, monitor_at("m2", 50));
     answer_dim_write_of(&mut core, "m1");
-    // The third sample is past the delay and dims the second display. Its write is queued before
+    // The sample at 3_000 is past the delay and dims the second display. Its write is queued before
     // the dim gate is read, so the request waits for that write.
     let s = presence_sample(&mut core, "absent", 3_000);
     assert_eq!(s["monitors"][1]["id"], "m2");

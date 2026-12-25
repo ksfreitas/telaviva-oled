@@ -185,20 +185,23 @@ fn set_brightness_for(snapshot: &Value, monitor_id: &str) -> Option<Value> {
 }
 
 #[test]
-fn builtin_dims_after_two_absent_samples_and_clears_on_present() {
+fn builtin_dims_on_the_fourth_absent_sample_after_a_face_and_clears_on_present() {
     let mut core = core_with_defaults();
     enable_presence(&mut core);
     report(&mut core, true, 60.0, true, false, false);
-    let s = presence_sample(&mut core, "absent", 1_000);
-    // One miss alone does not dim.
-    assert_eq!(s["builtin_protection"]["reasons"], json!([]));
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    // Three no-face checks after the face do not dim.
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     assert_eq!(
         s["builtin_protection"]["target_percent"].as_f64(),
         Some(1.0)
     );
-    let s = presence_sample(&mut core, "present", 3_000);
+    let s = presence_sample(&mut core, "present", 6_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
     assert!(s["builtin_protection"]["target_percent"].is_null());
 }
@@ -229,8 +232,12 @@ fn builtin_presence_and_screensaver_share_one_per_screen_level() {
         s["builtin_protection"]["target_percent"].as_f64(),
         Some(35.0)
     );
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!(["screensaver"]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     let reasons = s["builtin_protection"]["reasons"].as_array().unwrap();
     assert!(reasons.contains(&json!("presence")));
     assert!(reasons.contains(&json!("screensaver")));
@@ -251,8 +258,12 @@ fn builtin_presence_uses_the_builtin_screen_target() {
         &mut core,
         json!({"type":"update_settings","settings":{"screensaver_targets":{"builtin":35}}}),
     );
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     // The screensaver is off, so presence alone sets the level: the built-in's own target of 35.
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     assert_eq!(
@@ -266,8 +277,12 @@ fn builtin_protection_can_be_opted_out_per_screen() {
     let mut core = core_with_defaults();
     enable_presence(&mut core);
     report(&mut core, true, 60.0, true, false, false);
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     let s = send(
         &mut core,
@@ -275,17 +290,15 @@ fn builtin_protection_can_be_opted_out_per_screen() {
     );
     assert_eq!(s["builtin_protection"]["protected"], false);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
-    // Protection is back on, but the stale dim was cleared on opt-out: a new dim needs two fresh
-    // absent samples.
+    // Protection is back on, but the stale dim was cleared on opt-out. The confirmed absence left
+    // no face to confirm, so the next absence dims at once.
     let s = send(
         &mut core,
         json!({"type":"update_settings","settings":{"protection_disabled":[]}}),
     );
     assert_eq!(s["builtin_protection"]["protected"], true);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
-    let s = presence_sample(&mut core, "absent", 3_000);
-    assert_eq!(s["builtin_protection"]["reasons"], json!([]));
-    let s = presence_sample(&mut core, "absent", 4_000);
+    let s = presence_sample(&mut core, "absent", 6_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
 }
 
@@ -311,23 +324,25 @@ fn builtin_unavailable_calibrating_and_shutdown_empty_the_reasons() {
     let mut core = core_with_defaults();
     enable_presence(&mut core);
     report(&mut core, true, 60.0, true, false, false);
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // Unavailable empties the reasons and clears the misses and the dim.
     let s = report(&mut core, false, 60.0, true, false, false);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
     report(&mut core, true, 60.0, true, false, false);
-    // Two new absent samples are needed again because the earlier misses were cleared.
-    presence_sample(&mut core, "absent", 3_000);
-    let s = presence_sample(&mut core, "absent", 4_000);
+    // The confirmed absence left no face to confirm, so the next absence dims at once.
+    let s = presence_sample(&mut core, "absent", 6_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // Calibrating empties the reasons.
     let s = report(&mut core, true, 60.0, true, false, true);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
     report(&mut core, true, 60.0, true, false, false);
-    presence_sample(&mut core, "absent", 5_000);
-    let s = presence_sample(&mut core, "absent", 6_000);
+    let s = presence_sample(&mut core, "absent", 7_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // Shutdown empties the reasons for good.
     let s = send(&mut core, json!({"type":"shutdown"}));
@@ -367,15 +382,23 @@ fn builtin_absence_confirmation_speeds_up_the_sampling() {
     report(&mut core, true, 60.0, true, false, false);
     // The interval right after enabling is the short resume sample (1000 ms), not the presence
     // interval, so it is not asserted here.
-    // One miss: the confirming check uses the return interval.
-    let s = presence_sample(&mut core, "absent", 1_000);
-    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
-    // Two misses dim the built-in, and the return interval continues while it is dimmed.
+    let s = presence_sample(&mut core, "present", 1_000);
+    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
+    // The first no-face check after the face uses the confirming interval and does not dim.
     let s = presence_sample(&mut core, "absent", 2_000);
+    assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+    for offset in [3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+    }
+    // The fourth no-face check dims the built-in. The return interval continues while it is
+    // dimmed.
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
     // Presence returns to the presence sampling interval.
-    let s = presence_sample(&mut core, "present", 3_000);
+    let s = presence_sample(&mut core, "present", 6_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
 }
 
@@ -384,13 +407,17 @@ fn builtin_freeze_keeps_the_last_undimmed_level_and_resumes_with_a_fresh_one() {
     let mut core = core_with_defaults();
     enable_presence(&mut core);
     report(&mut core, true, 60.0, true, false, false);
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // While holding, the dimmed level is not the built-in level: the core keeps the undimmed 60.
     let s = report(&mut core, true, 0.0, true, true, false);
     assert_eq!(s["ambient"]["builtin_percent"].as_f64(), Some(60.0));
-    let s = presence_sample(&mut core, "present", 3_000);
+    let s = presence_sample(&mut core, "present", 6_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
     // Still holding after the reasons cleared: the report stays frozen until the restore is done.
     let s = report(&mut core, true, 5.0, true, true, false);
@@ -467,8 +494,12 @@ fn externals_do_not_follow_the_dimmed_builtin_level() {
         json!({"type":"hardware_result","action_id":write["id"],"generation":write["generation"],"ok":true,"value":65.0}),
     );
     assert!(set_brightness_for(&s, "ext").is_none());
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // The dimmed built-in must not queue any write for the external monitor.
     assert!(set_brightness_for(&s, "ext").is_none());
@@ -482,8 +513,12 @@ fn hold_auto_brightness_requires_the_option_and_a_reason() {
     let mut core = core_with_defaults();
     enable_presence(&mut core);
     report(&mut core, true, 60.0, true, false, false);
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // The option is off by default, so a dim does not hold automatic brightness.
     assert_eq!(s["builtin_protection"]["hold_auto_brightness"], false);
@@ -492,7 +527,7 @@ fn hold_auto_brightness_requires_the_option_and_a_reason() {
         json!({"type":"update_settings","settings":{"builtin_auto_brightness_off_on_protection":true}}),
     );
     assert_eq!(s["builtin_protection"]["hold_auto_brightness"], true);
-    let s = presence_sample(&mut core, "present", 3_000);
+    let s = presence_sample(&mut core, "present", 6_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
     assert_eq!(s["builtin_protection"]["hold_auto_brightness"], false);
 }
@@ -502,15 +537,23 @@ fn builtin_dim_is_cleared_by_battery_and_camera_permission() {
     let mut core = core_with_defaults();
     enable_presence(&mut core);
     report(&mut core, true, 60.0, true, false, false);
-    presence_sample(&mut core, "absent", 1_000);
-    let s = presence_sample(&mut core, "absent", 2_000);
+    presence_sample(&mut core, "present", 1_000);
+    for offset in [2_000, 3_000, 4_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // suspend_presence_on_battery defaults to true, so battery power clears the dim.
     let s = send(&mut core, json!({"type":"power","on_battery":true}));
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
     send(&mut core, json!({"type":"power","on_battery":false}));
-    presence_sample(&mut core, "absent", 3_000);
-    let s = presence_sample(&mut core, "absent", 4_000);
+    presence_sample(&mut core, "present", 6_000);
+    for offset in [7_000, 8_000, 9_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+    }
+    let s = presence_sample(&mut core, "absent", 10_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
     // A camera permission status suspends the camera and clears the dim.
     let s = send(

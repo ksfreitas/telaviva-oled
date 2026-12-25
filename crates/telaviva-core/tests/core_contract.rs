@@ -22,7 +22,7 @@ fn settings_defaults_validate_and_reject_future_schema_and_bad_ranges() {
     assert_eq!(defaults.presence_sampling_interval_s, 10.0);
     assert_eq!(defaults.return_sampling_interval_s, 0.5);
     assert!(defaults.suspend_presence_on_battery);
-    assert!(defaults.always_on_camera);
+    assert!(!defaults.always_on_camera);
     assert!(!defaults.hardware_keys_enabled);
     assert_eq!(defaults.brightness_key_step, 5);
     assert_eq!(defaults.volume_key_step, 5);
@@ -47,7 +47,7 @@ fn settings_defaults_validate_and_reject_future_schema_and_bad_ranges() {
     )
     .unwrap();
     assert!(old_schema.presence_protection_enabled);
-    assert!(old_schema.always_on_camera);
+    assert!(!old_schema.always_on_camera);
     assert!(!old_schema.hardware_keys_enabled);
     assert!(
         Settings::from_json(br#"{"schema_version":1,"always_on_camera":true}"#)
@@ -131,7 +131,7 @@ fn old_valid_interval_settings_are_clamped_without_losing_other_preferences() {
     assert!(settings.launch_at_login);
     assert_eq!(settings.selected_camera_id.as_deref(), Some("camera-1"));
     assert_eq!(settings.screensaver_targets.get("display-1"), Some(&27.0));
-    assert!(settings.always_on_camera);
+    assert!(!settings.always_on_camera);
     assert!(path.exists());
     assert!(!root.join("settings.json.corrupt").exists());
     let _ = std::fs::remove_dir_all(root);
@@ -932,7 +932,7 @@ fn ambiguous_monitors_never_receive_control_actions() {
 }
 
 #[test]
-fn protection_requires_two_fresh_misses_and_suspends_camera_on_battery() {
+fn protection_requires_four_no_face_checks_and_suspends_camera_on_battery() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     send(
         &mut core,
@@ -948,15 +948,16 @@ fn protection_requires_two_fresh_misses_and_suspends_camera_on_battery() {
         json!({"type":"update_settings","settings":{"presence_protection_enabled":true}}),
     );
     assert_eq!(snapshot["camera"]["mode"], "face");
-    let s = send(
-        &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(10_000),"camera_generation":snapshot["camera"]["generation"]}),
-    );
-    assert!(s["pending_actions"].as_array().unwrap().is_empty());
-    let s = send(
-        &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(20_000),"camera_generation":s["camera"]["generation"]}),
-    );
+    // A face starts the absence count. The first three no-face checks after it dim nothing.
+    presence_sample(&mut core, "present", 10_000);
+    for offset in [20_000, 30_000, 40_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert!(s["pending_actions"].as_array().unwrap().is_empty());
+        assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+        assert_eq!(s["monitors"][0]["presence_dimmed"], false);
+    }
+    // The fourth no-face check dims the monitor.
+    let s = presence_sample(&mut core, "absent", 50_000);
     assert!(s["pending_actions"]
         .as_array()
         .unwrap()
@@ -1034,7 +1035,7 @@ fn camera_display_status_tracks_capture_success_and_policy_states() {
 }
 
 #[test]
-fn always_on_capture_is_default_and_keeps_return_mode() {
+fn single_frame_capture_is_default_and_always_on_keeps_return_mode() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     send(
         &mut core,
@@ -1049,7 +1050,8 @@ fn always_on_capture_is_default_and_keeps_return_mode() {
         &mut core,
         json!({"type":"update_settings","settings":{"presence_protection_enabled":true}}),
     );
-    assert_eq!(normal["camera"]["capture_mode"], "continuous_monitoring");
+    // always_on_camera is off by default, so the camera takes single frames between checks.
+    assert_eq!(normal["camera"]["capture_mode"], "single_frame");
     let single = send(
         &mut core,
         json!({"type":"update_settings","settings":{"always_on_camera":false}}),
@@ -1061,15 +1063,17 @@ fn always_on_capture_is_default_and_keeps_return_mode() {
     );
     assert_eq!(always["camera"]["mode"], "face");
     assert_eq!(always["camera"]["capture_mode"], "continuous_monitoring");
-    let returning = send(
-        &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(10_000),"camera_generation":always["camera"]["generation"]}),
-    );
-    let returning = send(
-        &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(20_000),"camera_generation":returning["camera"]["generation"]}),
-    );
+    // A face, then no-face checks: confirming and dimmed both use return mode.
+    let present = presence_sample(&mut core, "present", 10_000);
+    assert_eq!(present["camera"]["capture_mode"], "continuous_monitoring");
+    for offset in [20_000, 30_000, 40_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["camera"]["capture_mode"], "continuous_return");
+        assert_eq!(s["monitors"][0]["presence_dimmed"], false);
+    }
+    let returning = presence_sample(&mut core, "absent", 50_000);
     assert_eq!(returning["camera"]["capture_mode"], "continuous_return");
+    assert_eq!(returning["monitors"][0]["presence_dimmed"], true);
 }
 
 #[test]
@@ -1472,7 +1476,10 @@ fn entering_below_threshold_restarts_the_absence_count() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "screen", json!(70));
     enable_presence(&mut core);
-    presence_sample(&mut core, "absent", 10_000);
+    // A face and one no-face check are counted before the monitor drops below the threshold.
+    presence_sample(&mut core, "present", 10_000);
+    let s = presence_sample(&mut core, "absent", 20_000);
+    assert_eq!(s["monitors"][0]["presence_dimmed"], false);
     let s = send(
         &mut core,
         json!({"type":"set_brightness","monitor_id":"screen","value":10}),
@@ -1487,8 +1494,9 @@ fn entering_below_threshold_restarts_the_absence_count() {
     let write = pending_action(&s, "set_brightness");
     let s = hardware_ok(&mut core, &write, 70.0);
     assert_eq!(s["camera"]["mode"], "face");
-    let s = presence_sample(&mut core, "absent", 20_000);
-    assert_eq!(s["monitors"][0]["presence_dimmed"], false);
+    // The suspension forgot the earlier face, so one no-face check after the resume dims.
+    let s = presence_sample(&mut core, "absent", 30_000);
+    assert_eq!(s["monitors"][0]["presence_dimmed"], true);
 }
 
 #[test]
@@ -2155,18 +2163,23 @@ fn stale_camera_generation_is_ignored_across_battery_suspend_and_ac_resume() {
         &mut core,
         json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(20_000),"camera_generation":battery["camera"]["generation"]}),
     );
+    // A face in the current generation starts the count; three no-face checks dim nothing.
     send(
         &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(30_000),"camera_generation":resumed["camera"]["generation"]}),
+        json!({"type":"presence_observation","status":"present","captured_at_ms":capture_time(30_000),"camera_generation":resumed["camera"]["generation"]}),
     );
+    for offset in [35_000, 40_000, 45_000] {
+        presence_sample(&mut core, "absent", offset);
+    }
     let still_not_dimmed = core.snapshot_value().unwrap();
     assert!(still_not_dimmed["pending_actions"]
         .as_array()
         .unwrap()
         .is_empty());
+    // The fourth no-face check dims the monitor.
     send(
         &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(40_000),"camera_generation":resumed["camera"]["generation"]}),
+        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(50_000),"camera_generation":resumed["camera"]["generation"]}),
     );
     assert!(core.snapshot_value().unwrap()["pending_actions"]
         .as_array()
@@ -3172,23 +3185,28 @@ fn camera_presence_tracks_the_latest_face_sample_and_light_state() {
     );
     assert_eq!(present["camera"]["presence"], "present");
 
-    let absent = send(
-        &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(20_000),"camera_generation":present["camera"]["generation"]}),
-    );
+    // The first three no-face checks after the face keep the presence "present" and dim nothing.
+    for offset in [20_000, 25_000, 30_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["camera"]["mode"], "face");
+        assert_eq!(s["camera"]["presence"], "present");
+        assert_eq!(s["monitors"][0]["presence_dimmed"], false);
+    }
+    // The fourth no-face check is the absence.
+    let absent = presence_sample(&mut core, "absent", 35_000);
     assert_eq!(absent["camera"]["mode"], "face");
     assert_eq!(absent["camera"]["presence"], "absent");
 
     let dark = send(
         &mut core,
-        json!({"type":"presence_observation","status":"insufficient_light","captured_at_ms":capture_time(30_000),"camera_generation":absent["camera"]["generation"]}),
+        json!({"type":"presence_observation","status":"insufficient_light","captured_at_ms":capture_time(40_000),"camera_generation":absent["camera"]["generation"]}),
     );
     assert_eq!(dark["camera"]["mode"], "light_only");
     assert_eq!(dark["camera"]["presence"], "insufficient_light");
 
     let usable = send(
         &mut core,
-        json!({"type":"presence_observation","status":"usable_light","captured_at_ms":capture_time(40_000),"camera_generation":dark["camera"]["generation"]}),
+        json!({"type":"presence_observation","status":"usable_light","captured_at_ms":capture_time(45_000),"camera_generation":dark["camera"]["generation"]}),
     );
     assert_eq!(usable["camera"]["mode"], "light_only");
     assert_eq!(usable["camera"]["presence"], "insufficient_light");
@@ -4097,16 +4115,10 @@ fn protection_monitor_disabled_monitor_is_not_presence_dimmed() {
         );
     }
     send(&mut core, json!({"type":"power","on_battery":false}));
-    let mut observed = send(
+    send(
         &mut core,
         json!({"type":"update_settings","settings":{"presence_protection_enabled":true,"protection_disabled":["two"]}}),
     );
-    for offset in [10_000, 20_000] {
-        observed = send(
-            &mut core,
-            json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(offset),"camera_generation":observed["camera"]["generation"]}),
-        );
-    }
     let monitor = |snapshot: &Value, id: &str| -> Value {
         snapshot["monitors"]
             .as_array()
@@ -4116,10 +4128,17 @@ fn protection_monitor_disabled_monitor_is_not_presence_dimmed() {
             .unwrap()
             .clone()
     };
+    // A face starts the absence count. The first three no-face checks after it dim nothing.
+    presence_sample(&mut core, "present", 10_000);
+    for offset in [20_000, 30_000, 40_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(monitor(&s, "one")["presence_dimmed"], false);
+    }
+    let observed = presence_sample(&mut core, "absent", 50_000);
     let one = monitor(&observed, "one");
     let two = monitor(&observed, "two");
     let actions = observed["pending_actions"].as_array().unwrap();
-    // Positive control: "one" dims on the second absent sample.
+    // Positive control: "one" dims on the fourth no-face check.
     assert_eq!(one["presence_dimmed"], true);
     let dim = actions
         .iter()
@@ -4382,7 +4401,7 @@ fn protection_monitor_toggle_off_while_dimmed_restores_only_that_monitor() {
 }
 
 #[test]
-fn protection_monitor_reenabled_needs_two_fresh_misses_before_dimming() {
+fn protection_monitor_reenabled_dims_with_the_others_on_the_fourth_no_face_check() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     for id in ["one", "two"] {
         send(
@@ -4395,22 +4414,9 @@ fn protection_monitor_reenabled_needs_two_fresh_misses_before_dimming() {
         );
     }
     send(&mut core, json!({"type":"power","on_battery":false}));
-    let enabled = send(
+    send(
         &mut core,
         json!({"type":"update_settings","settings":{"presence_protection_enabled":true}}),
-    );
-    // One miss for both monitors.
-    send(
-        &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(10_000),"camera_generation":enabled["camera"]["generation"]}),
-    );
-    send(
-        &mut core,
-        json!({"type":"update_settings","settings":{"protection_disabled":["two"]}}),
-    );
-    let reenabled = send(
-        &mut core,
-        json!({"type":"update_settings","settings":{"protection_disabled":[]}}),
     );
     let monitor = |snapshot: &Value, id: &str| -> Value {
         snapshot["monitors"]
@@ -4421,27 +4427,30 @@ fn protection_monitor_reenabled_needs_two_fresh_misses_before_dimming() {
             .unwrap()
             .clone()
     };
-    // Positive control: "one" reaches its second miss and dims.
-    let second = send(
+    // A face starts the absence count.
+    presence_sample(&mut core, "present", 10_000);
+    send(
         &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(20_000),"camera_generation":reenabled["camera"]["generation"]}),
+        json!({"type":"update_settings","settings":{"protection_disabled":["two"]}}),
     );
-    let one = monitor(&second, "one");
+    send(
+        &mut core,
+        json!({"type":"update_settings","settings":{"protection_disabled":[]}}),
+    );
+    // Re-enabling "two" is a settings change, so the count carries on: no dim before check 4.
+    for offset in [20_000, 30_000, 40_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        let one = monitor(&s, "one");
+        let two = monitor(&s, "two");
+        assert_eq!(one["presence_dimmed"], false);
+        assert_eq!(two["presence_dimmed"], false);
+    }
+    // The fourth check dims both monitors together.
+    let fourth = presence_sample(&mut core, "absent", 50_000);
+    let one = monitor(&fourth, "one");
+    let two = monitor(&fourth, "two");
     assert_eq!(one["presence_dimmed"], true);
-    // "two" counted from zero again, so one miss is not enough.
-    let two = monitor(&second, "two");
-    assert_eq!(two["presence_dimmed"], false);
-    assert!(second["pending_actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|a| !(a["monitor_id"] == "two" && a["kind"] == "set_brightness")));
-    let third = send(
-        &mut core,
-        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(30_000),"camera_generation":second["camera"]["generation"]}),
-    );
-    let two_after = monitor(&third, "two");
-    assert_eq!(two_after["presence_dimmed"], true);
+    assert_eq!(two["presence_dimmed"], true);
 }
 
 #[test]
@@ -5132,7 +5141,7 @@ fn follow_null_builtin_brightness_emits_no_write() {
 }
 
 #[test]
-fn first_miss_shortens_the_wait_for_the_confirming_check() {
+fn confirming_checks_run_every_second_and_the_fourth_absence_dims() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "screen", json!(70));
     let s = enable_presence(&mut core);
@@ -5141,17 +5150,19 @@ fn first_miss_shortens_the_wait_for_the_confirming_check() {
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
     let s = presence_sample(&mut core, "present", 10_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
-    // First miss: the next check is the short return interval, and nothing dims yet.
-    let s = presence_sample(&mut core, "absent", 20_000);
-    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
-    assert!(s["pending_actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|a| a["kind"] != "set_brightness"));
-    assert_eq!(s["monitors"][0]["presence_dimmed"], false);
-    // Confirming miss: the monitor dims and the short interval continues.
-    let s = presence_sample(&mut core, "absent", 30_000);
+    // Checks 1 to 3 after the face run every second and dim nothing.
+    for offset in [20_000, 30_000, 40_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+        assert!(s["pending_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] != "set_brightness"));
+        assert_eq!(s["monitors"][0]["presence_dimmed"], false);
+    }
+    // Check 4 dims the monitor, and the return interval applies while it is dimmed.
+    let s = presence_sample(&mut core, "absent", 50_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
     assert_eq!(s["monitors"][0]["presence_dimmed"], true);
     let dim = pending_action(&s, "set_brightness");
@@ -5163,24 +5174,30 @@ fn present_after_the_first_miss_restores_the_presence_interval() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "screen", json!(70));
     enable_presence(&mut core);
-    let s = presence_sample(&mut core, "absent", 10_000);
-    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
-    // Presence clears the miss count and returns to the presence interval.
-    let s = presence_sample(&mut core, "present", 20_000);
+    // A face starts the count. One no-face check after it still confirms, at one second.
+    let s = presence_sample(&mut core, "present", 10_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
-    // A single new miss is not a confirmed absence, so nothing dims.
-    let s = presence_sample(&mut core, "absent", 30_000);
-    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
-    assert_eq!(s["monitors"][0]["presence_dimmed"], false);
-    assert!(s["pending_actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|a| a["kind"] != "set_brightness"));
+    let s = presence_sample(&mut core, "absent", 20_000);
+    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+    // Presence clears the miss count and returns to the presence interval.
+    let s = presence_sample(&mut core, "present", 30_000);
+    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
+    // The count starts over: three more no-face checks dim nothing, and the fourth dims.
+    for offset in [40_000, 45_000, 50_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["monitors"][0]["presence_dimmed"], false);
+        assert!(s["pending_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["kind"] != "set_brightness"));
+    }
+    let s = presence_sample(&mut core, "absent", 55_000);
+    assert_eq!(s["monitors"][0]["presence_dimmed"], true);
 }
 
 #[test]
-fn confirmation_cadence_follows_the_return_interval_not_the_presence_interval() {
+fn confirmation_cadence_is_one_second_and_return_interval_applies_only_while_dimmed() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "screen", json!(70));
     enable_presence(&mut core);
@@ -5191,7 +5208,13 @@ fn confirmation_cadence_follows_the_return_interval_not_the_presence_interval() 
     // A present sample ends the resume state, so the configured presence interval applies.
     let s = presence_sample(&mut core, "present", 10_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(60000.0));
-    let s = presence_sample(&mut core, "absent", 20_000);
+    // Confirming checks run every second, whatever the return interval is.
+    for offset in [20_000, 30_000, 40_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+    }
+    // The fourth check dims, and only then does the return interval (2 s) apply.
+    let s = presence_sample(&mut core, "absent", 50_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(2000.0));
 }
 
@@ -5228,27 +5251,23 @@ fn insufficient_light_on_the_confirming_sample_clears_the_first_miss() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "screen", json!(70));
     enable_presence(&mut core);
-    let s = presence_sample(&mut core, "absent", 10_000);
-    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
+    presence_sample(&mut core, "present", 10_000);
+    let s = presence_sample(&mut core, "absent", 20_000);
+    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
     // Low light clears the miss count and switches to light-only sampling.
-    let s = presence_sample(&mut core, "insufficient_light", 20_000);
+    let s = presence_sample(&mut core, "insufficient_light", 30_000);
     assert_eq!(s["camera"]["mode"], "light_only");
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
     // Two usable-light samples switch back to face mode.
-    let s = presence_sample(&mut core, "usable_light", 30_000);
-    assert_eq!(s["camera"]["mode"], "light_only");
     let s = presence_sample(&mut core, "usable_light", 40_000);
+    assert_eq!(s["camera"]["mode"], "light_only");
+    let s = presence_sample(&mut core, "usable_light", 50_000);
     assert_eq!(s["camera"]["mode"], "face");
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
-    // The earlier miss was cleared, so one new absent does not dim the monitor.
-    let s = presence_sample(&mut core, "absent", 50_000);
+    // The earlier miss was cleared: with no face since the low light, this absent dims at once.
+    let s = presence_sample(&mut core, "absent", 55_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
-    assert_eq!(s["monitors"][0]["presence_dimmed"], false);
-    assert!(s["pending_actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|a| a["kind"] != "set_brightness"));
+    assert_eq!(s["monitors"][0]["presence_dimmed"], true);
 }
 
 // Every monitor reference in a diagnostic line is the hashed `id-xxxxxxxx` form.

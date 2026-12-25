@@ -1708,7 +1708,11 @@ fn step_hold_session_returns_null_and_keeps_the_state_fields() {
     step_json(&mut lifecycle, &event);
 
     let held = step_json(&mut lifecycle, &json!({"type": "hold_session", "now": 10}));
-    assert_eq!(value_of(&held), &Value::Null, "hold_session returns no value");
+    assert_eq!(
+        value_of(&held),
+        &Value::Null,
+        "hold_session returns no value"
+    );
     assert_result_shape(&held);
 
     let warmup = step_json(&mut lifecycle, &json!({"type": "frame", "now": 12}));
@@ -1740,7 +1744,11 @@ fn held_single_frame_session_is_retained_when_it_becomes_continuous_return() {
 
     let stop = policy.reconcile("face", "continuous_return", 51, Some("camera-h"), false);
     assert!(!stop, "a held session survives a move to continuous return");
-    assert_eq!(policy.generation(), 51, "the retained session takes the new generation");
+    assert_eq!(
+        policy.generation(),
+        51,
+        "the retained session takes the new generation"
+    );
     assert_eq!(
         policy.frame(11.0),
         FrameDecision::AssessPresence,
@@ -1771,7 +1779,11 @@ fn held_session_stops_when_the_sensor_changes() {
         false,
     );
     let result = step_json(&mut policy, &event);
-    assert_eq!(value_of(&result), &json!(true), "a held session stops when its sensor changes");
+    assert_eq!(
+        value_of(&result),
+        &json!(true),
+        "a held session stops when its sensor changes"
+    );
 }
 
 #[test]
@@ -1814,8 +1826,15 @@ fn single_frame_to_continuous_return_without_a_hold_keeps_the_session() {
     policy.reconcile("face", "single_frame", 70, Some("camera-p"), false);
 
     let stop = policy.reconcile("face", "continuous_return", 71, Some("camera-p"), false);
-    assert!(!stop, "a single frame moving to continuous return keeps the session");
-    assert_eq!(policy.generation(), 71, "the retained session takes the new generation");
+    assert!(
+        !stop,
+        "a single frame moving to continuous return keeps the session"
+    );
+    assert_eq!(
+        policy.generation(),
+        71,
+        "the retained session takes the new generation"
+    );
 }
 
 #[test]
@@ -1824,7 +1843,10 @@ fn continuous_return_to_single_frame_still_stops_the_session() {
     policy.reconcile("face", "continuous_return", 80, Some("camera-q"), false);
 
     let stop = policy.reconcile("face", "single_frame", 81, Some("camera-q"), false);
-    assert!(stop, "leaving continuous return for a single frame stops the session");
+    assert!(
+        stop,
+        "leaving continuous return for a single frame stops the session"
+    );
 }
 
 #[test]

@@ -11,8 +11,6 @@ pub(crate) struct BuiltIn {
     pub protectable: bool,
     /// The shell currently holds the screen dimmed and has not finished restoring.
     pub holding: bool,
-    /// Consecutive absent samples while the built-in drives the camera.
-    pub misses: u8,
     /// The core has dimmed the built-in for presence.
     pub presence_dimmed: bool,
     /// Reasons last written to diagnostics, so only changes are logged.
@@ -20,9 +18,8 @@ pub(crate) struct BuiltIn {
 }
 
 impl BuiltIn {
-    /// Drops the presence dim and the absence count, as for a monitor.
+    /// Drops the presence dim, as for a monitor.
     pub fn clear_presence(&mut self) {
-        self.misses = 0;
         self.presence_dimmed = false;
     }
 }

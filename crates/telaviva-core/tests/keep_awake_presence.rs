@@ -55,12 +55,13 @@ fn setting_defaults_off_and_migrates_from_older_json() {
 }
 
 #[test]
-fn keep_awake_enables_continuous_monitoring_without_displays_or_on_battery() {
+fn keep_awake_uses_single_frame_checks_without_displays_or_on_battery() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     enable(&mut core);
     let snapshot = send(&mut core, json!({"type":"power","on_battery":true}));
     assert_eq!(snapshot["camera"]["mode"], "face");
-    assert_eq!(snapshot["camera"]["capture_mode"], "continuous_monitoring");
+    // Keep awake alone does not change the capture mode; always_on_camera (off here) does.
+    assert_eq!(snapshot["camera"]["capture_mode"], "single_frame");
     assert!(snapshot["settings"]["suspend_presence_on_battery"]
         .as_bool()
         .unwrap());
@@ -92,7 +93,7 @@ fn brightness_threshold_does_not_suspend_keep_awake_but_inactive_session_is_not_
     );
     assert_eq!(active["camera"]["mode"], "face");
     assert_eq!(active["camera"]["display_status"], "checking");
-    assert_eq!(active["camera"]["capture_mode"], "continuous_monitoring");
+    assert_eq!(active["camera"]["capture_mode"], "single_frame");
 }
 
 #[test]
@@ -126,16 +127,21 @@ fn monitoring_bypasses_power_threshold_and_protection_gates_without_changing_dim
             observe(&mut core, "present")["keep_awake"]["requested"],
             true
         );
+        // Results 1-3 after the face keep the awake request and dim nothing.
+        for _ in 0..3 {
+            snapshot = observe(&mut core, "absent");
+            assert_eq!(snapshot["keep_awake"]["requested"], true);
+            assert_eq!(snapshot["monitors"][0]["presence_dimmed"], false);
+        }
+        // The fourth releases keep awake. Each case's gate still blocks the dim, so it stays off.
         snapshot = observe(&mut core, "absent");
         assert_eq!(snapshot["keep_awake"]["requested"], false);
-        assert_eq!(snapshot["monitors"][0]["presence_dimmed"], false);
-        snapshot = observe(&mut core, "absent");
         assert_eq!(snapshot["monitors"][0]["presence_dimmed"], false);
     }
 }
 
 #[test]
-fn first_absence_releases_keep_awake_but_keeps_brightness_two_miss_policy() {
+fn absence_after_a_face_releases_keep_awake_and_dims_at_the_fourth_check() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     add_monitor(&mut core, 70.0);
     send(
@@ -155,11 +161,25 @@ fn first_absence_releases_keep_awake_but_keeps_brightness_two_miss_policy() {
         observe(&mut core, "present")["keep_awake"]["requested"],
         true
     );
-    let first_absence = observe(&mut core, "absent");
-    assert_eq!(first_absence["keep_awake"]["requested"], false);
-    assert_eq!(first_absence["monitors"][0]["presence_dimmed"], false);
-    let second_absence = observe(&mut core, "absent");
-    assert_eq!(second_absence["monitors"][0]["presence_dimmed"], true);
+    // Results 1-3 after the face are confirmations: the face still counts, so keep awake holds,
+    // the capture stays continuous, and nothing dims.
+    for _ in 0..3 {
+        let confirming = observe(&mut core, "absent");
+        assert_eq!(confirming["keep_awake"]["requested"], true);
+        assert_eq!(confirming["camera"]["presence"], "present");
+        assert_eq!(confirming["camera"]["capture_mode"], "continuous_return");
+        assert_eq!(
+            confirming["camera"]["next_sample_in_ms"].as_f64(),
+            Some(1000.0)
+        );
+        assert_eq!(confirming["monitors"][0]["presence_dimmed"], false);
+    }
+    // The fourth absent releases keep awake and dims the protected display.
+    let dimmed = observe(&mut core, "absent");
+    assert_eq!(dimmed["keep_awake"]["requested"], false);
+    assert_eq!(dimmed["keep_awake"]["valid_for_ms"], 0);
+    assert_eq!(dimmed["monitors"][0]["presence_dimmed"], true);
+    assert_eq!(dimmed["camera"]["capture_mode"], "continuous_return");
 }
 
 #[test]
@@ -210,8 +230,10 @@ fn fresh_presence_requests_inhibition_without_snapshot_reads_renewing_the_lease(
 }
 
 #[test]
-fn absence_and_unassessable_observations_release_immediately() {
-    for status in ["absent", "insufficient_light", "unavailable"] {
+fn unassessable_observations_release_keep_awake_immediately() {
+    // An absence is not listed: after a face it releases only at the fourth check, see
+    // absence_after_a_face_releases_keep_awake_and_dims_at_the_fourth_check.
+    for status in ["insufficient_light", "unavailable"] {
         let mut core = Core::new(CoreOptions::default()).unwrap();
         enable(&mut core);
         assert_eq!(
@@ -224,6 +246,70 @@ fn absence_and_unassessable_observations_release_immediately() {
             "status={status}"
         );
         assert_eq!(snapshot["keep_awake"]["valid_for_ms"], 0);
+    }
+}
+
+// Capture mode in face mode at a normal check, a confirmation and the dimmed wait. Only
+// always_on_camera picks the mode of a normal check; the confirmation and the dimmed wait are
+// continuous whatever keep awake does.
+#[test]
+fn capture_mode_follows_the_absence_state_and_always_on_camera_only() {
+    for always_on in [false, true] {
+        for keep_awake_with_presence in [false, true] {
+            let case = format!("always_on={always_on} keep_awake={keep_awake_with_presence}");
+            let mut core = Core::new(CoreOptions::default()).unwrap();
+            add_monitor(&mut core, 70.0);
+            send(&mut core, json!({"type":"power","on_battery":false}));
+            send(
+                &mut core,
+                json!({"type":"update_settings","settings":{
+                    "presence_protection_enabled":true,
+                    "keep_awake_with_presence":keep_awake_with_presence,
+                    "always_on_camera":always_on
+                }}),
+            );
+            let active = send(
+                &mut core,
+                json!({"type":"keep_awake_session","active":true}),
+            );
+            assert_eq!(active["camera"]["mode"], "face", "{case}");
+
+            // A normal check after a face.
+            let normal = observe(&mut core, "present");
+            let expected = if always_on {
+                "continuous_monitoring"
+            } else {
+                "single_frame"
+            };
+            assert_eq!(normal["camera"]["capture_mode"], expected, "{case}");
+            assert_eq!(
+                normal["keep_awake"]["requested"], keep_awake_with_presence,
+                "{case}"
+            );
+
+            // A confirmation, after one absent.
+            let confirming = observe(&mut core, "absent");
+            assert_eq!(confirming["camera"]["presence"], "present", "{case}");
+            assert_eq!(
+                confirming["camera"]["capture_mode"], "continuous_return",
+                "{case}"
+            );
+            assert_eq!(
+                confirming["keep_awake"]["requested"], keep_awake_with_presence,
+                "{case}"
+            );
+
+            // A dimmed wait, after the fourth absent.
+            observe(&mut core, "absent");
+            observe(&mut core, "absent");
+            let dimmed = observe(&mut core, "absent");
+            assert_eq!(dimmed["monitors"][0]["presence_dimmed"], true, "{case}");
+            assert_eq!(
+                dimmed["camera"]["capture_mode"], "continuous_return",
+                "{case}"
+            );
+            assert_eq!(dimmed["keep_awake"]["requested"], false, "{case}");
+        }
     }
 }
 

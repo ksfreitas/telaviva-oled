@@ -22,6 +22,10 @@ const MAX_RESTORE_FAILURES: u8 = 3;
 const MAX_PARKED_DIMS: usize = 16;
 // First face sample after a resume edge (display wake, battery to AC, protection re-enabled).
 const RESUME_FIRST_SAMPLE_MS: f64 = 1000.0;
+// No-face checks, one per ABSENCE_CONFIRM_INTERVAL_MS, that must follow the first one after a
+// face before the absence counts (ADR 0057).
+const ABSENCE_CONFIRM_CHECKS: u8 = 3;
+const ABSENCE_CONFIRM_INTERVAL_MS: f64 = 1000.0;
 // Waits before each camera retry after busy or unavailable; the last one repeats.
 const CAMERA_RETRY_MS: [f64; 3] = [30_000.0, 60_000.0, 300_000.0];
 
@@ -60,7 +64,6 @@ struct Monitor {
     follow_raw: Option<f64>,
     presence_dimmed: bool,
     saver_dimmed: bool,
-    misses: u8,
     // Consecutive failed wake readbacks or restore writes while ownership is kept.
     restore_failures: u8,
     manual_override: bool,
@@ -151,6 +154,10 @@ pub struct Core {
     last_presence_sensor: Option<&'static str>,
     // Detector confidence of the accepted observation behind last_presence; never persisted or logged.
     last_face_confidence: Option<f64>,
+    // Absence confirmation of the camera. None: no presence to lose, so a no-face check is an
+    // absence at once. Some(0): the last valid result was a face. Some(1..=3): that many no-face
+    // checks since the face; the next one after Some(3) confirms the absence. Runtime only.
+    misses_since_face: Option<u8>,
 }
 
 impl Core {
@@ -192,6 +199,7 @@ impl Core {
             last_presence: None,
             last_presence_sensor: None,
             last_face_confidence: None,
+            misses_since_face: None,
             keep_awake_presence: KeepAwakePresence::default(),
             session_active: false,
             session_inactive_reported: false,
@@ -291,7 +299,6 @@ impl Core {
                 if self.settings.suspend_presence_on_battery && self.on_battery != Some(false) {
                     for m in self.monitors.values_mut() {
                         m.presence_dimmed = false;
-                        m.misses = 0;
                     }
                     self.builtin.clear_presence();
                 }
@@ -345,7 +352,6 @@ impl Core {
                     self.keep_awake_presence.invalidate();
                     for monitor in self.monitors.values_mut() {
                         monitor.presence_dimmed = false;
-                        monitor.misses = 0;
                     }
                     self.builtin.clear_presence();
                     self.reconcile_all()?;
@@ -460,7 +466,6 @@ impl Core {
                 follow_raw: None,
                 presence_dimmed: false,
                 saver_dimmed: false,
-                misses: 0,
                 restore_failures: 0,
                 manual_override: false,
                 wake_ownership_check: false,
@@ -597,7 +602,6 @@ impl Core {
             Some(id.as_str()),
             &format!("state={state}"),
         );
-        monitor.misses = 0;
         monitor.restore_failures = 0;
         monitor.presence_dimmed = false;
         monitor.brightness.ownership_checked_target = None;
@@ -869,13 +873,10 @@ impl Core {
         camera_next.face_confidence_percent = self.settings.face_confidence_percent;
         let settings_changed = camera_next != self.settings;
         // Per-monitor protection: a monitor that becomes unprotected drops its dims (reconcile_all
-        // restores it), and any change of its protection restarts the presence miss count.
+        // restores it).
         for m in self.monitors.values_mut() {
             let was_protected = !self.settings.protection_disabled.contains(&m.id);
             let now_protected = !next.protection_disabled.contains(&m.id);
-            if was_protected != now_protected {
-                m.misses = 0;
-            }
             if was_protected && !now_protected {
                 m.presence_dimmed = false;
                 m.saver_dimmed = false;
@@ -886,9 +887,6 @@ impl Core {
             .protection_disabled
             .contains(builtin::BUILTIN_ID);
         let b_now = !next.protection_disabled.contains(builtin::BUILTIN_ID);
-        if b_was != b_now {
-            self.builtin.misses = 0;
-        }
         if b_was && !b_now {
             self.builtin.presence_dimmed = false;
         }
@@ -904,6 +902,7 @@ impl Core {
             self.last_presence = None;
             self.last_presence_sensor = None;
             self.last_face_confidence = None;
+            self.misses_since_face = None;
             self.low_light = false;
             self.usable_light_samples = 0;
             // The infrared capability belongs to the old camera; the shell reports it again.
@@ -939,7 +938,6 @@ impl Core {
         if !active && !self.lock.screensaver_held() {
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
-                monitor.misses = 0;
             }
             self.builtin.clear_presence();
         }
@@ -1027,6 +1025,14 @@ impl Core {
         let sensor: &'static str = if infrared_sensor { "infrared" } else { "color" };
         match status {
             "present" => {
+                if let Some(misses) = self.misses_since_face.filter(|&n| n > 0) {
+                    self.diagnostics.push(
+                        "absence_check_cancelled",
+                        None,
+                        &format!("misses={misses}"),
+                    );
+                }
+                self.misses_since_face = Some(0);
                 self.last_presence = Some("present");
                 self.last_presence_sensor = Some(sensor);
                 self.last_face_confidence = confidence;
@@ -1057,10 +1063,25 @@ impl Core {
                 self.reconcile_all()?;
             }
             "absent" => {
-                self.keep_awake_presence.invalidate();
                 if self.camera_mode() != "face" {
+                    self.keep_awake_presence.invalidate();
                     return Ok(());
                 }
+                // After a face, an absence needs more no-face checks. Until then everything still
+                // reports presence: keep awake, the dims and the lock stay as they are.
+                if let Some(misses) = self
+                    .misses_since_face
+                    .filter(|&n| n < ABSENCE_CONFIRM_CHECKS)
+                {
+                    if misses == 0 {
+                        self.diagnostics.push("absence_check_started", None, "");
+                    }
+                    self.misses_since_face = Some(misses + 1);
+                    self.last_face_confidence = confidence;
+                    return Ok(());
+                }
+                self.misses_since_face = None;
+                self.keep_awake_presence.invalidate();
                 self.last_presence = Some("absent");
                 self.last_presence_sensor = Some(sensor);
                 self.last_face_confidence = confidence;
@@ -1069,28 +1090,22 @@ impl Core {
                 }
                 let protection_disabled = &self.settings.protection_disabled;
                 for m in self.monitors.values_mut() {
-                    if m.display_state == "asleep" {
+                    if m.display_state == "asleep" || protection_disabled.contains(&m.id) {
                         continue;
                     }
-                    m.misses = m.misses.saturating_add(1);
-                    if m.misses >= 2 && !protection_disabled.contains(&m.id) {
-                        if !m.presence_dimmed {
-                            self.diagnostics
-                                .push("presence_dim", Some(m.id.as_str()), "");
-                        }
-                        m.presence_dimmed = true;
+                    if !m.presence_dimmed {
+                        self.diagnostics
+                            .push("presence_dim", Some(m.id.as_str()), "");
                     }
+                    m.presence_dimmed = true;
                 }
-                // Only a shell that reported the built-in as adjustable counts its misses.
-                if self.builtin.protectable && self.builtin_available {
-                    self.builtin.misses = self.builtin.misses.saturating_add(1);
-                    if self.builtin.misses >= 2 && self.builtin_protected() {
-                        if !self.builtin.presence_dimmed {
-                            self.diagnostics
-                                .push("presence_dim", Some(builtin::BUILTIN_ID), "");
-                        }
-                        self.builtin.presence_dimmed = true;
+                // Only a shell that reported the built-in as adjustable has one to dim.
+                if self.builtin_available && self.builtin_protected() {
+                    if !self.builtin.presence_dimmed {
+                        self.diagnostics
+                            .push("presence_dim", Some(builtin::BUILTIN_ID), "");
                     }
+                    self.builtin.presence_dimmed = true;
                 }
                 // Queues the dim writes of this sample first, so presence_dims_settled() sees them
                 // when the lock facts are built below.
@@ -1118,6 +1133,7 @@ impl Core {
             }
             "insufficient_light" => {
                 self.keep_awake_presence.invalidate();
+                self.misses_since_face = None;
                 self.last_presence = None;
                 self.last_presence_sensor = None;
                 self.last_face_confidence = None;
@@ -1134,6 +1150,7 @@ impl Core {
             }
             "unavailable" => {
                 self.keep_awake_presence.invalidate();
+                self.misses_since_face = None;
                 self.last_presence = None;
                 self.last_presence_sensor = None;
                 self.last_face_confidence = None;
@@ -1169,7 +1186,7 @@ impl Core {
     }
 
     // Applies the shell's report of the infrared sensor for the selected camera. It never changes
-    // presence, misses, dims, keep awake, lock, camera_status or camera_failures.
+    // presence, the absence confirmation, dims, keep awake, lock, camera_status or camera_failures.
     fn infrared_status(&mut self, v: &Value) -> Result<(), String> {
         let report =
             infrared::Report::parse(string(v, "status")?).ok_or("invalid infrared status")?;
@@ -1300,7 +1317,6 @@ impl Core {
         if brightness_suspended {
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
-                monitor.misses = 0;
             }
             self.builtin.clear_presence();
         }
@@ -1323,7 +1339,6 @@ impl Core {
             if !keep_dims {
                 for monitor in self.monitors.values_mut() {
                     monitor.presence_dimmed = false;
-                    monitor.misses = 0;
                 }
                 self.builtin.clear_presence();
             }
@@ -1338,12 +1353,12 @@ impl Core {
             self.last_face_confidence = None;
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
-                monitor.misses = 0;
             }
             self.builtin.clear_presence();
         }
         // A busy or permission status suspends the camera without a generation change.
         if matches!(self.camera_mode(), "disabled" | "suspended") {
+            self.misses_since_face = None;
             self.last_presence = None;
             self.last_presence_sensor = None;
             self.last_face_confidence = None;
@@ -1551,28 +1566,13 @@ impl Core {
         Some(normalized(raw, m.brightness.min, m.brightness.max))
     }
 
-    // One no-face check is on record and the confirming check is still due, while the camera runs.
-    // Every protected awake screen counts, since absence dims them all.
-    // An unprotected, asleep or ineligible screen is excluded so its misses never speed up sampling.
-    fn absence_confirmation_pending(&self) -> bool {
-        if !self.camera_gate_active() {
-            return false;
-        }
-        let monitor_pending = self.monitors.values().any(|m| {
-            Self::monitor_is_camera_eligible(m, self.is_protected(&m.id))
-                && m.display_state != "asleep"
-                && m.misses == 1
-                && !m.presence_dimmed
-        });
-        let builtin_pending = self.builtin_protected()
-            && self.builtin_available
-            && self.builtin.misses == 1
-            && !self.builtin.presence_dimmed;
-        monitor_pending || builtin_pending
+    // No-face checks after a face are still being confirmed.
+    fn confirming_absence(&self) -> bool {
+        matches!(self.misses_since_face, Some(n) if n > 0)
     }
 
-    // Runs after each accepted command. Entering the below-threshold set resets that monitor's
-    // miss count; a still-connected monitor leaving it starts a clean camera resume.
+    // Runs after each accepted command. A change of the below-threshold set starts a new camera
+    // generation; a still-connected monitor leaving it starts a clean camera resume.
     fn sync_brightness_gate(&mut self) {
         // The set holds only the gate display, so a change of the gate display (a display sleeping
         // or waking, or a new selection) or of its level moves the set and goes through the same
@@ -1604,14 +1604,6 @@ impl Core {
             return;
         }
         self.bump_camera_generation();
-        for id in &entered {
-            if let Some(monitor) = self.monitors.get_mut(id) {
-                monitor.misses = 0;
-            }
-            if id.as_str() == builtin::BUILTIN_ID {
-                self.builtin.misses = 0;
-            }
-        }
         if !left.is_empty() {
             self.begin_camera_resume();
         }
@@ -2272,9 +2264,9 @@ impl Core {
         let cadence =
             if camera_mode == "face" && (self.resume_pending || self.infrared.fallback_pending()) {
                 RESUME_FIRST_SAMPLE_MS
-            } else if camera_mode == "face"
-                && (self.any_presence_dimmed() || self.absence_confirmation_pending())
-            {
+            } else if camera_mode == "face" && self.confirming_absence() {
+                ABSENCE_CONFIRM_INTERVAL_MS
+            } else if camera_mode == "face" && self.any_presence_dimmed() {
                 self.settings.return_sampling_interval_s * 1000.0
             } else if camera_mode == "face" {
                 self.settings.presence_sampling_interval_s * 1000.0
@@ -2287,9 +2279,8 @@ impl Core {
             };
         let capture_mode = if camera_mode == "disabled" || camera_mode == "suspended" {
             "stopped"
-        } else if self.keep_awake_monitoring_active() {
-            "continuous_monitoring"
-        } else if camera_mode == "face" && self.any_presence_dimmed() {
+        } else if camera_mode == "face" && (self.confirming_absence() || self.any_presence_dimmed())
+        {
             "continuous_return"
         } else if self.settings.always_on_camera {
             "continuous_monitoring"
@@ -2600,9 +2591,8 @@ fn record_brightness_write(
         ring.push("restore_enqueued", Some(m.id.as_str()), &fields);
     }
 }
-// Ends a presence dim for one monitor: resets the miss count and logs the clear when a dim was active.
+// Ends a presence dim for one monitor and logs the clear when a dim was active.
 fn clear_presence_dim(ring: &mut Diagnostics, m: &mut Monitor) {
-    m.misses = 0;
     if m.presence_dimmed {
         ring.push("presence_clear", Some(m.id.as_str()), "");
     }

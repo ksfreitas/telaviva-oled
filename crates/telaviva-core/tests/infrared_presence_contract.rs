@@ -357,16 +357,21 @@ fn infrared_absence_dims_the_monitor_and_builtin_display_like_color() {
             report_infrared(&mut core, "available", 500);
         }
         let expected = if infrared { "infrared" } else { "color" };
-        let s = sensor_sample(&mut core, infrared, "absent", 1_000);
-        assert!(!dimmed(&s));
-        assert_eq!(s["builtin_protection"]["reasons"], json!([]));
-        let s = sensor_sample(&mut core, infrared, "absent", 2_000);
+        sensor_sample(&mut core, infrared, "present", 1_000);
+        // Three no-face checks after the face keep both displays awake.
+        for offset in [2_000, 3_000, 4_000] {
+            let s = sensor_sample(&mut core, infrared, "absent", offset);
+            assert!(!dimmed(&s));
+            assert_eq!(s["builtin_protection"]["reasons"], json!([]));
+        }
+        // The fourth no-face check dims both displays at once.
+        let s = sensor_sample(&mut core, infrared, "absent", 5_000);
         assert!(dimmed(&s));
         assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
         assert_eq!(s["camera"]["presence"], "absent");
         assert_eq!(s["camera"]["presence_sensor"], expected);
         // A present sample restores both displays, for either sensor.
-        let s = sensor_sample(&mut core, infrared, "present", 3_000);
+        let s = sensor_sample(&mut core, infrared, "present", 6_000);
         assert!(!dimmed(&s));
         assert_eq!(s["builtin_protection"]["reasons"], json!([]));
         assert_eq!(s["camera"]["presence_sensor"], expected);
@@ -392,7 +397,13 @@ fn infrared_absence_ends_the_keep_awake_lease_like_color() {
         }
         let s = sensor_sample(&mut core, infrared, "present", 1_000);
         assert_eq!(s["keep_awake"]["requested"].as_bool(), Some(true));
-        let s = sensor_sample(&mut core, infrared, "absent", 2_000);
+        // The first three no-face checks keep the lease while the absence is confirmed.
+        for offset in [2_000, 3_000, 4_000] {
+            let s = sensor_sample(&mut core, infrared, "absent", offset);
+            assert_eq!(s["keep_awake"]["requested"].as_bool(), Some(true));
+        }
+        // The fourth no-face check confirms the absence and ends the lease.
+        let s = sensor_sample(&mut core, infrared, "absent", 5_000);
         assert_eq!(s["keep_awake"]["requested"].as_bool(), Some(false));
     }
 }
@@ -410,15 +421,20 @@ fn infrared_absence_arms_then_requests_the_lock_like_color() {
         if infrared {
             report_infrared(&mut core, "available", 500);
         }
-        let s = sensor_sample(&mut core, infrared, "absent", 1_000);
-        assert_eq!(s["lock"]["stage"], "idle");
-        // The stage arms on the sample that dims the display.
-        let s = sensor_sample(&mut core, infrared, "absent", 2_000);
+        sensor_sample(&mut core, infrared, "present", 1_000);
+        // The first three no-face checks keep the lock idle while the absence is confirmed.
+        for offset in [2_000, 3_000, 4_000] {
+            let s = sensor_sample(&mut core, infrared, "absent", offset);
+            assert_eq!(s["lock"]["stage"], "idle");
+            assert_eq!(s["lock"]["requested"].as_bool(), Some(false));
+        }
+        // The stage arms on the fourth absent sample, the one that dims the display.
+        let s = sensor_sample(&mut core, infrared, "absent", 5_000);
         assert!(dimmed(&s));
         assert_eq!(s["lock"]["stage"], "armed");
         assert_eq!(s["lock"]["requested"].as_bool(), Some(false));
         // Five seconds after arming, by captured_at_ms, reaches the default delay.
-        let s = sensor_sample(&mut core, infrared, "absent", 7_000);
+        let s = sensor_sample(&mut core, infrared, "absent", 10_000);
         assert_eq!(s["lock"]["stage"], "requested");
         assert_eq!(s["lock"]["requested"].as_bool(), Some(true));
         assert_eq!(s["lock"]["token"], 1);
@@ -457,13 +473,15 @@ fn unusable_infrared_frame_is_a_non_result_and_color_runs_next() {
     discover_monitor(&mut core, "screen", json!(70));
     enable_presence(&mut core);
     report_infrared(&mut core, "available", 500);
-    let s = infrared_sample(&mut core, "absent", 1_000);
-    assert_eq!(s["camera"]["presence"], "absent");
+    infrared_sample(&mut core, "present", 1_000);
+    // The first infrared absence is the first no-face check after the face, so it does not dim.
+    let s = infrared_sample(&mut core, "absent", 2_000);
+    assert_eq!(s["camera"]["presence"], "present");
     assert_eq!(s["camera"]["presence_sensor"], "infrared");
     assert!(!dimmed(&s));
-    let s = report_infrared(&mut core, "unusable", 2_000);
+    let s = report_infrared(&mut core, "unusable", 3_000);
     // Presence, its sensor, the dims and the camera status are untouched.
-    assert_eq!(s["camera"]["presence"], "absent");
+    assert_eq!(s["camera"]["presence"], "present");
     assert_eq!(s["camera"]["presence_sensor"], "infrared");
     assert!(!dimmed(&s));
     assert_eq!(s["camera"]["status"], "ready");
@@ -471,9 +489,15 @@ fn unusable_infrared_frame_is_a_non_result_and_color_runs_next() {
     assert_eq!(s["camera"]["sensor"], "color");
     assert_eq!(s["camera"]["infrared_status"], "unusable");
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1_000.0));
-    // The miss from before the failure still counts, so one color absence completes two misses.
-    let s = presence_sample(&mut core, "absent", 3_000);
+    // The no-face check from before the failure still counts: two color checks do not dim yet.
+    for offset in [4_000, 5_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert!(!dimmed(&s));
+    }
+    // The fourth no-face check dims the monitor, and the presence is confirmed absent.
+    let s = presence_sample(&mut core, "absent", 6_000);
     assert!(dimmed(&s));
+    assert_eq!(s["camera"]["presence"], "absent");
     assert_eq!(s["camera"]["presence_sensor"], "color");
     assert_eq!(s["camera"]["sensor"], "color");
 }
@@ -635,13 +659,26 @@ fn a_shell_that_never_reports_infrared_runs_a_full_color_cycle_unchanged() {
     assert_eq!(s["camera"]["presence"], "present");
     assert_eq!(s["camera"]["presence_sensor"], "color");
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
-    // A single color absence is the first miss: it does not dim the monitor yet, and the
-    // confirming sample comes after 500 ms.
+    // A single color absence is the first no-face check after the face: the presence stays
+    // present, the monitor is not dimmed, and the confirming checks run every second.
     let s = presence_sample(&mut core, "absent", 5_000);
+    assert_color_only(&s);
+    assert_eq!(s["camera"]["presence"], "present");
+    assert_eq!(s["camera"]["presence_sensor"], "color");
+    assert!(!dimmed(&s));
+    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+    for offset in [6_000, 7_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_color_only(&s);
+        assert!(!dimmed(&s));
+        assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+    }
+    // The fourth no-face check dims the monitor, and the presence is confirmed absent.
+    let s = presence_sample(&mut core, "absent", 8_000);
     assert_color_only(&s);
     assert_eq!(s["camera"]["presence"], "absent");
     assert_eq!(s["camera"]["presence_sensor"], "color");
-    assert!(!dimmed(&s));
+    assert!(dimmed(&s));
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
 }
 

@@ -228,8 +228,10 @@ fn presence_observation_reports_its_confidence_for_present_and_absent() {
     let mut core = protection_core(CoreOptions::default());
     let present = observe(&mut core, json!({"status":"present","confidence":0.91}));
     assert_face_confidence(&present, 0.91);
+    // The first absent sample after a face only confirms the absence, so the face still counts.
     let absent = observe(&mut core, json!({"status":"absent","confidence":0.56}));
     assert_face_confidence(&absent, 0.56);
+    assert_eq!(absent["camera"]["presence"], "present");
     let without_confidence = observe(&mut core, json!({"status":"absent"}));
     assert_no_face_confidence(&without_confidence);
 }
@@ -336,8 +338,9 @@ fn face_confidence_is_neither_persisted_nor_logged() {
     let path = root.join("settings.json");
     std::fs::write(&path, BASE_FILE).unwrap();
     let mut core = protection_core(options_for(&path));
-    // Two absent samples dim the display, so this run also reaches the presence_dim diagnostic
-    // that the confidence must stay out of. The loop stops at the first dim.
+    // A fresh core has no earlier face, so the first absent sample dims the display. This run
+    // therefore also reaches the presence_dim diagnostic that the confidence must stay out of.
+    // The loop stops at the first dim.
     let mut observed = Value::Null;
     for _ in 0..3 {
         observed = observe(&mut core, json!({"status":"absent","confidence":0.6543}));

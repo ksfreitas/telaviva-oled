@@ -287,6 +287,7 @@ impl CameraLifecycle {
     /// Classifies a frame that arrived at `at`. An expired post-settle deadline cancels all
     /// deadlines; a frame inside the settle window is discarded; any other frame clears the
     /// deadlines and is assessed for light or for a face, depending on the mode.
+    /// While a hold is active, frames are discarded, and the assessment expires at its deadline.
     pub fn frame(&mut self, at: f64) -> FrameDecision {
         if let Some(deadline) = self.hold_deadline {
             if at >= deadline {
