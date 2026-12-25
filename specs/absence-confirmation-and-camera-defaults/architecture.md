@@ -71,7 +71,7 @@ The case that returned `continuous_monitoring` for "Keep awake" is removed. The 
 **What**: A one-frame session closes as soon as its result is sent, before the core can answer with `continuous_return`. A new lifecycle event, `hold_session {now}`, bridges that gap:
 
 1. After a no-face result that was submitted, from a session that would close, the shell sends `hold_session` and leaves the camera open.
-2. While held, `frame` returns `discard_warmup`, so extra frames are not analysed. Both shells already drop such frames.
+2. While held, `frame` returns `discard_warmup`, so extra frames are not analyzed. Both shells already drop such frames.
 3. The next `reconcile` ends the hold. It retains the session if the new state keeps sessions open, and otherwise returns stop.
 4. If no snapshot comes within 5 s, `frame` returns `assessment_expired`. The shells already close the camera and report it.
 
@@ -133,7 +133,7 @@ The retention rule in `reconcile` also changes: any eligible session on the same
 
 ### Component Relationships
 
-The core decides presence and publishes `capture_mode` and `next_sample_in_ms`. The camera lifecycle, also in the core, decides whether an open session survives a snapshot. The shells open and close the camera, analyse frames and report results. Only the `hold_session` call is new between them.
+The core decides presence and publishes `capture_mode` and `next_sample_in_ms`. The camera lifecycle, also in the core, decides whether an open session survives a snapshot. The shells open and close the camera, analyze frames and report results. Only the `hold_session` call is new between them.
 
 ### Data Flow
 

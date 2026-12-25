@@ -79,7 +79,7 @@ Line numbers refer to commit `1a36114`. Find the code by name if they have moved
 **Goal**: one camera session from the first no-face check to the return. **Independent Test**: the Windows driver test counts one `open` for the whole sequence.
 
 - [x] T014 [US3] In `native/windows/Tests/camera_lifecycle_driver.cpp`, add tests that fail first, using the real lifecycle:
-  - A `single_frame` no-face check leaves the camera open; further frames are not analysed.
+  - A `single_frame` no-face check leaves the camera open; further frames are not analyzed.
   - A following `continuous_return` snapshot keeps the session, and the whole sequence (three checks, dimmed wait, face, `single_frame`) has one `open` and one `close`.
   - A following `single_frame` snapshot closes the camera and schedules the next check.
   - A dropped report does not hold the session.

@@ -13,20 +13,20 @@ The macOS presence adapter previously used one-frame capture for ordinary checks
 
 Add an opt-in `always_on_camera` setting, defaulting to false. When enabled, retain a healthy camera session between scheduled checks without increasing inference frequency. Keep capture subordinate to shared core eligibility and suspend it when all eligible external displays are confirmed asleep. Track per-monitor display state with connection generations, suppress DDC writes to sleeping targets, and reconcile after wake using fresh brightness readback and existing ownership checks.
 
-Superseded for the default by the 2026-10-22 amendment.
+Superseded for the default by the 2026-10-22 amendment (the default became off on 2026-12-25; see the amendment below and ADR 0057).
 
 For low-light recovery, retain the 10-second retry delay, then ignore frames during a five-second monotonic exposure-settling window before assessing a fresh frame. Keep the two usable-light threshold and independent bounded acquisition watchdog. Warmup frames do not enter inference or absence counting. The feature remains macOS-scoped; Windows work is deferred.
 
 ## Alternatives Considered
 
-- Keep one-frame sessions for all ordinary checks: this was the original default and is selected when the setting is off (it is on by default since the 2026-10-22 amendment).
+- Keep one-frame sessions for all ordinary checks: this was the original default and is selected when the setting is off (it was on by default from the 2026-10-22 amendment until 2026-12-25; it is off by default since then, see the amendment below and ADR 0057).
 - Suspend whenever any external display sleeps: this would stop monitoring even when another eligible display remains awake; the selected policy suspends only when all eligible displays are confirmed asleep.
 - Treat brightness zero as display sleep: brightness is not a reliable display-power signal, so the implementation uses OS-reported sleep state.
 - Count warmup frames toward presence or absence: this could make exposure transitions produce invalid observations, so warmup frames are ignored.
 
 ## Consequences
 
-The setting and display-state contract are additive to settings schema 1 and ABI version 1. Keeping the session open does not change inference cadence. Automated Rust and native fake-session checks can verify policy and scheduling without physical devices; actual camera behavior, display sleep reporting, DDC suppression and restoration, and energy use remain hardware acceptance work. The physical checklist is archived with status not run. Setting files without the key default the option to on since the 2026-10-22 amendment (it was off when the option was introduced); a saved value is always kept. Older binaries may reject the newly serialized field.
+The setting and display-state contract are additive to settings schema 1 and ABI version 1. Keeping the session open does not change inference cadence. Automated Rust and native fake-session checks can verify policy and scheduling without physical devices; actual camera behavior, display sleep reporting, DDC suppression and restoration, and energy use remain hardware acceptance work. The physical checklist is archived with status not run. Setting files without the key defaulted the option to on from the 2026-10-22 amendment until 2026-12-25 and default it to off since then (see the amendment below and ADR 0057), as when the option was introduced; a saved value is always kept. Older binaries may reject the newly serialized field.
 
 ## Non-Obvious Constraints
 

@@ -23,6 +23,9 @@ The core owns the follow policy.
 - Curves and the follow switch are stored in `Settings` schema 1 as additive fields: `ambient_follow_enabled` (bool, default false), `ambient_curves` (monitor ID to curve) and `protection_disabled` (a sorted set of monitor IDs). `protection_disabled` stores exceptions, so an absent ID means protection is on for that monitor.
 - All per-monitor data is keyed by the full monitor ID and is never pruned. An entry for a disconnected monitor applies again when that ID reappears. A curve never applies to a different ID.
 - Per-monitor protection gates the presence and screensaver reasons in `reconcile_all`, and it gates camera eligibility. Turning protection off for a monitor clears its presence dim and miss counter, so turning it on again does not dim it at once.
+
+> Note (2026-12-25): the per-monitor miss counter above was removed by [ADR 0057](0057-confirm-absence-on-one-camera-session.md), which keeps one absence count in the core. The text above is kept as recorded.
+
 - Calibration is a shell-owned session. Its state is kept in a crash-recovery file, `calibration-session.json`. Ending a session by any path restores in a fixed order: the built-in level, then automatic brightness (only if it was on), then the monitor's brightness, and finally `calibrating: false`.
 - Brightness keys pass through to macOS only for monitors that follow. This deviates from the literal "all brightness keys" wording of FR-016, so that uncalibrated monitors keep hardware key control.
 - In the shell, the built-in level is quantized to whole percent and a change is submitted only when it moves by at least 1. Ramps are debounced with a 250 ms trailing delay. Availability and calibration changes are sent without the delay. Reports are delivered to the core in the order they were produced.

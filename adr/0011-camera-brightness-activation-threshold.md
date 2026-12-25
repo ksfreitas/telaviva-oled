@@ -20,6 +20,9 @@ A new core setting, `presence_min_brightness_percent`, gates the camera. It is a
 - The camera runs only while at least one eligible monitor is awake and above the threshold. The comparison is strict: a monitor exactly at the threshold does not count.
 - The level compared is the normalized baseline (the user's intended brightness) while the app owns the monitor's value or the monitor has protection reasons; otherwise it is the observed value. A monitor that is presence-dimmed always counts as above, because it was dimmed only after being above and its return check must keep running. A monitor without a baseline is not camera-eligible, as before.
 - `Core::sync_brightness_gate` runs after every accepted command and tracks the set of eligible monitors at or below the threshold. A monitor entering the set restarts its miss count; a still-connected monitor leaving it (brightness rises, or the threshold is lowered) starts a clean resume through `begin_camera_resume`. Either transition bumps `camera.generation` and clears the latest presence sample, so in-flight samples are dropped.
+
+> Note (2026-12-25): there is no per-monitor miss count since [ADR 0057](0057-confirm-absence-on-one-camera-session.md), so entering the set restarts nothing. The text above is kept as recorded.
+
 - `camera.display_status` gains `suspended_low_brightness`. Precedence is battery states, then `suspended_display_sleep`, then `suspended_low_brightness` (an eligible monitor exists but none is awake and above the threshold), then `suspended_no_monitor`.
 - The macOS shell adds the slider, the optional `presence_min_brightness_percent` field in `CoreSettings` (always sent, 20 when unset), and the en-US and pt-BR texts. It needs no lifecycle change, because it already follows `camera.mode` and `capture_mode` from the snapshot.
 
