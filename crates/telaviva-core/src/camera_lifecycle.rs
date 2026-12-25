@@ -70,6 +70,8 @@ pub struct CameraLifecycle {
     acquisition_deadline: Option<f64>,
     assessment_token: u64,
     dark_settle_used: bool,
+    /// A one-frame session held open while the core decides after a no-face result (ADR 0057).
+    hold_deadline: Option<f64>,
 }
 
 impl Default for CameraLifecycle {
@@ -93,6 +95,7 @@ impl CameraLifecycle {
             acquisition_deadline: None,
             assessment_token: 0,
             dark_settle_used: false,
+            hold_deadline: None,
         }
     }
 
@@ -202,9 +205,13 @@ impl CameraLifecycle {
         sensor: Sensor,
         always_on: bool,
     ) -> bool {
+        // The hold ends with this reconcile. A held session counts as changed, so it stops
+        // unless a retain rule applies. A continuous return is retained from any capture mode.
+        let held = self.hold_deadline.take().is_some();
         let next_eligible = is_eligible_mode(mode);
         let same_camera = self.camera_id.as_deref() == camera_id && self.sensor == sensor;
-        let unchanged = self.mode == mode
+        let unchanged = !held
+            && self.mode == mode
             && self.capture_mode == capture_mode
             && self.generation == generation
             && same_camera
@@ -214,10 +221,7 @@ impl CameraLifecycle {
             && next_eligible
             && same_camera
             && is_continuous(capture_mode);
-        let retain_return = self.capture_mode == "continuous_return"
-            && capture_mode == "continuous_return"
-            && next_eligible
-            && same_camera;
+        let retain_return = capture_mode == "continuous_return" && next_eligible && same_camera;
         let must_restart = !unchanged && !retain_always_on && !retain_return;
         let stop = self.eligible() && (!next_eligible || !same_camera || must_restart);
 
@@ -236,6 +240,7 @@ impl CameraLifecycle {
     /// Starts the wait for the first usable frame and resets the dark-settle allowance.
     pub fn begin_acquisition(&mut self, now: f64) {
         self.dark_settle_used = false;
+        self.hold_deadline = None;
         self.acquisition_deadline = Some(now + ACQUISITION_TIMEOUT);
     }
 
@@ -266,6 +271,14 @@ impl CameraLifecycle {
         true
     }
 
+    /// Holds the session open after a no-face result. The next `reconcile` ends the hold; frames
+    /// are discarded meanwhile.
+    pub fn hold_session(&mut self, now: f64) {
+        if self.eligible() {
+            self.hold_deadline = Some(now + ACQUISITION_TIMEOUT);
+        }
+    }
+
     /// True when `token` is the latest assessment token and its deadline is still armed.
     pub fn is_current_assessment(&self, token: u64) -> bool {
         token == self.assessment_token && self.assessment_deadline.is_some()
@@ -275,6 +288,13 @@ impl CameraLifecycle {
     /// deadlines; a frame inside the settle window is discarded; any other frame clears the
     /// deadlines and is assessed for light or for a face, depending on the mode.
     pub fn frame(&mut self, at: f64) -> FrameDecision {
+        if let Some(deadline) = self.hold_deadline {
+            if at >= deadline {
+                self.cancel_deadlines();
+                return FrameDecision::AssessmentExpired;
+            }
+            return FrameDecision::DiscardWarmup;
+        }
         if deadline_reached(at, self.assessment_deadline) {
             self.cancel_deadlines();
             return FrameDecision::AssessmentExpired;
@@ -312,6 +332,7 @@ impl CameraLifecycle {
         self.settling_until = None;
         self.assessment_deadline = None;
         self.acquisition_deadline = None;
+        self.hold_deadline = None;
         self.dark_settle_used = false;
     }
 
@@ -359,6 +380,10 @@ impl CameraLifecycle {
                 Value::Null
             }
             Event::BeginDarkSettle { now } => Value::Bool(self.begin_dark_settle(now)),
+            Event::HoldSession { now } => {
+                self.hold_session(now);
+                Value::Null
+            }
             Event::IsCurrentAssessment { token } => Value::Bool(self.is_current_assessment(token)),
             Event::Frame { now } => Value::from(self.frame(now).as_str()),
             Event::TimedOut { now } => Value::Bool(self.timed_out(now)),
@@ -409,6 +434,9 @@ enum Event {
     BeginDarkSettle {
         now: f64,
     },
+    HoldSession {
+        now: f64,
+    },
     IsCurrentAssessment {
         token: u64,
     },
@@ -446,6 +474,9 @@ impl Event {
                 now: fields.seconds("now")?,
             },
             "begin_dark_settle" => Self::BeginDarkSettle {
+                now: fields.seconds("now")?,
+            },
+            "hold_session" => Self::HoldSession {
                 now: fields.seconds("now")?,
             },
             "is_current_assessment" => Self::IsCurrentAssessment {

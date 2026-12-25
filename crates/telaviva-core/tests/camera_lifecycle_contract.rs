@@ -1633,3 +1633,229 @@ fn sensor_is_kept_out_of_the_state_snapshot() {
     let result = step_json(&mut policy, &event);
     assert_result_shape(&result);
 }
+
+/// Builds an eligible single-frame face session on `camera-h`, held from `now`.
+fn held_face_session(now: f64) -> CameraLifecycle {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "single_frame", 50, Some("camera-h"), false);
+    policy.hold_session(now);
+    policy
+}
+
+#[test]
+fn hold_session_changes_nothing_outside_eligible_modes() {
+    for mode in ["disabled", "suspended"] {
+        let mut policy = CameraLifecycle::new();
+        policy.reconcile(mode, "single_frame", 60, Some("camera-n"), false);
+        let before = policy.clone();
+
+        policy.hold_session(10.0);
+        assert_eq!(policy, before, "hold_session does nothing in {mode} mode");
+
+        // A refused hold must not leak into the next session.
+        assert!(
+            !policy.reconcile("face", "single_frame", 61, Some("camera-n"), false),
+            "entering an eligible mode stops nothing"
+        );
+        assert!(
+            !policy.reconcile("face", "single_frame", 61, Some("camera-n"), false),
+            "an identical snapshot stops nothing without a hold"
+        );
+    }
+}
+
+#[test]
+fn hold_session_discards_frames_until_five_seconds_then_expires_once() {
+    let mut policy = held_face_session(10.0);
+
+    assert_eq!(
+        policy.frame(12.0),
+        FrameDecision::DiscardWarmup,
+        "a held session discards frames inside the window"
+    );
+    assert_eq!(
+        policy.frame(14.9),
+        FrameDecision::DiscardWarmup,
+        "the discard window runs until now plus five seconds"
+    );
+    assert_eq!(
+        policy.frame(15.0),
+        FrameDecision::AssessmentExpired,
+        "a frame at now plus five seconds expires the hold"
+    );
+    assert_eq!(
+        policy.frame(16.0),
+        FrameDecision::AssessPresence,
+        "the frame after the expiry is assessed normally"
+    );
+}
+
+#[test]
+fn hold_session_also_holds_light_only_sessions() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("light_only", "single_frame", 51, Some("camera-l"), false);
+    policy.hold_session(10.0);
+
+    assert_eq!(policy.frame(12.0), FrameDecision::DiscardWarmup);
+    assert_eq!(policy.frame(15.0), FrameDecision::AssessmentExpired);
+    assert_eq!(policy.frame(16.0), FrameDecision::AssessLight);
+}
+
+#[test]
+fn step_hold_session_returns_null_and_keeps_the_state_fields() {
+    let mut lifecycle = CameraLifecycle::new();
+    let event = reconcile_event("face", "single_frame", 50, Some("camera-h"), false);
+    step_json(&mut lifecycle, &event);
+
+    let held = step_json(&mut lifecycle, &json!({"type": "hold_session", "now": 10}));
+    assert_eq!(value_of(&held), &Value::Null, "hold_session returns no value");
+    assert_result_shape(&held);
+
+    let warmup = step_json(&mut lifecycle, &json!({"type": "frame", "now": 12}));
+    assert_eq!(value_of(&warmup), &json!("discard_warmup"));
+    let expired = step_json(&mut lifecycle, &json!({"type": "frame", "now": 15}));
+    assert_eq!(value_of(&expired), &json!("assessment_expired"));
+    let presence = step_json(&mut lifecycle, &json!({"type": "frame", "now": 16}));
+    assert_eq!(value_of(&presence), &json!("assess_presence"));
+}
+
+#[test]
+fn next_identical_reconcile_ends_a_held_single_frame_session() {
+    let mut policy = held_face_session(10.0);
+
+    assert!(
+        policy.reconcile("face", "single_frame", 50, Some("camera-h"), false),
+        "a held session stops on its next reconcile, even an identical one"
+    );
+    assert_eq!(
+        policy.frame(12.0),
+        FrameDecision::AssessPresence,
+        "the stopped hold no longer discards frames"
+    );
+}
+
+#[test]
+fn held_single_frame_session_is_retained_when_it_becomes_continuous_return() {
+    let mut policy = held_face_session(10.0);
+
+    let stop = policy.reconcile("face", "continuous_return", 51, Some("camera-h"), false);
+    assert!(!stop, "a held session survives a move to continuous return");
+    assert_eq!(policy.generation(), 51, "the retained session takes the new generation");
+    assert_eq!(
+        policy.frame(11.0),
+        FrameDecision::AssessPresence,
+        "frames are assessed again after the retained reconcile"
+    );
+}
+
+#[test]
+fn held_session_stops_when_the_camera_changes() {
+    let mut policy = held_face_session(10.0);
+
+    assert!(
+        policy.reconcile("face", "single_frame", 51, Some("camera-x"), false),
+        "a held session stops when the camera id changes"
+    );
+}
+
+#[test]
+fn held_session_stops_when_the_sensor_changes() {
+    let mut policy = held_face_session(10.0);
+
+    let event = reconcile_event_with_sensor(
+        "face",
+        "single_frame",
+        51,
+        Some("camera-h"),
+        "infrared",
+        false,
+    );
+    let result = step_json(&mut policy, &event);
+    assert_eq!(value_of(&result), &json!(true), "a held session stops when its sensor changes");
+}
+
+#[test]
+fn held_session_stops_when_the_mode_becomes_ineligible() {
+    let mut policy = held_face_session(10.0);
+
+    assert!(
+        policy.reconcile("suspended", "stopped", 51, Some("camera-h"), false),
+        "a held session stops when its mode becomes ineligible"
+    );
+}
+
+#[test]
+fn cancel_deadlines_ends_a_hold() {
+    let mut policy = held_face_session(10.0);
+
+    policy.cancel_deadlines();
+    assert_eq!(
+        policy.frame(12.0),
+        FrameDecision::AssessPresence,
+        "cancelling the deadlines ends the hold, so the frame is assessed"
+    );
+}
+
+#[test]
+fn begin_acquisition_ends_a_hold() {
+    let mut policy = held_face_session(10.0);
+
+    policy.begin_acquisition(11.0);
+    assert_eq!(
+        policy.frame(12.0),
+        FrameDecision::AssessPresence,
+        "starting acquisition ends the hold, so the frame is assessed"
+    );
+}
+
+#[test]
+fn single_frame_to_continuous_return_without_a_hold_keeps_the_session() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "single_frame", 70, Some("camera-p"), false);
+
+    let stop = policy.reconcile("face", "continuous_return", 71, Some("camera-p"), false);
+    assert!(!stop, "a single frame moving to continuous return keeps the session");
+    assert_eq!(policy.generation(), 71, "the retained session takes the new generation");
+}
+
+#[test]
+fn continuous_return_to_single_frame_still_stops_the_session() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "continuous_return", 80, Some("camera-q"), false);
+
+    let stop = policy.reconcile("face", "single_frame", 81, Some("camera-q"), false);
+    assert!(stop, "leaving continuous return for a single frame stops the session");
+}
+
+#[test]
+fn hold_session_without_now_is_rejected_and_leaves_state_unchanged() {
+    let mut lifecycle = CameraLifecycle::new();
+    lifecycle.reconcile("face", "single_frame", 90, Some("camera-v"), false);
+
+    let error = expect_rejection(&mut lifecycle, br#"{"type":"hold_session"}"#);
+    assert_eq!(error, StepError::MissingField("now"));
+}
+
+#[test]
+fn hold_session_with_a_non_numeric_now_is_rejected_and_leaves_state_unchanged() {
+    let mut lifecycle = CameraLifecycle::new();
+    lifecycle.reconcile("face", "single_frame", 90, Some("camera-v"), false);
+
+    let error = expect_rejection(&mut lifecycle, br#"{"type":"hold_session","now":"10"}"#);
+    assert!(matches!(
+        error,
+        StepError::InvalidField { field: "now", .. }
+    ));
+}
+
+#[test]
+fn hold_session_with_an_unknown_field_is_rejected_and_leaves_state_unchanged() {
+    let mut lifecycle = CameraLifecycle::new();
+    lifecycle.reconcile("face", "single_frame", 90, Some("camera-v"), false);
+
+    let error = expect_rejection(
+        &mut lifecycle,
+        br#"{"type":"hold_session","now":10,"extra":true}"#,
+    );
+    assert_eq!(error, StepError::UnknownField("extra".to_owned()));
+}

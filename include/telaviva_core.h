@@ -46,8 +46,9 @@ void tv_buffer_free(TvBuffer *buffer);
  * epoch milliseconds from the wall clock. Events are
  * UTF-8 JSON objects with a "type" member: reconcile {mode, capture_mode, generation, camera_id,
  * always_on}, begin_acquisition {now}, acquired_frame, begin_light_assessment {now},
- * begin_dark_settle {now}, is_current_assessment {token}, frame {now}, timed_out {now},
- * cancel_deadlines, accepts_callback {generation}. Each result is {"value": ..., "state": {...}}. */
+ * begin_dark_settle {now}, hold_session {now}, is_current_assessment {token}, frame {now},
+ * timed_out {now}, cancel_deadlines, accepts_callback {generation}. Each result is
+ * {"value": ..., "state": {...}}. */
 /* Creates a lifecycle in the inactive state (mode "disabled", no timers). Returns
  * TV_INVALID_ARGUMENT when out_lifecycle is NULL. */
 int32_t tv_camera_lifecycle_create(TvCameraLifecycle **out_lifecycle);
