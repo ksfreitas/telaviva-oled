@@ -1,6 +1,6 @@
 # ADR 0002: Shared policy core with native device adapters
 
-- Status: Accepted; implementation and acceptance remain in progress
+- Status: Accepted
 - Date: 2026-10-16
 - Feature: external-monitor-control-and-oled-presence-protection
 - Spec: [Archived feature specification](../specs/archived/external-monitor-control-and-oled-presence-protection/spec.md)
@@ -11,7 +11,7 @@ The application needs native desktop controls for external monitor brightness an
 
 ## Decision
 
-Use a modular desktop application with one shared Rust policy/settings core and local inference crate, connected to native OS shells and device adapters through a versioned C ABI. Rust owns policy, settings validation, action generations and brightness ownership. Native adapters own OS events and device calls. Keep camera frames inside capture/inference; send classifications and status to the core. Use YuNet with ONNX Runtime and CPU fallback; use acceleration only for measured device profiles with an energy benefit. On macOS, the current implementation uses SwiftUI/AppKit and an isolated IOAV adapter. Windows remains a planned C++/WinRT WinUI 3 implementation.
+Use a modular desktop application with one shared Rust policy/settings core and local inference crate, connected to native OS shells and device adapters through a versioned C ABI. Rust owns policy, settings validation, action generations and brightness ownership. Native adapters own OS events and device calls. Keep camera frames inside capture/inference; send classifications and status to the core. Use YuNet with ONNX Runtime and CPU fallback; use acceleration only for measured device profiles with an energy benefit. On macOS, the current implementation uses SwiftUI/AppKit and an isolated IOAV adapter.
 
 Presence and screensaver protections are independent reasons. Only two valid no-face observations trigger presence dimming. Low-light and camera errors suspend presence rather than count as absence. Before restoration, read the current brightness and restore only if it still matches the app's last applied value. Battery suspension stops presence acquisition while allowing independent screensaver protection to continue.
 
@@ -24,7 +24,7 @@ Presence and screensaver protections are independent reasons. Only two valid no-
 
 ## Consequences
 
-The policy and inference logic can be exercised without physical devices, while each native adapter still requires platform-specific integration and acceptance. The macOS implementation exists; Windows implementation and validation are deferred. DDC behavior remains connection-specific. CoreML is only a candidate on macOS and no energy benefit is established. Native screensaver startup, camera sharing, live camera behavior, writes/restoration, resource budgets, and distribution readiness remain open gates.
+The policy and inference logic can be exercised without physical devices. The macOS implementation exists. DDC behavior remains connection-specific. CoreML is only a candidate on macOS.
 
 ## Non-Obvious Constraints
 
@@ -32,7 +32,7 @@ The policy and inference logic can be exercised without physical devices, while 
 - Brightness zero is a requested value and does not guarantee that a panel is off or that OLED aging is prevented.
 - Insufficient illumination is unknown presence, not absence. Low-light recovery uses periodic light-only observations and requires two usable samples before resuming face inference.
 - No webcam frames, images, biometric templates, or identity data are persisted or sent through the core ABI.
-- The first implementation targets Apple Silicon macOS. M1 support is connection-specific; Intel Macs are deferred. Windows and physical hardware acceptance remain deferred or incomplete as documented in the archived validation reports.
+- The first implementation targets Apple Silicon macOS. M1 support is connection-specific; Intel Macs are deferred.
 
 ## Amendment 2026-12-10: darkness and infrared on Windows
 

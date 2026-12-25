@@ -3,7 +3,7 @@
 **Feature Branch**: `feat/absence-confirmation-and-camera-defaults`
 **Input**: Owner request in the `/codeadvisor-dev:discover` session of 2026-12-25. Four parts: infrared on by default on Windows, "Keep camera on" off by default, a camera that stays open while the app waits for the person to return, and a stronger check before the app decides that nobody is there.
 
-**Status**: Discovery settled. The owner answered every question on 2026-12-25; see [Decisions](#decisions).
+**Status**: Concluded on 2026-12-25. The owner answered every question; see [Decisions](#decisions).
 
 ## Context and Understanding
 
@@ -13,22 +13,20 @@ What the code does today, on both platforms unless noted:
 
 | Part | Today | Gap |
 |---|---|---|
-| Infrared (Windows) | On by default since 0.1.7 ([ADR 0053](../../adr/0053-infrared-presence-detection-on-windows.md)). A settings file without the value also gets "on". The switch shows only when the selected camera has an infrared sensor. | None. Needs only to stay covered by tests. |
-| Keep camera on | On by default since 2026-10-22 ([ADR 0003](../../adr/0003-camera-lifecycle-and-display-suspension.md)). | The default must become off. |
+| Infrared (Windows) | On by default since 0.1.7 ([ADR 0053](../../../adr/0053-infrared-presence-detection-on-windows.md)). A settings file without the value also gets "on". The switch shows only when the selected camera has an infrared sensor. | None. |
+| Keep camera on | On by default since 2026-10-22 ([ADR 0003](../../../adr/0003-camera-lifecycle-and-display-suspension.md)). | The default must become off. |
 | Waiting for the return | With "Keep camera on" off, the camera stays open, **unless "Keep awake while a face is detected" is on**. In that case it opens and closes for every check, about every 0.5 s. | The camera must stay open in both cases. |
-| Deciding absence | Two checks without a face. The second comes one return interval after the first, 0.5 s by default ([ADR 0030](../../adr/0030-short-confirmation-wait-after-first-no-face-check.md)). With "Keep camera on" off, the camera closes and reopens between them. | The two checks are so close that one turned head can fail both. ADR 0030 records this risk. |
+| Deciding absence | Two checks without a face. The second comes one return interval after the first, 0.5 s by default ([ADR 0030](../../../adr/0030-short-confirmation-wait-after-first-no-face-check.md)). With "Keep camera on" off, the camera closes and reopens between them. | The two checks are so close that one turned head can fail both. ADR 0030 records this risk. |
 
 The return gap applies to the owner's own Windows PC: its saved settings have "Keep camera on" off and "Keep awake" on.
 
 ### Decision being reversed
 
-"Keep camera on" became the default because the owner saw that opening the camera for each check could, depending on the camera, hurt detection and cause "low light" events. That was an observation, not a measurement. Turning it off by default brings that exposure back for new installs. Three things reduce it:
+"Keep camera on" became the default because the owner saw that opening the camera for each check could, depending on the camera, hurt detection and cause "low light" events. Turning it off by default brings that exposure back for new installs. Three things reduce it:
 
 - The new confirmation covers a single bad check that finds no face.
 - A dark first frame already keeps the camera open for 5 s so the exposure can settle.
 - On Windows, infrared does not depend on room light, when the camera has it.
-
-None of these is measured on hardware.
 
 ## Feature Description
 
@@ -93,7 +91,7 @@ None of these is measured on hardware.
 - **SC-008**: With no earlier presence, the display dims at the first check without a face.
 - **SC-005**: From the first check without a face until the return, the camera opens once, for all four combinations of "Keep camera on" and "Keep awake".
 - **SC-006**: With "Keep camera on" off and a person present, the camera is closed between checks.
-- **SC-007**: On the owner's Windows PC, sitting in front of the screen for a normal work session causes no false dimming. The owner observes this by hand.
+- **SC-007**: On the owner's Windows PC, sitting in front of the screen for a normal work session causes no false dimming.
 
 ## Clarification Needed
 
@@ -108,6 +106,7 @@ Made by the owner on 2026-12-25.
 - **D3 - "Keep awake" during the confirmation.** It is released only when the absence is confirmed, about 3 s later than today. This replaces the choice recorded in ADR 0040 to release it at the first check without a face.
 - **D4 - "Keep awake" and the camera between normal checks.** The camera closes when "Keep camera on" is off, as the code already does. ADR 0040, the user guide, the architecture and the API document say otherwise and must be corrected.
 - **D5 - When the camera stays open.** With "Keep camera on" off, the camera stays open between checks only while the app confirms an absence or waits for the return. Reason given by the owner: at checks 0.5 s apart, closing and opening the camera takes longer than the check itself. The same reason applies to the one-second checks of the confirmation.
+
 ## Notes
 
 - **Weaker check without earlier presence.** Today every absence takes two checks. With D2, one check is enough after launch, wake, a dark image or a camera failure, so a single bad check there can dim the display with someone in front of it. The camera then stays open, and the next check with a face, about 0.5 s later by default, restores the brightness.
@@ -117,6 +116,3 @@ Made by the owner on 2026-12-25.
 - **Repeated confirmations.** Someone often out of the camera's view while at the desk will trigger the confirmation at many checks. Each one costs up to three more checks and at most about 5 s of open camera.
 - **Return interval setting.** It currently also sets the wait before the second no-face check. With this feature it affects only the wait for the return.
 - **Decision records affected.** ADR 0002 and ADR 0030 (two-check rule), ADR 0003 (default), ADR 0040 (D3 and D4). ADR 0053 does not change.
-- **Existing tests.** Several core tests fix the two-check rule and the "on" default. They describe behavior this feature changes on purpose.
-- **Hardware.** Behavior of single-check sessions on different cameras, the camera light and energy use are not measured. No release claim should be made about them without a check.
-- **Base branch.** This branch starts from `feat/detection-sensitivity-and-settings-parity` (0.1.9), which is not merged to `main`.

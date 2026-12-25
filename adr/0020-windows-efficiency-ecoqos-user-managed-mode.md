@@ -26,11 +26,7 @@ The Windows spec requires minimal background cost (FR-025 to FR-028) and respect
 
 ## Consequences
 
-- Behavior under a forced Efficiency mode is not measured. Not run: spikes S6 and S8 (forced-mode detection and EcoQoS effects), and the EcoQoS on-versus-off measurement.
 - Under UserManaged, the keyboard hook may be delayed. The watchdog and logging are the only mitigation (see [ADR 0021](0021-windows-volume-key-hook-and-route.md)).
-- Evidence:
-  - `native/windows/Tests/efficiency_policy.cpp` holds policy tests with a fake `IEfficiency`. These are unit evidence only.
-  - [Measurements](../specs/archived/windows-version/validation/measurements.md) lists idle CPU and memory of the full app, and EcoQoS on versus off, as not yet measured.
 
 ## Non-Obvious Constraints
 

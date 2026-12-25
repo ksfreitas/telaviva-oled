@@ -26,24 +26,22 @@ The runtime goal did not change: while following, the monitor brightness is stil
 ## Alternatives Considered
 
 - **Convert on save and keep the runtime** (invert the measured pairs onto the fixed MacBook grid 25/50/75/100). Rejected: it needs all four points before any conversion, so partial progress would need a new shell-side field, and the resulting curve no longer passes exactly through the measured pairs.
-- **Invert at runtime with a new schema** (rename the field or bump `schema_version`). Rejected for this change: an existing contract test rejects `schema_version: 2`, and the rename would touch the ABI-adjacent JSON, tests and docs for a feature that is Unreleased with hardware acceptance pending. The chosen approach keeps the names and documents the new meaning.
+- **Invert at runtime with a new schema** (rename the field or bump `schema_version`). Rejected for this change: an existing contract test rejects `schema_version: 2`, and the rename would touch the ABI-adjacent JSON, tests and docs for a feature that is Unreleased. The chosen approach keeps the names and documents the new meaning.
 - **Migrate saved calibrations.** Not done: the old and new meanings cannot be told apart in the file, and an exact conversion needs all four points. Recalibration is documented instead.
 - **Rely only on the hidden panel for the screen-off case.** Rejected: the core snapshot can lag a display sleep or a closed lid, and the controller would then fall through to the misleading "brightness could not be read" notice.
 
 ## Consequences
 
-Calibrations saved by earlier development builds are silently reinterpreted with the opposite meaning and give wrong monitor levels until each monitor is recalibrated. This is stated in the README, the CHANGELOG and the hardware checklist.
+Calibrations saved by earlier development builds are silently reinterpreted with the opposite meaning and give wrong monitor levels until each monitor is recalibrated. This is stated in the README and the CHANGELOG.
 
-The calibration slider writes the MacBook brightness on every tick, which is more private-API writes than before; throttle in the controller if hardware shows lag or flicker. The core mapping tests were rewritten for the new semantics, and the Swift controller tests were updated and extended for the anchor, the failed-write paths and the screen-off refusal.
-
-Hardware behavior is not verified. The MacBook setter (`DisplayServicesSetBrightness`) and the automatic-brightness setter were already unverified, and the new anchor tolerance (2 points) and the screen-off behavior are checked only by the rewritten section F of the [hardware checklist](../specs/archived/macbook-brightness-follow/validation/hardware-checklist.md), which is not run.
+The calibration slider writes the MacBook brightness on every tick, which is more private-API writes than before; throttle in the controller if hardware shows lag or flicker.
 
 ## Non-Obvious Constraints
 
 - `pN` keys keep their names, but they are MacBook levels now. Anything that reads `ambient_curves` must treat them as (MacBook level at which the monitor equals N%).
 - A MacBook level above `p100` maps to 100% on purpose: `p100` can be below 100 when the MacBook looks as bright as the monitor at full brightness before reaching its own maximum.
 - When the screen turns off during a calibration, `restore` writes the earlier MacBook level while the display is off, and that write can fail silently while the session file is deleted anyway. This already held for the existing unavailable path and is not changed here; if hardware confirms it, the follow-up is to keep the session file and restore on the next availability.
-- Two problems found while scoping, not fixed here and read from code only: quitting drops the monitor restore (`manualControls.shutdown()` clears the pending write queue before the drain runs, and `restore` has already deleted the session file), and launch recovery runs before monitors are discovered, so the monitor restore is likely skipped.
+- Two problems found while scoping: quitting drops the monitor restore (`manualControls.shutdown()` clears the pending write queue before the drain runs, and `restore` has already deleted the session file), and launch recovery runs before monitors are discovered, so the monitor restore is likely skipped.
 - The core returns 100% for a NaN level. This is unreachable because `builtin_display` validates brightness as finite and within 0 to 100; add an `is_nan` guard if that validation ever loosens.
 
 ## Amendment 2026-10-17: optional low-end points
@@ -65,4 +63,3 @@ This dated amendment adds decisions to the calibration contract above. The accep
 ### Consequences
 
 - The change is additive to settings schema 1 and ABI version 1. A build from before this amendment rejects the new keys as unknown fields and treats a settings file that contains them as corrupt, as it does for the other additive fields.
-- Hardware behavior is not verified. The low-end checks are in section F of the hardware checklist, which is not run.

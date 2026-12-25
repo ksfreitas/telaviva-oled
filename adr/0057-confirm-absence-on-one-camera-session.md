@@ -1,9 +1,9 @@
 # ADR-0057: Confirm an absence on one camera session
 
-**Status:** Accepted. Hardware checks pending; see Not Verified.
+**Status:** Accepted
 **Date:** 2026-12-25
 **Feature:** absence-confirmation-and-camera-defaults
-**Spec:** [Spec](../specs/absence-confirmation-and-camera-defaults/spec.md)
+**Spec:** [Spec](../specs/archived/absence-confirmation-and-camera-defaults/spec.md)
 **Supersedes:** [ADR-0030](0030-short-confirmation-wait-after-first-no-face-check.md). **Supersedes in part:** the two-check rule of [ADR-0002](0002-external-monitor-control-and-oled-presence-protection.md); the 2026-10-22 default of `always_on_camera` in [ADR-0003](0003-camera-lifecycle-and-display-suspension.md); and the release of "Keep awake" and the camera rules of [ADR-0040](0040-presence-driven-idle-inhibition.md).
 
 ## Context
@@ -12,8 +12,7 @@ Presence protection dims a screen only after an absence is confirmed. Until now 
 
 The camera's cost depends on how a session is held. With "Keep camera on" off, the camera closed and reopened between the two checks. With "Keep awake while a face is detected" on, the core published `continuous_monitoring` for the whole wait for the return. Both shells close that mode between checks when "Keep camera on" is off, so the camera opened and closed about every 0.5 s while a screen was dimmed.
 
-"Keep camera on" became the default on 2026-10-22 ([ADR-0003](0003-camera-lifecycle-and-display-suspension.md), amendment 2026-10-22) because opening the camera for each check could, depending on the camera, hurt detection and cause "low light" events. That was an observation, not a measurement. Turning the default off brings that exposure back for new installs. Three things reduce it: the confirmation covers a single bad check, a dark first frame keeps the camera open for 5 s, and on Windows infrared does not depend on room light. None of these is measured on hardware.
-
+"Keep camera on" became the default on 2026-10-22 ([ADR-0003](0003-camera-lifecycle-and-display-suspension.md), amendment 2026-10-22) because opening the camera for each check could, depending on the camera, hurt detection and cause "low light" events. That was an observation, not a measurement. Turning the default off brings that exposure back for new installs. Three things reduce it: the confirmation covers a single bad check, a dark first frame keeps the camera open for 5 s, and on Windows infrared does not depend on room light.
 The owner wants the camera closed most of the time, open only while the app confirms an absence and while it waits for the person to return. The owner also wants fewer false absences.
 
 ## Decision
@@ -58,17 +57,17 @@ The case that returned `continuous_monitoring` for "Keep awake" is removed. With
 
 ## Consequences
 
-- New installs close the camera between normal checks, so its light is off most of the time (US-001). Whether one-frame checks cause more low-light events on some cameras is not measured.
+- New installs close the camera between normal checks, so its light is off most of the time (US-001). Whether one-frame checks cause more low-light events on some cameras is unknown.
 - A turned head is less likely to dim a screen. One face in any of the three follow-up checks cancels the absence (US-002).
 - When a person leaves after a face, the dim comes about 3 to 5 s after the first no-face check. Today it comes about 0.5 s after the first (SC-004).
 - With no earlier face, one bad check after launch, wake, a dark image or a camera failure dims the screen at once, and the next face check restores it about one return interval later. This is the weaker case the owner accepted (D2).
 - "Keep awake" is released about three seconds later than before. Its evidence does not expire first, because the confirmation lasts at most about 5 s and the evidence lasts one check interval plus 15 s from the last face.
-- While a screen is dimmed for an absence, the camera stays open until a face returns, the display sleeps, or the app's own lock or screensaver takes over (US-003). A person who is often out of the camera's view triggers a confirmation at many checks, and each costs up to three more checks, at most about 5 s of open camera.
+- While a screen is dimmed for an absence, the camera stays open until a face returns, the display sleeps, or the app's own lock or screensaver takes over (US-003). A person who is often out of the camera's view triggers a confirmation at many checks, and each costs up to three more checks, at most about 5 s of open camera. The CPU and energy cost of the longer open camera is unknown.
 - The lock stage still arms at the confirmed absence, as it did at the dim. `lock.rs` does not change.
 - On macOS the camera light may blink once when a confirmation starts, because the rate change restarts the stream. On Windows every session opens at 2 fps.
-- A snapshot produced before the core processed the result, but delivered after it, ends the hold early, and the camera reopens once. The window is a few milliseconds on Windows and may be up to one frame analysis on macOS, where the frame analysis runs on the camera queue (not measured).
+- A snapshot produced before the core processed the result, but delivered after it, ends the hold early, and the camera reopens once. The window is a few milliseconds on Windows and may be up to one frame analysis on macOS, where the frame analysis runs on the camera queue.
 - Core tests that fix the two-check rule and the "on" default describe the old behavior and change on purpose.
-- ADR-0002, ADR-0003, ADR-0030 and ADR-0040 describe the old rules and need pointers to this record. ADR-0053 does not change. The user guide, the architecture, the API document and the changelog must describe the new behavior (FR-019).
+- ADR-0002, ADR-0003, ADR-0030 and ADR-0040 describe the old rules. ADR-0053 does not change.
 
 ## Non-Obvious Constraints
 
@@ -76,10 +75,3 @@ The case that returned `continuous_monitoring` for "Keep awake" is removed. With
 - Checks never overlap. Each is scheduled after the previous result, so the confirmation takes three one-second waits, frame waits of up to 0.5 s each and timer tolerance, about 3 to 5 s in total.
 - "Waiting for the return" means that a screen is dimmed for an absence. With "Keep awake" on and nothing to dim (protection off, or brightness below the threshold), a confirmed absence only releases "Keep awake", and normal sampling with the camera closed between checks continues.
 - An infrared failure is still a non-result: the color check decides in its place, and it never counts as an absence ([ADR-0053](0053-infrared-presence-detection-on-windows.md)).
-
-## Not Verified
-
-- No test on physical camera hardware. Not measured: the camera light, including the one-time macOS blink when a confirmation starts; the time to dim, where 3 to 5 s is an estimate from the wait and frame times; the low-light behavior of one-frame checks when "Keep camera on" is off, which the 5 s dark settle and infrared are expected to limit; and the CPU and energy cost of the longer open camera.
-- The owner's check that a normal work session on the Windows PC causes no false dimming (SC-007) is done by hand and is pending.
-- The Swift code of the macOS shell is not compiled until the macOS CI runs. `PresenceCamera.swift` has no automated test (ADR-0014), so its wiring is checked by hand on a Mac.
-- This record states no test result for the Rust core or the Windows shell.

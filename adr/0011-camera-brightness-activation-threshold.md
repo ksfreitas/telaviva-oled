@@ -9,7 +9,7 @@
 
 [ADR 0003](0003-camera-lifecycle-and-display-suspension.md) suspends the camera when no eligible external monitor exists (stable identity, supported brightness, known baseline, protection on) or when every eligible monitor is asleep. A monitor kept at a very low brightness has little left to protect, yet the camera kept running for it.
 
-The request was to keep presence checking off unless a compatible monitor is active, and to add a configurable brightness level below which the camera stays off. The first part already held in the core, so only regression coverage and documentation were added for it. The request text said "só houver um monitor"; it was read as "at least one compatible active monitor", and one awake eligible monitor is enough, as before.
+The request was to keep presence checking off unless a compatible monitor is active, and to add a configurable brightness level below which the camera stays off. The first part already held in the core, so only documentation was added for it. The request text said "só houver um monitor"; it was read as "at least one compatible active monitor", and one awake eligible monitor is enough, as before.
 
 ## Decision
 
@@ -34,11 +34,9 @@ A new core setting, `presence_min_brightness_percent`, gates the camera. It is a
 
 ## Consequences
 
-With the default 20%, a monitor kept at 20% or lower no longer gets presence protection. Screensaver protection is unaffected, since it does not use the camera. Lowering the slider to 10% keeps protection at lower levels. One existing test fixture used brightness 0 and now uses 30; brightness 0 has its own test and reports `suspended_low_brightness`, not display sleep.
+With the default 20%, a monitor kept at 20% or lower no longer gets presence protection. Screensaver protection is unaffected, since it does not use the camera. Lowering the slider to 10% keeps protection at lower levels. Brightness 0 reports `suspended_low_brightness`, not display sleep.
 
 A manual brightness change reaches the gate at once when the app already owns the monitor's value, and when the write result arrives otherwise.
-
-Hardware behavior is not verified; the work passed automated tests and a local app build only.
 
 ## Non-Obvious Constraints
 

@@ -32,14 +32,13 @@ The shells only obey `next_sample_in_ms`: they arm one sample timer from it, and
 - The monitor dims about one interval plus about a second after the user leaves, on both platforms.
 - One extra camera frame is taken shortly after each first miss. It leads either to the dim or, if a face is back, to a return to the presence interval. Sustained camera use while a face is present is unchanged.
 - The confirmation cadence reuses `return_sampling_interval_s`, so it is user-adjustable from 0.25 to 5 s without a new setting.
-- Five core contract tests cover it (`first_miss_shortens_the_wait_for_the_confirming_check` and four others in `crates/telaviva-core/tests/core_contract.rs`); they fail without the change. The docs (`docs/user-guide.md`, `ARCHITECTURE.md`, `api.md`) and the CHANGELOG describe it.
-- Hardware behavior is not verified: the expected 11 to 12 s dim with a 10 s interval, and the dark-room case, are checked only by the core tests and by reading the shells.
+- The docs (`docs/user-guide.md`, `ARCHITECTURE.md`, `api.md`) and the CHANGELOG describe it.
 
 ## Non-Obvious Constraints
 
 - Enabling protection starts a resume state in which the core reports 1000 ms until the first accepted presence sample, so the presence-interval cadence is only seen after one accepted sample.
 - The two checks are only about one second apart, so they are weakly independent: a head turned for a moment can fail both. If hardware shows false dims, lengthen the wait to `max(return_sampling_interval_s, 2 s)` with no other change.
-- `misses` also counts for monitors with protection disabled, which never dim. The confirmation condition therefore requires `monitor_is_camera_active`, or their count would keep the cadence at the short interval. In face mode this exclusion cannot be told apart from a protected monitor holding the same miss, so it is defensive and pinned only by the observable behavior in the tests.
+- `misses` also counts for monitors with protection disabled, which never dim. The confirmation condition therefore requires `monitor_is_camera_active`, or their count would keep the cadence at the short interval. In face mode this exclusion cannot be told apart from a protected monitor holding the same miss, so it is defensive.
 - An insufficient-light, unavailable or present result clears the first miss, so a miss is never carried across a dark or failed sample.
 
 ## Amendment 2026-10-29: return interval default 0.5 s

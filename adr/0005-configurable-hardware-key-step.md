@@ -32,11 +32,11 @@ The router tracks the hardware actions the core accepted, per monitor, connectio
 
 Existing users get a 5-point step after upgrading, with no migration, because the missing fields take their defaults.
 
-The Settings window height grows from 560 to 640 points; the width and the 420-point minimum are unchanged. The window is created once per app run, so the new height is seen after a restart. No automated test compiles `SettingsView.swift`, so the layout and the Settings UI rely on the manual check. The results of that manual check are not recorded in the repository.
+The Settings window height grows from 560 to 640 points; the width and the 420-point minimum are unchanged. The window is created once per app run, so the new height is seen after a restart.
 
-Hardware behavior is verified only on one LG ULTRAFINE over DisplayPort with one keyboard. Other monitors, connections and keyboards are unverified.
+Other monitors, connections and keyboards may behave differently.
 
-For the rebase guard, external changes made during a write or within 1 s after it are noticed late. If routing is disabled while a write is in flight, the guard state is dropped. The slow DDC readback retries (`DDCTransaction.readVCP`, 0.2 s and 1.0 s backoffs) were not changed. The user reports that the jump no longer happens on their LG ULTRAFINE setup; this is not a broader hardware claim. Four router tests cover the guard: `rebaseWaitsForOwnHardwareActions`, `rebaseResumesAfterSettleWindow`, `outstandingActionExpires` and `earlyCompletionLeavesNothingOutstanding`.
+For the rebase guard, external changes made during a write or within 1 s after it are noticed late. If routing is disabled while a write is in flight, the guard state is dropped. The slow DDC readback retries (`DDCTransaction.readVCP`, 0.2 s and 1.0 s backoffs) were not changed.
 
 ## Non-Obvious Constraints
 

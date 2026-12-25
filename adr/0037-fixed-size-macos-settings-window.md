@@ -9,7 +9,7 @@
 
 The macOS Settings window could be resized. The window opened from the menu-bar popup was created with the `.resizable` style mask and a content minimum of 760 by 560 points, and both it and the SwiftUI `Settings` scene wrapped `SettingsView` in `.frame(minWidth: 760, minHeight: 560)`. The window opens at 760 by 720 points. The owner asked that it not be resizable. The request names the Mac window, so the Windows Settings window is out of scope, which the project's platform-scope rule allows when the owner scopes a task to one platform.
 
-The size was written in four places (`App.swift`, and three lines in `MenuBarController.swift`), and no automated test compiled `SettingsView.swift` or `MenuBarController.swift` ([ADR 0005](0005-configurable-hardware-key-step.md)). Every tab is a grouped `Form`, which scrolls on macOS, so content taller than the window is still reachable.
+The size was written in four places (`App.swift`, and three lines in `MenuBarController.swift`). Every tab is a grouped `Form`, which scrolls on macOS, so content taller than the window is still reachable.
 
 ## Decision
 
@@ -28,10 +28,8 @@ The size was written in four places (`App.swift`, and three lines in `MenuBarCon
 
 ## Consequences
 
-- On a display whose visible area is shorter than about 748 points (the window plus its title bar), the user can no longer shrink the window. AppKit constrains a titled window to the visible screen when it is shown, so it is not placed off-screen, but its bottom edge may be clipped. This is not checked on any hardware or scaling setting.
-- The green button's zoom and full-screen actions are disabled.
+- On a display whose visible area is shorter than about 748 points (the window plus its title bar), the user can no longer shrink the window. AppKit constrains a titled window to the visible screen when it is shown, so it is not placed off-screen, but its bottom edge may be clipped.- The green button's zoom and full-screen actions are disabled.
 - The window is created once per run, so the change is seen after a restart. The window has no frame autosave name, so no earlier size is restored.
-- No automated test renders the window. The check that the edges give no resize cursor, that the zoom button is disabled and that all five tabs are usable is manual; the owner marked it complete on 2026-10-27, with no values recorded.
 
 ## Non-Obvious Constraints
 

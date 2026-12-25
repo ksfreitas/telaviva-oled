@@ -22,16 +22,12 @@ The Windows spec rejects MSIX (Q6). Inno Setup is not OSI-licensed and requests 
 - **Inno Setup.** Not OSI-licensed; requests a commercial license.
 - **WiX v6.** Charges a maintenance fee for revenue use.
 - **MSIX.** Rejected by Q6.
-- **Framework-dependent build with the runtime installer chained.** Redistribution terms not confirmed (see [ADR 0025](0025-windows-app-sdk-license-versus-open-source-rule.md)).
+- **Framework-dependent build with the runtime installer chained.** Its redistribution terms are the license question in [ADR 0025](0025-windows-app-sdk-license-versus-open-source-rule.md).
 
 ## Consequences
 
 - The download is larger than a framework-dependent build.
 - Users run the installer or extract the zip manually.
-- The size figure must be re-measured after the unused-component step.
-- Evidence:
-  - [Foundation validation](../specs/archived/windows-version/validation/foundation.md): assembly run of 303 files and 116.7 MB, before the unused-component step. The ONNX Runtime was not yet fetched.
-  - Not run: clean-profile install (I2), launch at login on a real sign-in (I1), and SmartScreen (I3).
 
 ## Non-Obvious Constraints
 

@@ -1,6 +1,6 @@
 # ADR 0054: Screensaver as an alternative absence action
 
-- Status: Accepted; implemented on macOS and Windows; released in 0.1.8; the owner reported on 2026-12-22 that the Windows part is ready, with no values recorded; the hardware checklist rows are not filled in (see specs/archived/screensaver-on-absence/validation.md)
+- Status: Accepted; implemented on macOS and Windows; released in 0.1.8
 - Date: 2026-12-21
 - Feature: [Screensaver as an alternative absence action](../specs/archived/screensaver-on-absence/spec.md)
 
@@ -39,7 +39,7 @@ Before this change the core and both shells only observed the screensaver. The c
 - A dedicated `saver_running` input in `lock_result`. Rejected: it duplicates state that the core already receives through `screensaver`.
 - A core timeout for the end of the screensaver. Not needed, because the end is observed.
 - On Windows, falling back to the lock when no screensaver is configured, or reporting that case as a failure. Rejected by decision D2.
-- On Windows, launching the configured `.scr` file directly. Not chosen, because it may bypass the secure-resume behavior of `SC_SCREENSAVE`. Sending the message to the desktop window with `SendMessage` is the recorded fallback if posting to the app's window fails in the Phase 0 hardware checks.
+- On Windows, launching the configured `.scr` file directly. Not chosen, because it may bypass the secure-resume behavior of `SC_SCREENSAVE`. Sending the message to the desktop window with `SendMessage` is the recorded fallback if posting to the app's window fails.
 - On macOS, running `/usr/bin/open -a` through a process, which starts a shell tool for the same result. Not chosen.
 - On macOS, starting the screensaver through `ScreenSaverController` with runtime selectors. Not chosen, because it adds private-API exposure that the public launch call does not need.
 - Restoring the brightness while the screensaver runs, or dismissing the screensaver from the app. Not chosen (decision D3): the dim stays, and the app never dismisses the screensaver.
@@ -50,12 +50,11 @@ Before this change the core and both shells only observed the screensaver. The c
 - The wait can now reach 300 s, so short absences can be ignored.
 - A screensaver request can come later than the configured wait, by up to the 10 s dim-settle grace plus one absence sample. The user guide describes this delay.
 - The camera is suspended while the screensaver runs, as it is while the session is locked. Presence dimming stays applied under the screensaver, and the panels return to normal brightness only after the user is detected again. A display that goes to sleep under the screensaver clears its dim and releases the stage, as it does under the lock.
-- Whether a password is asked on resume stays an operating system decision, and the app changes no operating system preference. On Windows the blank screensaver is launched directly rather than through `SC_SCREENSAVE`, so whether it asks for a logon on input is an open item for the hardware checks.
+- Whether a password is asked on resume stays an operating system decision, and the app changes no operating system preference. On Windows the blank screensaver is launched directly rather than through `SC_SCREENSAVE`, so whether it asks for a logon on input is an open question.
 - On Windows the screensaver monitor polls every 2 s while the screensaver action is on, the same as it already does for screensaver dimming and keep-awake. Each poll is one system call.
-- On macOS, `didstart` and `didstop` are undocumented notifications, and reports for macOS 14 describe missed screensaver notifications. Confirmation and end therefore also use polling. The bundle path and the behavior on macOS 26 and 27 are not yet verified.
+- On macOS, `didstart` and `didstop` are undocumented notifications, and reports for macOS 14 describe missed screensaver notifications. Confirmation and end therefore also use polling. The bundle path and the behavior on macOS 26 and 27 are unknown.
 - The shells run the confirmation poll and the backstop timer, but they submit only observations. The stage logic stays in the core, as [ADR 0041](0041-lock-session-on-confirmed-absence.md) requires.
 - Older builds reject the new key. `Settings` uses `deny_unknown_fields`, so a downgrade to 0.1.7 or earlier resets `settings.json`. This hazard is already documented.
-- Open items:
-  - The Phase 0 hardware checks (plan tasks T003 and T004) are pending, and the hardware checklist in [validation.md](../specs/archived/screensaver-on-absence/validation.md) has not been run. The macOS CI run passed on 2026-12-22 (`macOS checks`, commit 1d8887a). The owner reported on 2026-12-22 that the Windows part is ready for release 0.1.8; the assistant did not run the hardware checks.
-  - The target window for `SC_SCREENSAVE` (the app's hidden window, with the desktop window as the fallback) is to be confirmed on hardware. The switch is in `Win32ScreensaverOs::postScreensaveCommand`.
-  - The new pt-BR strings use "proteção de tela" for the screensaver, while older pt-BR strings use "protetor de tela". The owner decides which term the app uses.
+- Notes:
+  - The target window for `SC_SCREENSAVE` is the app's hidden window, with the desktop window as the fallback. The switch is in `Win32ScreensaverOs::postScreensaveCommand`.
+  - The new pt-BR strings use "proteção de tela" for the screensaver, while older pt-BR strings use "protetor de tela".

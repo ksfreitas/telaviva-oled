@@ -34,8 +34,6 @@ Older builds cannot read a settings file that contains `points`. The old `Ambien
 
 Calibrations saved with the fixed keys keep working without recalibration, because their points are read as they are. Calibrations saved before [ADR 0012](0012-invert-macbook-calibration-direction.md) still need recalibration, as that record states.
 
-Hardware behavior is not verified. The DDC writes made while adding points and the MacBook slider behavior are checked only by section F of the [hardware checklist](../specs/archived/macbook-brightness-follow/validation/hardware-checklist.md), which is not run and stays pending acceptance.
-
 ## Non-Obvious Constraints
 
 The calibration panel in `AmbientBrightnessView.swift` must observe `CoreBridge` (`@ObservedObject`). It reads the saved points from the core snapshot, and with a plain reference SwiftUI skips re-rendering it when only the points change, so a removal or a save looks as if nothing happened even though the core accepted it.

@@ -11,7 +11,7 @@
 
 ## Decision
 
-- **Each native shell owns its UI strings.** On macOS, `native/macos/TelaViva/Localization.swift` is the catalog. The Windows shell will use its own resource files when it is built.
+- **Each native shell owns its UI strings.** On macOS, `native/macos/TelaViva/Localization.swift` is the catalog.
 - **The core keeps the `locale` setting and returns status codes.** The `locale` setting (`auto`, `en-US` or `pt-BR`, default `auto`) stays in the core's settings, and shells read it to choose their catalog. The core returns status codes for the shell to map to text, not display text.
 - **The snapshot no longer carries `messages`.** The `messages` key is removed from the snapshot, and the `locales/*.ftl` catalogs are deleted.
 - **Partial supersession of ADR 0001.** This record partially supersedes the statement in [ADR 0001](0001-native-shell-and-rust-core.md) that static locale catalogs cover current messages. ADR 0001 remains as history, and the rest of it is unchanged.
@@ -25,9 +25,9 @@
 ## Consequences
 
 - macOS strings are edited in one place, `Localization.swift`. The core no longer parses FTL text, and the per-snapshot parse described in the snapshot publish amplification spec is removed with the catalog, so that spec's caching step no longer applies.
-- The core test that compared the two catalogs' keys is removed. Translation parity between `en-US` and `pt-BR` is now the shells' responsibility, and no core test checks it.
+- Translation parity between `en-US` and `pt-BR` is now the shells' responsibility.
 - The full Fluent formatter that ADR 0001 defers has no consumer in the core, because the core no longer holds any text to format.
-- Each shell translates its own strings, so the Windows shell will need its own `pt-BR` resources.
+- Each shell translates its own strings.
 
 ## Non-Obvious Constraints
 

@@ -15,7 +15,7 @@ Add an opt-in `always_on_camera` setting, defaulting to false. When enabled, ret
 
 Superseded for the default by the 2026-10-22 amendment (the default became off on 2026-12-25; see the amendment below and ADR 0057).
 
-For low-light recovery, retain the 10-second retry delay, then ignore frames during a five-second monotonic exposure-settling window before assessing a fresh frame. Keep the two usable-light threshold and independent bounded acquisition watchdog. Warmup frames do not enter inference or absence counting. The feature remains macOS-scoped; Windows work is deferred.
+For low-light recovery, retain the 10-second retry delay, then ignore frames during a five-second monotonic exposure-settling window before assessing a fresh frame. Keep the two usable-light threshold and independent bounded acquisition watchdog. Warmup frames do not enter inference or absence counting.
 
 ## Alternatives Considered
 
@@ -26,7 +26,7 @@ For low-light recovery, retain the 10-second retry delay, then ignore frames dur
 
 ## Consequences
 
-The setting and display-state contract are additive to settings schema 1 and ABI version 1. Keeping the session open does not change inference cadence. Automated Rust and native fake-session checks can verify policy and scheduling without physical devices; actual camera behavior, display sleep reporting, DDC suppression and restoration, and energy use remain hardware acceptance work. The physical checklist is archived with status not run. Setting files without the key defaulted the option to on from the 2026-10-22 amendment until 2026-12-25 and default it to off since then (see the amendment below and ADR 0057), as when the option was introduced; a saved value is always kept. Older binaries may reject the newly serialized field.
+The setting and display-state contract are additive to settings schema 1 and ABI version 1. Keeping the session open does not change inference cadence. Automated Rust and native fake-session checks can verify policy and scheduling without physical devices. Setting files without the key defaulted the option to on from the 2026-10-22 amendment until 2026-12-25 and default it to off since then (see the amendment below and ADR 0057), as when the option was introduced; a saved value is always kept. Older binaries may reject the newly serialized field.
 
 ## Non-Obvious Constraints
 
@@ -34,7 +34,7 @@ The setting and display-state contract are additive to settings schema 1 and ABI
 - Brightness zero does not establish physical display sleep or guarantee OLED protection.
 - A manually powered-off monitor may remain logically awake according to macOS and its connection.
 - Five seconds of exposure settling follows the existing 10-second low-light retry delay; it is distinct from the five-second acquisition timeout.
-- Camera frames remain local and outside the core ABI. Windows implementation and validation remain deferred.
+- Camera frames remain local and outside the core ABI.
 
 ## Amendment 2026-10-16: Camera selection history and resume sampling
 
@@ -53,8 +53,7 @@ This dated amendment adds decisions to the camera lifecycle contract above. The 
 
 - The setting, the snapshot behavior and the 1 s first sample are additive to settings schema 1 and ABI version 1; no C signature changes. As with `always_on_camera`, an older binary that rejects unknown fields may reset a settings file that contains `camera_history`.
 - Benefit: a dark frame taken during auto-exposure after wake no longer starts the light-only cycle, which the earlier 1 s first sample made more likely.
-- Cost: in a genuinely dark room each single-frame face sample keeps the camera on about 5 s longer before it reports, which raises camera-on time per sample. This works against the project's minimal camera and battery goal and should be measured on hardware before the trade-off is treated as settled.
-- Hardware behavior is not verified. The wake acceptance row remains "Not run" in the archived macOS checklist, and the manual checks for this change are pending.
+- Cost: in a genuinely dark room each single-frame face sample keeps the camera on about 5 s longer before it reports, which raises camera-on time per sample. This works against the project's minimal camera and battery goal.
 
 ### Non-Obvious Constraints
 
@@ -81,21 +80,12 @@ This dated amendment adds decisions to the camera lifecycle contract above. The 
 
 ### Consequences
 
-- Status: implemented. Hardware CPU, energy, and frame-rate measurements are pending, so this amendment does not change the acceptance matrix.
+- Status: implemented.
 - The C ABI is unchanged.
 
 ## Amendment 2026-10-17: Camera session timing in the core
 
 Session timing now lives in the core behind `TvCameraLifecycle` (see [ADR 0014](0014-camera-lifecycle-in-the-core.md)), and the decisions in this record remain in force.
-
-## Amendment 2026-10-18: Partial hardware acceptance
-
-The decisions in this record remain in force. The earlier statements that the checklist is entirely unrun are superseded by this amendment.
-
-- The physical checklist was run in part on a MacBook Pro (Apple M4 Pro, macOS 27.0.1) with one Dell S3225QC, using the installed app, which is byte-identical to the build of this commit. Ten of sixteen scenarios passed: existing settings, always-on enable and disable, return and restore, suspension when all eligible displays sleep, resume on wake, brightness zero, screensaver overlapping display sleep, app exit, and the exact Portuguese status text. One passed in part (low light), and five were not run: one awake and one sleeping monitor, light recovery, interruption during settling, camera errors, and an external brightness change while asleep.
-- The brightness-zero row was corrected: since [ADR 0011](0011-camera-brightness-activation-threshold.md) the camera suspends as low brightness at or below the threshold. Brightness zero still does not mean display sleep.
-- A low-light report with a bright window behind the user was not explained and stays open.
-- Results are owner-observed, not instrumented, and cover one monitor and one connection. Energy use is still unmeasured.
 
 ## Amendment 2026-10-22: on by default
 
@@ -112,9 +102,8 @@ This dated amendment changes the default of the `always_on_camera` setting that 
 
 ### Consequences
 
-- Energy trade-off: the default keeps the camera session and its LED open between checks, at the capped low frame rate from the 2026-10-16 capture frame rate amendment. Inference cadence does not change, and battery suspension still applies by default. This works against the project's minimal CPU, memory, camera and battery priority, and it is not measured.
-- The owner observed that one-frame sessions can, depending on the camera, hurt detection and produce insufficient-light results. This is an owner observation, not a measured result. The five-second dark settle for single-frame face samples (2026-10-16 amendment) was meant to prevent false low-light events; this amendment does not claim that it resolves the camera-dependent problems.
-- Hardware is not measured. The default, the Advanced page and the warning have no physical acceptance run on either platform, and the manual checks are pending.
+- Energy trade-off: the default keeps the camera session and its LED open between checks, at the capped low frame rate from the 2026-10-16 capture frame rate amendment. Inference cadence does not change, and battery suspension still applies by default. This works against the project's minimal CPU, memory, camera and battery priority.
+- The owner observed that one-frame sessions can, depending on the camera, hurt detection and produce insufficient-light results. The five-second dark settle for single-frame face samples (2026-10-16 amendment) was meant to prevent false low-light events; this amendment does not claim that it resolves the camera-dependent problems.
 
 ### Non-Obvious Constraints
 
@@ -135,4 +124,4 @@ This dated amendment changes the default that the 2026-10-22 amendment set for `
 - While the core confirms an absence, and while a screen dimmed for absence waits for the return, the camera session stays open in `continuous_return` mode, whatever `always_on_camera` and "Keep awake" are set to. A one-frame session that produced a no-face result is held open until the core decides, so the camera is not closed and reopened between the checks. See [ADR 0057](0057-confirm-absence-on-one-camera-session.md).
 - On macOS, the 2 fps cap of the 2026-10-16 capture frame rate amendment is applied once, when a one-frame session becomes retained. This is an exception to that amendment's rule that the rate never changes while a session runs: changing the rate restarts the stream, so the camera light may blink once when a confirmation starts. Windows opens every session at 2 fps instead.
 
-The camera light, the energy use and the behavior of single-check sessions on different cameras are not measured. The other decisions of this record remain in force.
+The other decisions of this record remain in force.

@@ -25,12 +25,8 @@ Linking two Rust staticlibs into one MSVC binary commonly collides on duplicated
 
 - The build ships two copies of the standard library and two DLLs.
 - Every export change must pass `tools/windows/check-dll-exports.ps1` against the headers.
-- The DLL boundary keeps the Rust and shell CRTs separate. Spike S1 checked exports only and does not test behavior under the shell's hybrid CRT.
-- Evidence:
-  - [Spike S1](../specs/archived/windows-version/validation/spike-s1-exports.md): `telaviva_core.dll` 10 of 10 exports and `telaviva_inference.dll` 7 of 7 match the headers, with 0 mismatches.
-  - [Foundation validation](../specs/archived/windows-version/validation/foundation.md): the DLL export check and the core snapshot round trip.
+- The DLL boundary keeps the Rust and shell CRTs separate.
 
 ## Non-Obvious Constraints
 
-- Behavior under the shell's hybrid CRT is untested. Treat any CRT-related failure as open until it is validated.
 - Related: [ADR 0001](0001-native-shell-and-rust-core.md) defines the core and inference split that this record implements on Windows.

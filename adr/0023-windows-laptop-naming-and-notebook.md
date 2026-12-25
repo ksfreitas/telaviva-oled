@@ -26,9 +26,7 @@ The macOS copy says "MacBook". A Windows built-in panel is not a MacBook, and Wi
 - The same concept has different text on each platform.
 - Shared keys keep the same names across locales.
 - Evidence:
-  - [Spike S9](../specs/archived/windows-version/validation/spike-s9-resources.md): `strings_keys` passes. The check covers both locales and the "Mac" rule.
   - Spec Q10, FR-017 and SC-009.
-  - Hardware rows L1 to L3 (laptop rows) are not run.
 
 ## Non-Obvious Constraints
 

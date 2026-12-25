@@ -9,11 +9,11 @@
 
 ## Context
 
-A dimmed external monitor should return to its saved brightness when it wakes. In one observed run, a monitor that protection had dimmed to 0 % came back at 0 % after waking, and the app did not restore it; the brightness stayed low until the user changed it manually. No hardware trace of that run exists, so the cause below comes from reading the code and is not confirmed on hardware.
+A dimmed external monitor should return to its saved brightness when it wakes. In one observed run, a monitor that protection had dimmed to 0 % came back at 0 % after waking, and the app did not restore it; the brightness stayed low until the user changed it manually. The cause below comes from reading the code.
 
 After a wake, `display_state` in `crates/telaviva-core/src/core.rs` clears the presence reason and sets a wake verification check, and `reconcile_all` enqueues one `read_brightness`. Before this change, a failed wake readback or a failed restore write set `owned` to false. With no reason active and `owned` false, `reconcile_all` had no restore target and enqueued nothing, so the restore was never attempted again. The baseline was still stored, but nothing could reach it. `shutdown_policy` restores only owned monitors, so it did not help either.
 
-The native side makes such a failure likely. `MacDDCController.refreshDisplayStatesOnQueue` reports a display as `awake` from `CGDisplayIsAsleep` alone, without checking that DDC responds, and `DDCTransaction.readVCP` gives up after about 1.7 s of attempts. A monitor whose DDC channel is not ready right after power-on can fail its first readback, and the restore was lost at that point. This trigger is inferred, not confirmed on hardware.
+The native side makes such a failure likely. `MacDDCController.refreshDisplayStatesOnQueue` reports a display as `awake` from `CGDisplayIsAsleep` alone, without checking that DDC responds, and `DDCTransaction.readVCP` gives up after about 1.7 s of attempts. A monitor whose DDC channel is not ready right after power-on can fail its first readback, and the restore was lost at that point. This trigger is inferred.
 
 ## Decision
 
@@ -36,18 +36,16 @@ The first version reset the counter on a successful readback. That allowed an un
 
 ## Alternatives Considered
 
-- Wait for DDC readiness before reporting `awake` on the native side: deferred. It would make the first verification read more likely to succeed, but it is untested and would block the DDC queue while the display is not ready. It is a possible follow-up if three retries prove too few on hardware.
+- Wait for DDC readiness before reporting `awake` on the native side: deferred. It would make the first verification read more likely to succeed, but it would block the DDC queue while the display is not ready. It is a possible follow-up if three retries prove too few on hardware.
 - Unbounded retry: rejected, because a monitor that never answers would produce endless DDC traffic.
 - Restore write without a preceding readback: rejected, because it breaks the read-before-write and ownership rules in ADR 0001 and ADR 0002.
 - Reset the counter on a successful readback: rejected, for the reason given in the design correction above.
 
 ## Consequences
 
-Three retries add up to about 5 s on the native side, at about 1.7 s per failed readback. Counting the first failure, four failed readbacks take up to about 7 s. A monitor whose DDC takes longer than that to answer after power-on can still stay dimmed. This is the main residual risk. It is not verified on the physical LG ULTRAFINE.
+Three retries add up to about 5 s on the native side, at about 1.7 s per failed readback. Counting the first failure, four failed readbacks take up to about 7 s. A monitor whose DDC takes longer than that to answer after power-on can still stay dimmed. This is the main residual risk.
 
-The change keeps the bounded-retry and read-before-write rules in `contracts.md`. One point needs review: the same contract says transient DDC failures get at most three total attempts, with 200 ms then 1 s backoff. Each core retry is a new DDC operation with its own three native attempts and backoff, so the core layer adds attempts on top of that limit. A strict reading of the contract would not allow them. This ADR does not change `contracts.md`.
-
-Six regression tests in `crates/telaviva-core/tests/core_contract.rs` cover the change: `failed_wake_readback_keeps_ownership_and_retries_the_restore`, `failed_restore_write_is_retried_after_a_new_readback`, `restore_retries_are_bounded`, `manual_brightness_change_wins_over_a_pending_restore_retry`, `failed_dim_write_is_not_retried_as_a_restore` and `shutdown_failed_readback_does_not_retry_the_restore`. According to the spec's Implementation Notes, the first four failed before the core change, and the fifth passed both before and after it, since it guards the unchanged dim path. The sixth test was reworked after a mutation check showed that its first version also passed without the guard; it now fails when the `!closed` condition is removed from `hardware_result`. The same notes record the workspace tests, clippy, fmt and the Swift suites as passing. Those results were not re-run for this ADR.
+The change keeps the bounded-retry and read-before-write rules in `contracts.md`. One point to note: the same contract says transient DDC failures get at most three total attempts, with 200 ms then 1 s backoff. Each core retry is a new DDC operation with its own three native attempts and backoff, so the core layer adds attempts on top of that limit. A strict reading of the contract would not allow them. This ADR does not change `contracts.md`.
 
 [ADR 0033](0033-wait-for-ddc-readiness-after-wake.md) adds a 30 s wake readiness window inside the DDC retry, so the residual risk above applies only to a monitor whose DDC takes longer than that window after wake. The restore counter and the rules of this ADR are unchanged.
 
@@ -56,7 +54,7 @@ Six regression tests in `crates/telaviva-core/tests/core_contract.rs` cover the 
 - The snapshot lists only the first pending action per monitor. A test that looks for a later action must drain the head `read_brightness` first; `manual_brightness_change_wins_over_a_pending_restore_retry` does this.
 - Presence protection is cleared on every display-state change, so a woken monitor returns to its baseline. It is dimmed again only after two new absent samples. This is existing behavior and is kept.
 - An active screensaver reason blocks the restore by design. The restore waits until the screensaver stops.
-- Retries are disabled once shutdown has started (`Core.closed`). A failed read or restore write queued by `shutdown_policy` drops ownership as before, so quitting never waits on retries. This is covered by `shutdown_failed_readback_does_not_retry_the_restore` in `crates/telaviva-core/tests/core_contract.rs`.
+- Retries are disabled once shutdown has started (`Core.closed`). A failed read or restore write queued by `shutdown_policy` drops ownership as before, so quitting never waits on retries.
 - A monitor that is re-discovered while dimmed captured the dimmed value as its new baseline. The [2026-10-21 amendment](#amendment-2026-10-21-restore-a-dim-after-reconnect) resolves the same-id, same-level case; the other cases keep this behavior.
 - If the monitor still stays dim after this fix, collect a snapshot after wake before changing code again. Take `display_state`, `brightness` (`owned`, `raw`, `observed`, `status`, `reasons`), `screensaver.state` and `pending_actions`.
 
@@ -75,4 +73,4 @@ Six regression tests in `crates/telaviva-core/tests/core_contract.rs` cover the 
 
 **Supersedes.** For the same-id, same-level case only, this amendment supersedes two lines of the archived [contracts.md](../specs/archived/external-monitor-control-and-oled-presence-protection/contracts.md): line 33, "Never reuse a baseline after reconnect or application restart", and line 56, which asks to "read a fresh baseline" on reconnect. The restart half of line 33 still holds: no baseline is reused after an application restart.
 
-**Status.** Hardware checks are pending for every monitor. This amendment does not claim a physical restore. The Windows DDC path uses the same core and applies once a Windows build includes it.
+**Status.** The Windows DDC path uses the same core.

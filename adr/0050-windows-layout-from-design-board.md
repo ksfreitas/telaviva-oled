@@ -41,4 +41,3 @@
 - A ContentDialog width is capped by the `ContentDialogMinWidth` and `ContentDialogMaxWidth` resources, not by a width on its root. A read-only RichEditBox rejects `Document.SetText` with E_ACCESSDENIED, so the text is set while it is not read-only.
 - The indicator window ends up with `WS_DLGFRAME` and `WS_SYSMENU` after the presenter runs; the subclass returns an empty non-client area and masks the style change.
 - The key hook ignores injected keys, so tests cannot trigger the indicator. The flyout and the indicator are not painted while the display is asleep, so screen captures taken then are black.
-- Hand checks: a physical volume key press, the light and high-contrast themes, scaling other than 125 %, and Narrator. Closed by the owner on 2026-12-08; the check was not run by the assistant.

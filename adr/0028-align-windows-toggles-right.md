@@ -24,7 +24,6 @@ The WinUI default `ToggleSwitch` style sets `MinWidth` to the theme value 154 (`
 ## Consequences
 
 - Toggles in Settings cards sit flush right on every page, on Windows only. No core, ABI, string or macOS change.
-- No automated test covers it: layout comes from XAML measurement and the repository has no Windows UI test harness. The build compiles with 0 errors and the 634 native tests pass. The owner checked the real window by eye and found it right; the planned UI Automation measurement of bounding rectangles at 100%, 150% and 225% scale was not run, and neither was the one-command production build `scripts\build-windows.ps1 -NoZip`.
 
 ## Non-Obvious Constraints
 

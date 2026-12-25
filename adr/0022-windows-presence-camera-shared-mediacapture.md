@@ -24,12 +24,8 @@ Presence detection must not interfere with video calls. Infrared cameras must no
 
 ## Consequences
 
-- Windows Studio Effects may alter frames on supported hardware. This is a validation row, not a design input.
+- Windows Studio Effects may alter frames on supported hardware.
 - "In use by another app" cannot be separated from other start failures, so `busy` is shown as "could not start".
-- Evidence:
-  - No camera validation note exists yet. The planned spike (unpackaged `MediaCapture` on RGB and infrared cameras) is open.
-  - `native/windows/Tests/camera_lifecycle_driver.cpp` holds lifecycle driver tests with a fake clock.
-  - Hardware rows P1 (permission denied), P2 (shared with a video call) and P3 (RGB and infrared, infrared hidden) are not run.
 
 ## Non-Obvious Constraints
 

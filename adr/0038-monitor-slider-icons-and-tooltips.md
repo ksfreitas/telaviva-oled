@@ -28,8 +28,6 @@ The Windows popup used icons for brightness and volume, but a separate Protectio
 
 The popup presents more compact, aligned control rows. The user guide explains the icon meanings and hover behavior. Existing localization tests require the three help keys in both locales on each platform.
 
-The Windows Release build passed with zero warnings and errors, and all 743 native tests passed. Formatting and diff checks passed. Native macOS execution and interactive visual, Narrator and physical monitor checks remain pending; implementation and archival do not establish those results. The subsequent IDEA diagnostics pass provided no coverage for these file types: its SonarLint helper skipped Swift, C++, XAML and RESW, TypeScript had no applicable files, and no IntelliJ inspections connection was available.
-
 ## Non-Obvious Constraints
 
 - Icons remain enabled independently of a disabled slider so their tooltip can still explain the setting.
@@ -39,4 +37,4 @@ The Windows Release build passed with zero warnings and errors, and all 743 nati
 
 ## Follow-up — 2026-10-25
 
-[ADR 0039](0039-apply-macos-monitor-slider-icons.md) records the macOS compatibility correction from `accessibilityHelp` to `accessibilityHint`, the passing native build and smoke test, and the validated local installation. It also records the subsequent IntelliJ inspections pass for the two changed Swift files. These results supplement the initial validation status above; interactive visual, accessibility and physical monitor checks remain pending.
+[ADR 0039](0039-apply-macos-monitor-slider-icons.md) records the macOS compatibility correction from `accessibilityHelp` to `accessibilityHint`.

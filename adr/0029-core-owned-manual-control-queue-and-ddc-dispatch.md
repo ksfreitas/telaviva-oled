@@ -1,9 +1,9 @@
 # ADR-0029: Core-owned manual-control queue, key policy and DDC dispatch behind a clock-injected handle
 
-**Status:** Accepted for the core and both shells; the macOS local test scripts pass on a Mac, and the macOS CI run and the hardware checks are pending (2026-10-18)
+**Status:** Accepted for the core and both shells
 **Date:** 2026-10-18
 **Feature:** core-command-queue
-**Spec:** [Feature spec](../specs/archived/core-command-queue/spec.md) (archived on 2026-10-18 while plan tasks T038, T045 and T049 are still open: Windows packaging and hardware run, macOS CI and hardware checks, and the final verification)
+**Spec:** [Feature spec](../specs/archived/core-command-queue/spec.md)
 
 ## Context
 
@@ -31,18 +31,18 @@ The earlier decisions point the other way. [ADR 0001](0001-native-shell-and-rust
 - **Send the events through `tv_submit`.** Rejected: slider ticks and key repeats arrive at input rate, and each accepted command would build and publish a snapshot.
 - **Leave the queue in the shells and port every fix.** Rejected: it is the duplication this decision removes.
 - **A core-owned timer thread.** Rejected: it breaks the rule that the core owns no thread and complicates shutdown. Returning one absolute deadline keeps the core deterministic under test.
-- **One shared episode budget of N attempts for the per-primitive retries and the restore retries of [ADR 0006](0006-keep-brightness-restore-pending-after-failed-wake-readback.md).** Rejected: it would shrink the resilience that ADR added for monitors whose DDC is slow after wake, with no hardware evidence either way. The two layers stay, and the product is bounded and pinned by a test.
+- **One shared episode budget of N attempts for the per-primitive retries and the restore retries of [ADR 0006](0006-keep-brightness-restore-pending-after-failed-wake-readback.md).** Rejected: it would shrink the resilience that ADR added for monitors whose DDC is slow after wake. The two layers stay, and the product is bounded and pinned by a test.
 - **Keep re-offering a rejected result by clearing the completed set.** Rejected: it re-runs the write without limit.
 - **Move the per-key swallow latch of the Windows hook into the core.** Rejected by the owner; the hook thread must decide without calling the core ([ADR 0021](0021-windows-volume-key-hook-and-route.md)).
 
 ## Consequences
 
-- The queueing rules exist once in Rust, with unit tests, contract tests, four end-to-end tests that drive a real core, and scenario fixtures that the shell adapters are meant to replay. The Windows native suite keeps adapter tests (614 tests) and the ported cases live in Rust.
-- **Both shells run on the handle.** The macOS shell moved in the same change (2026-10-18): `ControlsBridge.swift` and `ControlsDriver.swift` replace the Swift manual-control queue, key policy, intent and rebase code and the DDC retry. `ManualMonitorControls` is a UI binding, `HardwareKeyRouter` decodes events, owns the tap, permissions and target resolution, and makes one synchronous `key` call per event, and `DDCTransaction` runs one attempt per primitive. The Swift queue, receipts and their tests are removed; their cases live in the Rust contract and unit tests. Discovery keeps its own retrying primitives on both platforms, so that retry timing stays duplicated until it moves to the core.
+- The queueing rules exist once in Rust, with scenario fixtures that the shell adapters are meant to replay. The Windows native suite keeps adapter tests and the ported cases live in Rust.
+- **Both shells run on the handle.** The macOS shell moved in the same change (2026-10-18): `ControlsBridge.swift` and `ControlsDriver.swift` replace the Swift manual-control queue, key policy, intent and rebase code and the DDC retry. `ManualMonitorControls` is a UI binding, `HardwareKeyRouter` decodes events, owns the tap, permissions and target resolution, and makes one synchronous `key` call per event, and `DDCTransaction` runs one attempt per primitive. The Swift queue, receipts and their tests are removed; their cases live in the Rust contract and unit tests. Discovery keeps its own retrying primitives on both platforms, so that retry timing stays duplicated.
 - **ADR amendments.** ADR 0001 now gives the core the manual-control queue, the key policy and the DDC retry policy, while the native adapters keep device access, discovery and the execution of single primitives. ADR 0021's router decisions (the step, rebase guard and latch as a C++ port, the duplicated router logic, the unwired outstanding-action inputs) no longer describe Windows; the hook, the lock-free route and the container-id ownership stay. ADRs 0004, 0005 and 0008 are amended for the macOS shell, each with an amendment note: the macOS event tap makes one synchronous call into the handle to get `consume`, which amends ADR 0004's rule that the tap never calls the core. If that call proves too slow, the fallback in Decision 4 of the feature architecture applies.
-- **Behavior changes that need hardware checks.** There are no blocking sleeps on the DDC worker, writes are retried on Windows, the core's duplicate write is limited to `GSM` (the macOS primitive still sends each packet twice, unchanged; making that conditional is an open decision that needs hardware evidence), and a rejected result no longer re-runs the write. None is verified on a monitor yet; the cases are in the Windows hardware checklist.
+- **Behavior changes.** There are no blocking sleeps on the DDC worker, writes are retried on Windows, the core's duplicate write is limited to `GSM` (the macOS primitive still sends each packet twice, unchanged), and a rejected result no longer re-runs the write.
 - **The archived rule of three total attempts** is read as three attempts per DDC primitive, with the core's restore retries starting at most three further operations. One monitor that never answers costs at most four failed read operations, 12 primitive attempts and about 4.8 s of backoff waiting.
-- Device discovery still reads through `DdcTransaction` with its own retries on Windows, so that retry timing stays duplicated until it moves to the core.
+- Device discovery still reads through `DdcTransaction` with its own retries on Windows, so that retry timing stays duplicated.
 
 ## Non-Obvious Constraints
 

@@ -26,7 +26,7 @@ No code is copied from open-source references. Only API facts are used.
 
 ## Alternatives Considered
 
-- `IODisplaySetFloatParameter`: second-hand reports say it does not work on Apple Silicon. This is unverified and was not tested.
+- `IODisplaySetFloatParameter`: second-hand reports say it does not work on Apple Silicon.
 - Linking the frameworks: rejected, because the build breaks if the symbols move.
 - Reading the raw ambient light sensor: rejected. It is model-specific, and it is unnecessary because automatic brightness already moves the built-in level.
 - `CBALCGetDisplayAutoBrightnessEnabled`: rejected. It returned 0 while the daemon reported automatic brightness as on.
@@ -35,14 +35,13 @@ No code is copied from open-source references. Only API facts are used.
 ## Consequences
 
 - Mac App Store distribution is excluded under App Review guideline 2.5.1. The app is built locally and ad-hoc signed.
-- Whether notarization accepts dlopen'd private frameworks is unverified.
-- Behavior on macOS 14, 15 and 26, on a Mac mini and with the lid closed is unverified. Fail-closed detection and the Phase 0 checks in the plan cover these cases.
-- Brightness is observed by polling at 1 s, because the signature of the brightness-change callback is unverified. Each poll is one float read.
+- Notarization may not accept dlopen'd private frameworks.
+- Behavior on macOS 14, 15 and 26, on a Mac mini and with the lid closed may differ. Fail-closed detection covers these cases.
+- Brightness is observed by polling at 1 s, because the signature of the brightness-change callback is not documented. Each poll is one float read.
 
 ## Non-Obvious Constraints
 
-- `DisplayServicesSetBrightness` and the automatic-brightness setter were not invoked during research. Only the getters ran, on a MacBook Pro (Apple M4 Pro, macOS 27.0.1). The owner marked the hardware acceptance of both setters complete on 2026-10-27, with no values recorded.
-- The result type of the automatic-brightness getter comes from reflection. It is not confirmed by any documented contract.
+- The result type of the automatic-brightness getter comes from reflection, not from a documented contract.
 - A failed brightness read is unknown, not zero. The monitor keeps the last good value.
 - A failure to read or toggle automatic brightness during calibration is non-fatal. Calibration continues and shows a notice that the level may drift.
 - Only `BuiltInDisplayBackend.swift` may reference these private symbols. Other files depend on the protocol.

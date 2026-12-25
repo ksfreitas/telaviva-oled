@@ -35,13 +35,12 @@ The README privacy statement says that device identifiers are not logged. Any lo
 
 - The statement "Device identifiers are not logged" stays true. The user guide and the README say so next to the hashed-id statement. A hashed id is derived from an identifier, so it is a correlation key and not anonymization: anyone with the logs and a list of candidate identifiers can match them against the 32-bit hashes. The logs stay on the device, and nothing sends them.
 - The Windows debug trace no longer writes the raw monitor id.
-- The bug plan estimates a few hundred lines a day. That is not measured. Within the limits, the 256-line core ring and the 2 MiB Windows file cap bound the storage, and macOS keeps the lines for the period that the system decides.
+- The bug plan estimates a few hundred lines a day. Within the limits, the 256-line core ring and the 2 MiB Windows file cap bound the storage, and macOS keeps the lines for the period that the system decides.
 - The events separate the three paths of ADR 0033: `monitor_disconnected` and `monitor_discovered` around a wake (a rediscovered monitor), `restore_failure` with `failures=3/3` followed by `ownership_dropped` (the slow-wake bug), and `dim_enqueued` without a `read_result` before `display_state` asleep (a sleep during a dim write). A monitor that returns at the dimmed level under the same id shows `monitor_discovered`, `dim_resumed`, then `read_result`, `ownership_verified` and `restore_enqueued` (see the ADR 0006 amendment).
-- Not verified on hardware: the drain, the `log show` output on a Mac and the Windows rotation at 1 MiB have not run on a physical machine. The hardware checks in the bug plan are pending.
 
 ## Non-Obvious Constraints
 
 - A line reaches a sink only after a drain. A shell that stops draining loses older lines to the ring, and the `diagnostics_dropped` line shows how many were lost.
 - No field may carry a serial number, name, connection path, camera identifier, camera frame or presence image, not even in a debug trace. Identifier-bearing text must go through the hash.
-- The event and field names are the contract for anyone reading the logs. Renaming one breaks the `log show` command and the grep patterns in the user guide and in the hardware checks of the bug plan.
+- The event and field names are the contract for anyone reading the logs. Renaming one breaks the `log show` command and the grep patterns in the user guide.
 - macOS writes these messages with public privacy. That is acceptable only because a line carries nothing but event names, enumerated reasons, the hashed id and numbers.

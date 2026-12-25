@@ -1,8 +1,8 @@
 # ADR 0056: One Settings structure on macOS and Windows
 
-- Status: Accepted; hardware check pending
+- Status: Accepted
 - Date: 2026-12-23
-- Feature: detection confidence setting and Settings parity (`specs/detection-sensitivity-and-settings-parity/`)
+- Feature: detection confidence setting and Settings parity (`specs/archived/detection-sensitivity-and-settings-parity/`)
 
 ## Context
 

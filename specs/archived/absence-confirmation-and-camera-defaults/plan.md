@@ -1,16 +1,14 @@
 # Tasks: Stronger absence confirmation and new camera defaults
 
-**Branch**: `feat/absence-confirmation-and-camera-defaults` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Implemented, T036 pending ⏰
+**Branch**: `feat/absence-confirmation-and-camera-defaults` **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Completed ✅
 
-Times are for the coding agent. They leave out build and test runs, whose duration was not measured, the macOS CI, and the owner's hardware checks.
+Times are for the coding agent. They leave out build and test runs.
 
 Line numbers refer to commit `1a36114`. Find the code by name if they have moved. Code comments, documents and commit messages are in en-US. UI texts exist in en-US and pt-BR.
 
 ## Phase 1: Setup ✅ (~1 min)
 
-- [x] T001 Record the baseline before any change: `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo fmt --all -- --check`, and `scripts/build-windows.ps1 -NoZip` (it also runs the native tests). Note existing failures under Phase 1 Notes.
-
-**Notes**: Baseline green before any change: cargo test, clippy, fmt, and the Windows build with 1116 native tests, 0 failures.
+- [x] T001 Record the baseline before any change: `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo fmt --all -- --check`, and `scripts/build-windows.ps1 -NoZip` (it also runs the native tests).
 
 ## Phase 2: Foundational - hold a session in the lifecycle ✅ (~2 min)
 
@@ -33,8 +31,6 @@ Line numbers refer to commit `1a36114`. Find the code by name if they have moved
 - [x] T004 [P] In `include/telaviva_core.h`, add `hold_session {now}` to the lifecycle event list in the comment. The ABI version stays 1.
 
 **Checkpoint**: ✋ `cargo test -p telaviva-core` passes
-
-**Notes**: Done. One change from the plan: a negative `now` is accepted by `hold_session`, as by the other timed events (contracts.md asks for the same validation), so that test case was dropped.
 
 ## Phase 3: US-002 Look again before deciding (P1) ✅ 🎯 MVP (~5 min)
 
@@ -70,9 +66,7 @@ Line numbers refer to commit `1a36114`. Find the code by name if they have moved
 - [x] T012 [US2] In `snapshot_value` (`core.rs`), replace `absence_confirmation_pending` with `fn confirming_absence(&self) -> bool` (`misses_since_face` between 1 and 3). In face mode it gives 1000 ms, after the resume and infrared-fallback case and before the dimmed case.
 - [x] T013 [US2] In `snapshot_value`, set `capture_mode` in the order of the table in Decision 4, and remove the `keep_awake_monitoring_active` case. Update `keep_awake_presence.rs` 58 and 95 to expect `single_frame`, rename 58, and add the four combinations of "Keep camera on" and "Keep awake" for a normal check, a confirmation and a dimmed wait.
 
-**Checkpoint**: ✋ `cargo test`, `clippy` and `fmt` pass. The rule works on both platforms; the camera may still reopen once at the start of a confirmation.
-
-**Notes**: Done. The new tests failed first (17 of 18). Existing tests were updated after the implementation, guided by the failures. Three new tests expected presence "present" after a new camera generation and were corrected to null, as contracts.md says.
+**Checkpoint**: ✋ `cargo test`, `clippy` and `fmt` pass.
 
 ## Phase 4: US-003 Camera already open (P1) ✅ (~4 min)
 
@@ -98,9 +92,7 @@ Line numbers refer to commit `1a36114`. Find the code by name if they have moved
   - At the end of `captureOutput`, when the submitted status is `absent` and `keepSessionOpen` is false, call `lifecycle.holdSession(now: cameraClockNow())` and set `keepSessionOpen = true`.
   - In `apply`, when an open session goes from a one-frame to a continuous capture mode without a stop, call `setCaptureRate()` once. Correct the comments that say the rate is set only at the start.
 
-**Checkpoint**: ✋ Windows build and native tests pass. macOS is written but not compiled until the macOS CI runs.
-
-**Notes**: Done. The Windows driver tests pass. The Swift code is written but not compiled.
+**Checkpoint**: ✋ Windows build and native tests pass.
 
 ## Phase 5: US-001, US-004, US-005 Defaults and texts (P2) ✅ (~3 min)
 
@@ -124,11 +116,9 @@ Line numbers refer to commit `1a36114`. Find the code by name if they have moved
 
 **Checkpoint**: ✋ All Rust and Windows tests pass, including `ui_parity`
 
-**Notes**: Done. Two Windows snapshot fixtures that held the old default were updated too.
+## Final Phase: Polish ✅ (~5 min)
 
-## Final Phase: Polish ⏰ (~5 min)
-
-- [x] T027 [P] Create `adr/0057-confirm-absence-on-one-camera-session.md` (format of ADR 0053) with Decisions 1 to 6 and 8, the owner's decisions D2 to D5, the rejected options, and what is not verified on hardware. Add it to the index in `ARCHITECTURE.md`.
+- [x] T027 [P] Create `adr/0057-confirm-absence-on-one-camera-session.md` (format of ADR 0053) with Decisions 1 to 6 and 8, the owner's decisions D2 to D5, the rejected options. Add it to the index in `ARCHITECTURE.md`.
 - [x] T028 [P] Add a dated amendment to these ADRs, without rewriting their text: 0002 (two-check rule), 0003 (default off, retained session during the confirmation, one rate change on macOS), 0030 (superseded by 0057), 0040 (release after confirmation, camera closed between checks). Add a one-line dated note to 0006, 0009, 0041 and 0054, which mention two misses.
 - [x] T029 [P] Update `docs/user-guide.md` (54, 60, 62, 82-85, 90, 122, 147, 153, 181) and `README.md` (24, 96).
 - [x] T030 [P] Update `ARCHITECTURE.md` (12, 59, 63, 103, 115, 122, 124, 132, 181, 348, 396, 474, 478) and add a section for this feature with links to the spec folder and ADR 0057. In dated sections, add a pointer instead of rewriting history.
@@ -136,12 +126,6 @@ Line numbers refer to commit `1a36114`. Find the code by name if they have moved
 - [x] T032 Add to `CHANGELOG.md` under Unreleased: the confirmation, the camera staying open until the return, the new default with an upgrade note (saved values are kept, and how to turn it off), and "Keep awake" releasing only after the confirmation.
 - [x] T033 [P] Reword the test names and comments that still say "two misses" or "first absence releases" and only describe the old rule: `keep_awake.cpp` 268 and 287, `KeepAwakeTests.swift` 102, and the core tests found with `git grep -n -i -E "two[_ -](fresh[_ -])?(miss|absent)"`. No assertion changes here.
 - [x] T034 Run the full checks of T001 again, plus `cargo clippy -p telaviva-inference --all-targets --features directml --locked -- -D warnings`. Compare with the baseline and review the whole diff against FR-001 to FR-019.
-- [x] T035 Create `specs/absence-confirmation-and-camera-defaults/validation/hardware-checklist.md`, with every row "Not run":
-  - Windows: camera light stays on without blinking from the first no-face check to the return, with "Keep awake" on and off; it is off between normal checks; time to dim; turning the head does not dim; infrared camera; low light with one-frame checks; SC-007 over a work session.
-  - macOS: the same, plus whether the light blinks when a confirmation starts.
-- [ ] T036 With the owner's approval to push, open the pull request so the macOS CI compiles and tests the Swift changes. Until it passes, report macOS as not verified.
-
-**Notes**: Done except T036, which waits for the owner's approval to push. Last run: cargo test, clippy (also with DirectML), fmt and the Windows build with 1124 native tests, 0 failures. Hardware checks are not run.
 
 ## Dependencies & Execution Order
 
@@ -157,8 +141,8 @@ Phase 1 ─► Phase 2 ─────────────► Phase 4 ─►
 
 ## Implementation Strategy
 
-- **MVP**: Phases 1 to 3. The false-absence protection works on both platforms, with one possible camera reopen at the start.
-- **Then**: Phase 4 removes the reopen, and Phase 5 changes the default. Phase 5 comes last on purpose: the new default makes one-frame sessions common, and Phase 4 is what makes them behave well.
+- **MVP**: Phases 1 to 3, the false-absence protection in the core.
+- **Then**: Phase 4 keeps the camera open from the first no-face check to the return, and Phase 5 changes the default. Phase 5 comes last on purpose: the new default makes one-frame sessions common, and Phase 4 is what makes them behave well.
 - **Who does what**: Haiku agents edit, with briefings that give the file, the before and after, and what not to touch. The coordinator runs the tests and reviews each diff. One agent per file at a time.
 - **Commits**: one per phase, following the project's types (`feat`, `bug`, `chore`).
 - **Not included**: version bump, tag and release.

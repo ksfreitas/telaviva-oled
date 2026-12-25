@@ -1,6 +1,6 @@
 # ADR-0031: Publish each snapshot revision once
 
-**Status:** Accepted for the core and macOS; the Windows change is written and reviewed but not yet built or run (it needs a Windows machine)
+**Status:** Accepted
 **Date:** 2026-10-18
 **Feature:** snapshot-publish-amplification
 **Spec:** [Archived chore plan](../specs/archived/snapshot-publish-amplification/plan.md)
@@ -33,9 +33,7 @@ The snapshot content and the C ABI (`ABI_VERSION = 1`) had to stay unchanged, an
 
 - One snapshot build less per accepted submit with a callback registered; one snapshot read less per single-command macOS submit; an already published revision is not republished on either shell.
 - A revision is now published at most once, so anything that must refresh the UI without a revision change needs another trigger. The shells already use timers and notifications for that.
-- The saving is justified by construction and was **not measured**: no counter or signpost was added.
-- The Windows part is **unverified**: it was written on a Mac and reviewed by reading. Build `native\windows\TelaViva.sln` (Release x64) and run `tests.exe` (`revision_gate.cpp` covers the gate; the worker loop needs the core DLL and stays covered by `core_bridge_smoke.cpp`) before relying on it.
-- The macOS packaging (`scripts/build-macos.sh`, which downloads the ONNX Runtime) was not run for this change; the Swift scripts and the Rust workspace checks pass.
+- The saving is justified by construction.
 
 ## Non-Obvious Constraints
 

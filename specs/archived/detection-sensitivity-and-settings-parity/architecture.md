@@ -31,7 +31,7 @@ The second part gives both shells the same six Settings pages, window size, cont
 
 **What**: The new functions decode with a floor of 0.05 (the value the benchmark already uses), take the highest score, and set the status by comparing it with `min_confidence`. Overlap suppression stays in the shared path; it never removes the highest score, so the result does not depend on it.
 
-**Why**: Today the decoder drops scores under 0.50, so "absent" always reports 0, and FR-008 needs the real number. A test proves that the status equals that of the existing functions at 0.50 for every repository test image.
+**Why**: Today the decoder drops scores under 0.50, so "absent" always reports 0, and FR-008 needs the real number. The status is the same as the existing functions give at 0.50 for every repository test image.
 
 **Trade-offs**: A score under 5 % is reported as 0. The page shows it as "0 %".
 
@@ -108,7 +108,7 @@ The second part gives both shells the same six Settings pages, window size, cont
 
 Keys that name the same row differently (for example `absence.section` and `absence.title`) are compared through a small table in the test.
 
-**Why**: `version_consistency.rs` already checks native files this way, and `cargo test` runs in both workflows and on the Windows PC. Drift is what caused this task (US-005).
+**Why**: `version_consistency.rs` already checks native files this way, and `cargo test` runs in both workflows. Drift is what caused this task (US-005).
 
 Texts to unify, with the version that stays:
 
@@ -172,13 +172,13 @@ The core never sees frames and the detector never sees settings. The shell conne
 
 ### User Story Mapping
 
-**US-001: Raise the minimum confidence** (P1). Files: inference, core, both detection paths, both Advanced pages. Testing: scored functions against the test images; core range and persistence; driver and codec tests on Windows; bridge test on macOS; owner's hardware check.
+**US-001: Raise the minimum confidence** (P1). Files: inference, core, both detection paths, both Advanced pages. Testing: scored functions against the test images; core range and persistence; driver and codec tests on Windows; bridge test on macOS.
 
 **US-002: Unchanged default** (P1). Files: inference, `settings.rs`. Testing: same status as the old functions at 0.50 for every test image; a 0.1.8 settings file loads with 50.
 
 **US-003: Show the last reading** (P1). Files: core snapshot, both codecs, both Advanced pages. Testing: reading present for present and absent, `null` otherwise; rounding tests.
 
-**US-004: Same places on both platforms** (P2). Files: Windows pages, macOS pages, window, popup, menu. Testing: `ui_parity.rs`, window layout and card status tests, manual checklist.
+**US-004: Same places on both platforms** (P2). Files: Windows pages, macOS pages, window, popup, menu. Testing: `ui_parity.rs`, window layout and card status tests.
 
 **US-005: Allowed differences are recorded** (P2). Files: `ui_parity.rs`, `docs/styleguide.md`, ADR 0056. Testing: the test itself.
 
@@ -200,18 +200,7 @@ The core never sees frames and the detector never sees settings. The shell conne
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| The false face scores differently at the resolution the app uses | The user picks a value that does not hold | The page shows the reading of the app's own frames |
-| Moving `GeneralPage` code breaks change suppression or the timers | Settings written when a page opens | Move whole sections with their members; check in the log and `settings.json` that opening each page writes nothing |
-| macOS UI errors appear only in CI | Slow correction cycles | Pure logic in separate files with tests; small commits; the workflow run on the branch |
+| Moving `GeneralPage` code breaks change suppression or the timers | Settings written when a page opens | Move whole sections with their members, helpers and timers |
 | A low value keeps the screen lit | Protection does not work | Help text and a button that restores the default |
 | 1100 x 800 does not fit a small Mac screen | Window under the Dock | `openingSize(visible:)`, with tests for 1280 x 800 and 1440 x 900 |
 | The parity test blocks legitimate differences | Friction | One line in the allowed list, with the reason |
-
-## Open Questions
-
-None.
-
-## Next Steps
-
-1. Review this architecture.
-2. Run `/codeadvisor-dev:implement` with [plan.md](plan.md).

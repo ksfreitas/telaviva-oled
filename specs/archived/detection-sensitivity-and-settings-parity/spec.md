@@ -1,6 +1,7 @@
 # Feature Specification: Detection confidence setting and Settings parity between macOS and Windows
 
 **Feature Branch**: `feat/detection-sensitivity-and-settings-parity`
+**Status**: Concluded, released as 0.1.9 on 2026-12-25
 **Input**: Owner request in the `/codeadvisor-dev:discover` session of 2026-12-23. Two parts: a slider in Settings > Advanced that sets how sure the detector must be before it counts a face, starting at today's value; and one common structure for the macOS and Windows menus and Settings, including the window size.
 
 ## Context and Understanding
@@ -115,9 +116,9 @@ Structure:
 - **SC-006**: The Settings windows open at the same logical size on both platforms, on a screen large enough for it, and never larger than the usable area of a smaller screen.
 - **SC-007**: Updating from 0.1.8 keeps every saved setting.
 
-## Clarification Needed
+## Clarifications
 
-None open. The owner answered every question on 2026-12-23:
+The owner answered these questions on 2026-12-23:
 
 1. **Reference layout:** the six pages macOS has today, on both platforms.
 2. **Window size:** 1100 x 800 by default, limited to the usable area of the screen, and 760 x 560 at minimum, on both.
@@ -125,14 +126,15 @@ None open. The owner answered every question on 2026-12-23:
 4. **Confidence of the last check:** shown next to the slider, not stored or sent.
 5. **Check interval, return interval and minimum brightness:** number fields on both.
 6. **Popup and right-click menu:** included in the parity work.
+
 ## Notes
 
-- **Reverses a recorded decision.** ADR 0042 says the threshold is not a user setting. The archived design (`specs/archived/masked-face-detection-and-lock-on-absence/architecture.md`) gives the reason: users could pick a value nobody measured. The design needs a new ADR that amends 0042 and 0053. The steps of 5 match the benchmark grid, which keeps every choice measurable.
+- **Reverses a recorded decision.** ADR 0042 says the threshold is not a user setting. The archived design (`specs/archived/masked-face-detection-and-lock-on-absence/architecture.md`) gives the reason: users could pick a value nobody measured. The change is recorded in ADR 0055, which amends 0042 and 0053. The steps of 5 match the benchmark grid, which keeps every choice measurable.
 - **Values below 50 %.** On the test set they find no more covered faces than 50 % (19/19 already) and give more false faces: 3/16 at 35 % and 4/16 at 30 % (`specs/archived/masked-face-detection-and-lock-on-absence/validation/model-decision.md`). A false face keeps the display lit, so the help text must say that low values can stop the protection from working.
-- **What the shells receive today.** The inference library compares the confidence itself, and returns 0 when the best score is under 50 %. The shells use only the status. FR-008 therefore needs information that is not available today. How to provide it belongs to `/codeadvisor-dev:design`, within the additive ABI rule in `api.md`.
+- **What the shells receive today.** The inference library compares the confidence itself, and returns 0 when the best score is under 50 %. The shells use only the status. FR-008 therefore needs information that is not available today. How it is provided is in `architecture.md`, within the additive ABI rule in `api.md`.
 - **Downgrade.** Older builds reject unknown settings keys and reset the file to defaults. This is the documented behavior (`api.md`), and it applies to a new key here too.
-- **The default does not fix the owner's case.** The owner's PC keeps seeing the false face until the slider is raised. The captured frames suggest 65 % or 70 %. They were taken at 640 x 480, and the app may use another resolution, so the exact numbers can differ.
+- **The default does not fix the owner's case.** Without the slider change, the owner's PC kept seeing the false face. The captured frames, taken at 640 x 480, suggest 65 % or 70 %.
 - **Limit of the approach.** An object the detector scores near 100 % cannot be excluded with this slider. Ignoring an area of the image would solve that and is out of scope.
-- **Testing.** Settings: default, range, missing key, out-of-range value. Detector: values on both sides of the minimum, for color and infrared. UI: the parity checklist on both platforms. Hardware: SC-001 on the owner's PC. The macOS UI cannot be built or checked on the Windows PC, so it needs a Mac or CI, plus a manual check.
+- **Testing.** Settings: default, range, missing key, out-of-range value. Detector: values on both sides of the minimum, for color and infrared. UI: the parity test on both platforms.
 - **Privacy.** The frames used in the investigation are not in the repository and must not be added as test images.
 - **Size.** The two parts are independent. The plan can deliver the slider first and the parity work after it.

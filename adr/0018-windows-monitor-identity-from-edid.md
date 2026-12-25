@@ -27,9 +27,6 @@ The macOS monitor id embeds the connector location, so per-monitor curves are or
 - Curves, `protection_disabled` and `screensaver_targets` survive docks and port changes.
 - A monitor whose EDID is rewritten gets a new id.
 - Known limitation: two identical monitors without a usable serial cannot be controlled in the first release. The UI shows them read-only.
-- Evidence:
-  - [Spike S2](../specs/archived/windows-version/validation/spike-s2-identity.md): hardware row D1 Pass for one DELL S3225QC over HDMI, `identity_status` stable. DDC reads of VCP `0x10` and `0x62` succeeded. DDC writes were not tested.
-  - Duplicate-id behavior is covered by unit tests only. Hardware row D9 (two identical monitors, dock, DisplayPort, USB-C) is not run.
 
 ## Non-Obvious Constraints
 

@@ -29,14 +29,6 @@
 
 - The first release runs CPU inference everywhere and loads no DirectML code.
 - Each enabled profile needs a measurement record.
-- Evidence, from [measurements](../specs/archived/windows-version/validation/measurements.md) (spike S4):
-  - CPU mean 5.27 ms (p95 5.69 ms).
-  - DirectML device index 0: 2.58 ms. Index 1: 10.22 ms. Index 2 (absent) fell back to CPU with no error.
-  - Results were bit-identical to CPU on the fixture. Energy was not measured. The RTX path is faster but wakes a discrete GPU.
-  - The profiles file stays empty.
-  - In-box `DirectML.dll` reports 1.15.5 on build 26300. Its minimum compatible build on older Windows 11 releases was not tested, which is why the DirectML runtime stays allowlist-only.
-  - [Hardware checklist](../specs/archived/windows-version/validation/hardware-checklist.md): A1 Pass; A2 Partial (energy not measured); A3 (NPU) not run.
-- Known limitation: the DirectML index-to-adapter mapping is inferred, not confirmed. Index 0 looks like the RTX and index 1 like the Radeon iGPU, from latency only. The shell must confirm the mapping against the DXGI order before any profile maps a device to an index.
 
 ## Non-Obvious Constraints
 
@@ -45,4 +37,4 @@
 
 ## Amendment 2026-10-18: Validated device selection
 
-[ADR 0027](0027-selectable-inference-device-and-igpu-offload.md) replaces the CPU-default profile allowlist and separate runtime variants with Automatic (integrated GPU, then CPU), manual GPU choices, one DirectML-capable runtime and a validation latency budget (250 ms on both platforms, as amended in ADR 0027 on 2026-10-19). Failure markers apply to Automatic only. The live DXGI/DirectML index mapping was confirmed on the development desktop by per-LUID utilization; this does not establish universal hardware compatibility. NPU remains reserved and DirectML.dll remains OS-supplied.
+[ADR 0027](0027-selectable-inference-device-and-igpu-offload.md) replaces the CPU-default profile allowlist and separate runtime variants with Automatic (integrated GPU, then CPU), manual GPU choices, one DirectML-capable runtime and a validation latency budget (250 ms on both platforms, as amended in ADR 0027 on 2026-10-19). Failure markers apply to Automatic only. NPU remains reserved and DirectML.dll remains OS-supplied.

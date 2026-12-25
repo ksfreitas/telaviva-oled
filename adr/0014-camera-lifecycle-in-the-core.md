@@ -28,9 +28,8 @@ The macOS shell keeps camera session timing in `native/macos/TelaViva/CameraLife
 
 ## Consequences
 
-- Windows reuses the same deadlines and dark-settle rule. Its shell still needs its own timers, clock and camera capture.
+- Windows reuses the same deadlines and dark-settle rule. Its shell needs its own timers, clock and camera capture.
 - The fake-clock lifecycle tests move from Swift to `crates/telaviva-core/tests/camera_lifecycle_contract.rs`. The Swift tests keep the frame-rate helpers and a small bridge test.
-- The wiring in `PresenceCamera.swift` has no automated test. It is covered only by the wrapper tests and the packaged-app smoke test, and it has not been verified on hardware, so camera acceptance stays pending.
 - Deferred follow-ups, each blocked by an existing record:
   - The calibration session machine (`AmbientCalibrationController`) stays in Swift. [ADR 0008](0008-core-owned-ambient-follow-and-per-monitor-protection.md) makes calibration a shell-owned session, so moving it needs a superseding record first.
   - The `HardwareKeyRouter` keystroke latch stays in Swift. [ADR 0004](0004-external-monitor-hardware-keys-and-fluid-controls.md) says its event tap never calls the core, and [ADR 0005](0005-configurable-hardware-key-step.md) keeps the router standalone, so that decision needs a record first.

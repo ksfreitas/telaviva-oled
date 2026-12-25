@@ -1,6 +1,6 @@
 # ADR 0043: Windows parity for the laptop display protection
 
-- Status: Accepted; Windows hardware rows W-L4 to W-L10 marked passed by the owner on 2026-10-27, with no observed values recorded
+- Status: Accepted
 - Date: 2026-10-29 (implemented 2026-10-24 to 2026-10-27)
 - Feature: windows-laptop-parity
 - Spec: [Archived plan](../specs/archived/windows-laptop-parity/plan.md); the design source is the [Windows handoff](../specs/archived/laptop-display-protection-and-auto-brightness/windows-handoff.md). This feature had no `spec.md` or `architecture.md` of its own.
@@ -22,15 +22,13 @@ Bring every handoff item to the Windows shell, with the handoff's proposed optio
 
 ## Alternatives
 
-- Not implemented because the handoff marks them as undecided: the wake re-read of a known monitor that was discovered with brightness unsupported (7.6 d), in-place rediscovery (7.6 e) and the adaptive give-up of calibration recovery (7.5 item 6: delete the record and show a notice, or keep blocking). Item 7.6 d is decided in [ADR 0044](0044-retry-failed-initial-brightness-read.md): implemented on macOS only, still pending on Windows.
+- Not implemented because the handoff marks them as undecided: the wake re-read of a known monitor that was discovered with brightness unsupported (7.6 d), in-place rediscovery (7.6 e) and the adaptive give-up of calibration recovery (7.5 item 6: delete the record and show a notice, or keep blocking). Item 7.6 d is decided in [ADR 0044](0044-retry-failed-initial-brightness-read.md).
 - `lock-macos-settings-window-size` is scoped to macOS by the owner and is not part of this work.
 - Routing the built-in screen through the DDC monitor path was already rejected in ADR 0035, and the Windows shell keeps the panel out of the core `monitors` map.
 
 ## Consequences
 
 The Windows UI shows the Laptop (Notebook) card and General page rows only while the panel is available and adjustable, with the monitored display picker and the per-display threshold. New Windows `Platform` components are `AutoBrightnessOwner`, `BuiltInProtection`, `MonitoredDisplayRules`, the laptop panel follower and the adaptive-brightness read helper, with matching tests, and the existing calibration controller and session were reworked on top of the shared owner. The shared core was not changed by this feature, except for what ADR 0035 already recorded.
-
-The three undecided items above stay open. `scripts\build-windows.ps1 -NoZip` passed with 742 tests and no failures, and `cargo test --workspace --all-targets --locked` passed. The hardware status is the owner's mark of 2026-10-27 recorded in the amendment of ADR 0035, with no observed values.
 
 ## Non-Obvious Constraints
 

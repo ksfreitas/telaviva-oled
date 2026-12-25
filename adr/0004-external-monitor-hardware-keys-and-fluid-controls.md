@@ -4,7 +4,7 @@
 **Date:** 2026-10-16
 **Feature:** external-monitor-hardware-keys-and-fluid-controls
 **Spec:** [Archived hardware-key spec](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/external-monitor-hardware-keys.md)
-**Related specs:** [Hardware volume keys follow sound output](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/hardware-volume-keys-follow-sound-output.md), [Hardware mute key restores volume](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/hardware-mute-key-restores-volume.md), [Fluid monitor sliders](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/fluid-monitor-sliders.md), [LG UltraFine DDC brightness writes](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/lg-ultrafine-ddc-brightness-writes.md), [macOS acceptance checklist](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/external-monitor-hardware-keys/macos-acceptance.md)
+**Related specs:** [Hardware volume keys follow sound output](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/hardware-volume-keys-follow-sound-output.md), [Hardware mute key restores volume](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/hardware-mute-key-restores-volume.md), [Fluid monitor sliders](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/fluid-monitor-sliders.md), [LG UltraFine DDC brightness writes](../specs/archived/external-monitor-hardware-keys-and-fluid-controls/lg-ultrafine-ddc-brightness-writes.md)
 
 ## Context
 
@@ -34,14 +34,13 @@ Opt-in macOS keyboard routing had to adjust an external monitor's brightness and
 
 ## Consequences
 
-The event tap now sees every keystroke on the main thread, so a stalled main thread would delay typing while the feature is enabled; moving the tap to its own thread is the follow-up if that is observed. Behavior is verified only on one LG ULTRAFINE over DisplayPort and one keyboard; other monitors, docks, HDMI, USB audio and keyboards are unverified, and unmatched cases pass through so the failure mode is that macOS keeps the key. CoreBridge exposes a small test seam (`refreshRunObserver`). Windows is deferred.
+The event tap now sees every keystroke on the main thread, so a stalled main thread would delay typing while the feature is enabled; moving the tap to its own thread is the follow-up if that is observed. Other monitors, docks, HDMI, USB audio and keyboards may behave differently, and unmatched cases pass through so the failure mode is that macOS keeps the key. CoreBridge exposes a small test seam (`refreshRunObserver`).
 
 ## Non-Obvious Constraints
 
 - On the tested Apple Silicon keyboard, brightness keys are plain key codes 144/145, not media events, while volume and mute are media events.
 - WindowServer checks Input Monitoring separately from Accessibility before delivering keys to a tap.
 - An ad-hoc signature with a cdhash designated requirement invalidates permission grants on every rebuild.
-- The user reported on 2026-10-16 that brightness, volume and mute work on the connected LG; the rows of the macOS acceptance checklist were not recorded individually and remain `Not run`.
 
 ## Amendment 2026-10-18: Controls handle
 

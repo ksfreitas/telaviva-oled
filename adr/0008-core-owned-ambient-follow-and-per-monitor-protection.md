@@ -41,8 +41,8 @@ The core owns the follow policy.
 
 ## Consequences
 
-- Downgrading to a build without the new fields makes that build rename `settings.json` to `settings.json.corrupt` and start from defaults, which loses the curves. The app is unreleased, so this is accepted. The same caveat is to be added to `api.md`.
-- The same monitor on another port or dock gets a new ID. Its curve does not apply, and it needs recalibration. A Phase 0 check will record which ID components change between two ports. A follow-up ADR may add a fallback match if the stable part is sufficient.
+- Downgrading to a build without the new fields makes that build rename `settings.json` to `settings.json.corrupt` and start from defaults, which loses the curves. The app is unreleased, so this is accepted.
+- The same monitor on another port or dock gets a new ID. Its curve does not apply, and it needs recalibration. A follow-up ADR may add a fallback match if the stable part is sufficient.
 - A failed follow write is retried on the next reconcile, which the next built-in change or wake triggers. Each DDC write gets up to three attempts in the native layer, as `contracts.md` requires.
 - A change made on the monitor's own buttons while following is overwritten at the next built-in change. The shell does not send `monitor_observed`, so the core does not detect such a change. This is intended.
 - Validation caps both maps at 128 entries, with keys of 1 to 512 bytes. This also closes the unbounded-map gap found for `screensaver_targets`.
@@ -59,7 +59,6 @@ The core owns the follow policy.
 - `update_settings` replaces `ambient_curves` and `protection_disabled` as whole values, the same way it replaces `screensaver_targets`. The shell must send the full value.
 - Follow is paused (`calibrating: true`) while calibration uses `set_brightness` on the monitor.
 - The private display APIs used for the built-in display (`DisplayServices`, `CoreBrightness`) are recorded in [ADR 0007](0007-private-display-apis-for-built-in-brightness.md).
-- Hardware behavior is pending acceptance on a MacBook with a DDC monitor. The `DisplayServicesSetBrightness` write, the automatic-brightness setter and ID stability across ports are Phase 0 checks, and none of them is verified yet.
 
 ## Amendment 2026-10-18: Controls handle
 

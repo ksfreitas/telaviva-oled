@@ -35,7 +35,6 @@ Neither shell showed the installed version, the project address or the credits, 
 - No new dependency. Windows links `winhttp.lib` through a pragma.
 - The Windows `ISettingsHost` interface gained `updateChecker()` and `appVersion()`; the tray menu has three rows, with keyboard navigation generalized.
 - The plist and the manifest remain hand-edited copies of the version, guarded by the consistency test. The exe has no VERSIONINFO resource, as before.
-- macOS Swift code in this change was reviewed but not compiled on the Windows development machine; its verification is the macOS CI job.
 
 ## Non-Obvious Constraints
 

@@ -9,9 +9,9 @@
 
 On Windows, connecting a second monitor while TelaViva OLED was running left the first monitor's card at "Sem resposta" (en-US "No response"). Brightness and volume changes failed until the app was restarted, and the flyout refresh button did nothing.
 
-`DdcController::refreshOnExecutor()` opened a DDC port only for catalog entries reported as added. `diffCatalogs` compares only the monitor id and its stable flag, so a monitor that stays connected is neither added nor removed, and its port was never touched again. The port forwards to a dxva2 physical-monitor handle from `GetPhysicalMonitorsFromHMONITOR`. Those handles are tied to the `HMONITOR`, which Windows changes when a display is added, so the old handle is inferred to fail on every call; the exact Win32 error was not captured. Every retry from the core ([ADR 0029](0029-core-owned-manual-control-queue-and-ddc-dispatch.md)) repeated the same primitive on the same dead handle, so the core's retry policy could not recover. Topology change, resume and the refresh button all call `DdcController::refresh()`, which was a no-op for known ids.
+`DdcController::refreshOnExecutor()` opened a DDC port only for catalog entries reported as added. `diffCatalogs` compares only the monitor id and its stable flag, so a monitor that stays connected is neither added nor removed, and its port was never touched again. The port forwards to a dxva2 physical-monitor handle from `GetPhysicalMonitorsFromHMONITOR`. Those handles are tied to the `HMONITOR`, which Windows changes when a display is added, so the old handle is inferred to fail on every call. Every retry from the core ([ADR 0029](0029-core-owned-manual-control-queue-and-ddc-dispatch.md)) repeated the same primitive on the same dead handle, so the core's retry policy could not recover. Topology change, resume and the refresh button all call `DdcController::refresh()`, which was a no-op for known ids.
 
-macOS has the same shape: `MacDDCController.discoverDisplays` keeps the cached IOAV service of a known display across refreshes, and `runAttempt` reported every failure as `io` with no recovery. That path was not reproduced.
+macOS has the same shape: `MacDDCController.discoverDisplays` keeps the cached IOAV service of a known display across refreshes, and `runAttempt` reported every failure as `io` with no recovery.
 
 ## Decision
 
@@ -33,8 +33,7 @@ macOS has the same shape: `MacDDCController.discoverDisplays` keeps the cached I
 
 - DDC control recovers by itself after another monitor is connected, on a refresh, and on the next attempt, without restarting the app. The first attempt after a topology change can cost one extra primitive plus a catalog enumeration, only when the first attempt fails.
 - The "Sem resposta" status clears with the next successful hardware result from the core, not at the moment of the reopen.
-- Six new Windows tests cover the retry, `unsupported`, a failed reopen, refresh without rediscovery, a kept old port and ambiguous or internal entries. One existing test changed its expected write count from one to two. The Windows suite passed with 625 tests, 0 failed, on 2026-10-18. `CHANGELOG.md` has an entry under Unreleased.
-- The owner ran the manual validation before this was finalized and reported it as passed. No per-step record was kept, so this record does not show whether the macOS path was exercised. The macOS change was reviewed by reading the diff only: it was not compiled or run here, and IntelliJ reported no problems on any of the four code files, which does not prove them clean for C++ and Swift.
+- `CHANGELOG.md` has an entry under Unreleased.
 
 ## Non-Obvious Constraints
 

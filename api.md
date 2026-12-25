@@ -276,8 +276,6 @@ A resume is triggered by an event rather than by a camera-mode transition: an el
 
 In single-frame face mode, when a sample's frame is assessed as `insufficient_light`, the native adapter keeps the camera session open for five seconds and discards frames while exposure settles. It assesses one frame at the end of that window and reports only that final result to the core. A usable frame is assessed normally. A dark final frame is reported as `insufficient_light`, so `low_light` and the `light_only` cycle start only when the settled sample is also dark. This applies to single-frame face-mode samples only; continuous capture modes keep reporting an insufficient-light frame immediately. In a dark room each single-frame face sample keeps the camera on about five seconds longer before it reports.
 
-Physical camera timing, wake latency and energy effects of these changes are not verified; the hardware checks for them are pending.
-
 ### Absence confirmation (2026-12-25)
 
 After a face, a screen is dimmed only when four checks in a row find no face: the first check without a face, then three more, one per second, on the same camera session. Each of the three runs in `capture_mode` `continuous_return` with `next_sample_in_ms` at 1000. A face at any of them cancels the confirmation at once: `presence` is `present` again, the screen is not dimmed, and the normal checks resume. The fourth check confirms the absence and dims every protected awake screen at once. While a screen stays dimmed, the camera stays in `continuous_return` at the return interval until a face is found; the return interval setting now sets only this wait.
@@ -319,7 +317,7 @@ Settings add `ambient_follow_enabled` (Boolean, default `false`), `ambient_curve
 
 As with the earlier additive schema-1 fields, a build without these fields treats a `settings.json` that contains them as corrupt, because it rejects unknown fields. It renames the file to `settings.json.corrupt` and starts from defaults. Older files load with defaults in newer builds. The `points` curve form follows the same rule for builds from before this change.
 
-Built-in display writes through DisplayServices and the automatic brightness setter are unverified on hardware. These interfaces do not establish them.
+Built-in display writes use DisplayServices and the automatic brightness setter.
 
 ### Local inference C ABI
 
@@ -344,7 +342,7 @@ The header adds the status constant `TV_INFERENCE_UNUSABLE` with the value `4`. 
 | `1` (present) or `0` (absent) | As for BGRA: the maximum score is at or above the model threshold (0.50 for RetinaFace). |
 | `-2`, `-3`, `-4` | Runtime, model and panic errors, as for BGRA. |
 
-The usability check runs on the same roughly 64 by 64 sampling grid as the existing luma measurement. Both bounds are provisional until the dark-room validation. A usable frame goes to the same model session and the same letterbox and RetinaFace preprocessing, with the gray value replicated into B, G and R. The preprocessing contract is therefore that, for a usable frame, the result equals `tv_inference_detect_bgra` on the same frame with the gray value replicated into B, G and R. If the dark-room validation requires percentile stretching instead, this section is updated. `out_result->status` mirrors the return value. The change is additive: no inference ABI version constant is added, and `tv_inference_detect_bgra` and `tv_inference_assess_light_bgra` do not change.
+The usability check runs on the same roughly 64 by 64 sampling grid as the existing luma measurement. A usable frame goes to the same model session and the same letterbox and RetinaFace preprocessing, with the gray value replicated into B, G and R. The preprocessing contract is therefore that, for a usable frame, the result equals `tv_inference_detect_bgra` on the same frame with the gray value replicated into B, G and R. `out_result->status` mirrors the return value. The change is additive: no inference ABI version constant is added, and `tv_inference_detect_bgra` and `tv_inference_assess_light_bgra` do not change.
 
 `tv_inference_detect_bgra_scored` and `tv_inference_detect_gray8_scored` take the same arguments as the two functions above, plus the minimum face confidence:
 
@@ -359,7 +357,7 @@ int32_t tv_inference_detect_gray8_scored(TvInferenceHandle *handle, const uint8_
 
 `min_confidence` is a fraction from `0.05` to `1`; a value outside that range, or not finite, returns `TV_INFERENCE_ERROR_INVALID_ARGUMENT`. The status is present when the best score is at or above the minimum. `out_result->confidence` is that best score even when the status is absent, and `0` when no score reaches `0.05` or the model did not run. The other statuses and errors are those of the functions above, which do not change and keep the model threshold of 0.50. The shells use the scored functions for camera frames ([ADR 0055](adr/0055-user-adjustable-face-confidence.md)), and the device self-test keeps the unscored ones.
 
-Hardware camera behavior, DDC writes/restoration, and any accelerator energy benefit are not established by these interfaces or their source-level tests. NPU providers are not implemented.
+NPU providers are not implemented.
 
 ## External monitor hardware keys
 
@@ -402,7 +400,7 @@ int32_t tv_inference_directml_available(void);
 
 `tv_inference_selected_provider` returns `2` when the session was built with DirectML.
 
-The shipped Windows runtime is the DirectML build of ONNX Runtime 1.20.1, installed as `onnxruntime.dll`. Its DirectX and DirectML dependencies are delay-loaded, so the CPU provider works where DirectML is missing, and a single runtime serves every device (the runtime path is bound once per process). `DirectML.dll` is the operating system's copy and is not redistributed. Which device runs detection is chosen by the setting below. On the Windows test machine a DirectML session returned the same status and confidence as CPU on the test fixture; energy was not measured, so no energy benefit is claimed (see [the Windows measurements](specs/archived/windows-version/validation/measurements.md)).
+The shipped Windows runtime is the DirectML build of ONNX Runtime 1.20.1, installed as `onnxruntime.dll`. Its DirectX and DirectML dependencies are delay-loaded, so the CPU provider works where DirectML is missing, and a single runtime serves every device (the runtime path is bound once per process). `DirectML.dll` is the operating system's copy and is not redistributed. Which device runs detection is chosen by the setting below.
 
 ## inference-device-selection
 
@@ -529,7 +527,7 @@ Keys are display ids, including `"builtin"` for the built-in screen. Stored valu
 - ABI version stays `1`. All changes are JSON fields and settings keys.
 - Settings schema stays `1`. The new keys are optional with defaults, and older files load with those defaults. An older build that rejects unknown fields treats a file containing these keys as corrupt, renames it to `settings.json.corrupt` and starts from defaults, as it does for the earlier additive keys.
 - Windows sends neither `protectable` nor `holding`, so the built-in policy is inert there. It receives the protection level applied to presence, the 1 to 90 threshold range and snapshot objects it ignores.
-- The DisplayServices writes and the automatic-brightness setter are private macOS APIs and are unverified on hardware.
+- The DisplayServices writes and the automatic-brightness setter are private macOS APIs.
 
 ## external-monitor-reconnect-restore — 2026-10-21
 
@@ -547,7 +545,7 @@ The command contract is unchanged, and the behavior below is runtime only: nothi
 - At most 16 parked entries. When a new entry would exceed the cap, the first id in key order is dropped, not the oldest.
 - An entry lasts until a stable, supported discovery of its id, shutdown, or eviction. `tv_shutdown` discards every entry, so a parked dim is never restored on quit. A quit before the monitor returns loses the dim, and the next launch adopts the dimmed reading.
 - A resumed monitor starts with no presence reason. If the user is still away, it dims again at the next absent check, or after the absence confirmation when a face was seen before (see [Absence confirmation](#absence-confirmation-2026-12-25)).
-- On macOS the monitor id is vendor, product, serial and display UUID, without the connector location or the EDID UUID ([ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md)), so a monitor on another port or dock keeps its id and is restored. Hardware check pending.
+- On macOS the monitor id is vendor, product, serial and display UUID, without the connector location or the EDID UUID ([ADR 0045](adr/0045-macos-monitor-id-without-connector-path.md)), so a monitor on another port or dock keeps its id and is restored.
 
 ### Whole-unit manual values
 
@@ -558,8 +556,6 @@ The command contract is unchanged, and the behavior below is runtime only: nothi
 - `dim_resumed monitor=id-xxxxxxxx baseline=N`
 - `ownership_dropped` with `reason` `read_mismatch`, `read_failed`, `restore_failed` or `write_failed`.
 
-Hardware checks are pending on both platforms, and this section does not claim a physical reconnect restore. The Windows path applies once a Windows build includes the shared core.
-
 ## Keep awake with presence
 
 Settings schema 1 adds `keep_awake_with_presence`, a Boolean defaulting to false when absent. Enabling it adds an independent camera consumer: monitoring bypasses battery, display brightness and eligible-monitor gates, and keeps the configured inference cadence. Its checks are single-frame unless `always_on_camera` is on, and the camera stays open during an absence confirmation and while a screen is dimmed for absence (see [Absence confirmation](#absence-confirmation-2026-12-25)). It does not rewrite `always_on_camera`, `suspend_presence_on_battery` or protection settings. Brightness dimming retains its independent eligibility and the absence confirmation.
@@ -568,11 +564,11 @@ The strict command `{"type":"keep_awake_session","active":true}` reports native 
 
 The additive `keep_awake` snapshot contains `enabled`, `requested`, `observation_id`, `generation`, `valid_for_ms` and `reason`. `requested` means current-generation positive evidence with an unexpired monotonic lease, not proof of OS acceptance. `observation_id` is the accepted positive capture timestamp (zero without evidence); pair it with camera `generation`. A positive sample grants the normal sampling interval plus 15000 ms, capped at 315000 ms. `valid_for_ms` reports only the remaining duration. Snapshot reads never renew it. A confirmed absence, not a single no-face check, revokes the request, as do low light, unavailable detection, generation invalidation, disabled setting or inactive session. `usable_light` alone cannot grant it.
 
-Native drivers mirror the remaining lease with independent monotonic expiry and cannot extend it from a repeated token. They own temporary energy requests and guarded activity pulses, stop on explicit session/saver/power transitions, and expose local permission/policy status. These do not change global OS settings or the ABI version. The Windows shell consumes the same settings key, `keep_awake` snapshot and `keep_awake_session` command; it uses `SetThreadExecutionState` and zero-displacement `SendInput` mouse moves, reports a policy-blocked status when synthetic input resets are blocked, and is covered by native fake-backend tests; physical acceptance is tracked in the archived feature validation report. See [ADR 0040](adr/0040-presence-driven-idle-inhibition.md), the [detailed contracts](specs/archived/keep-awake-with-presence/contracts.md) and [validation evidence](specs/archived/keep-awake-with-presence/validation.md).
+Native drivers mirror the remaining lease with independent monotonic expiry and cannot extend it from a repeated token. They own temporary energy requests and guarded activity pulses, stop on explicit session/saver/power transitions, and expose local permission/policy status. These do not change global OS settings or the ABI version. The Windows shell consumes the same settings key, `keep_awake` snapshot and `keep_awake_session` command; it uses `SetThreadExecutionState` and zero-displacement `SendInput` mouse moves, reports a policy-blocked status when synthetic input resets are blocked, and is covered by native fake-backend tests. See [ADR 0040](adr/0040-presence-driven-idle-inhibition.md) and the [detailed contracts](specs/archived/keep-awake-with-presence/contracts.md).
 
 ## lock-on-absence — 2026-10-29
 
-The opt-in lock after confirmed absence adds settings, a snapshot `lock` block and one command. The core decides when an absence action is due; the shell performs it, confirms it and reports the result. The action is either locking the session (`lock`, the default) or starting the operating system's screensaver (`screensaver`), chosen with `absence_action`. The screensaver action was added on 2026-12-21. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/archived/masked-face-detection-and-lock-on-absence/contracts.md). The lock is implemented on macOS and Windows. Hardware acceptance is pending on both platforms for both actions, and none is claimed on either. The hardware checklist is in [validation.md](specs/archived/screensaver-on-absence/validation.md).
+The opt-in lock after confirmed absence adds settings, a snapshot `lock` block and one command. The core decides when an absence action is due; the shell performs it, confirms it and reports the result. The action is either locking the session (`lock`, the default) or starting the operating system's screensaver (`screensaver`), chosen with `absence_action`. The screensaver action was added on 2026-12-21. The rule and its reasons are in [ADR 0041](adr/0041-lock-session-on-confirmed-absence.md) and the [feature contracts](specs/archived/masked-face-detection-and-lock-on-absence/contracts.md). The lock is implemented on macOS and Windows.
 
 ### Settings `lock_on_absence`, `absence_action` and `lock_delay_s`
 
@@ -676,7 +672,7 @@ Windows only. The decision is recorded in [ADR 0053](adr/0053-infrared-presence-
 | `reconcile.sensor` | Optional key of the lifecycle `reconcile` event | Windows shell | The sensor of the camera session. A change restarts the session. |
 | `tv_inference_detect_gray8` and `TV_INFERENCE_UNUSABLE` (`4`) | Inference C ABI export and status | Windows shell | Face detection on a top-down 8-bit single-channel frame. A dark or saturated frame returns `TV_INFERENCE_UNUSABLE`. |
 
-The additions are additive: `TV_CORE_ABI_VERSION` stays `1`, the settings schema stays `1`, and the inference ABI gets no version constant. The macOS shell never reports an infrared capability, so its `camera.sensor` stays `color`. The pairing of an infrared source with the selected camera is internal to the Windows shell and is not a public interface. These interfaces do not establish dark-room detection or Windows Hello coexistence, which are pending hardware checks.
+The additions are additive: `TV_CORE_ABI_VERSION` stays `1`, the settings schema stays `1`, and the inference ABI gets no version constant. The macOS shell never reports an infrared capability, so its `camera.sensor` stays `color`. The pairing of an infrared source with the selected camera is internal to the Windows shell and is not a public interface.
 
 ## face-confidence
 

@@ -33,10 +33,6 @@
   - Router outstanding-action inputs are not wired. The C ABI `tv_submit` returns only a status, so the key router does not receive outstanding-action inputs from the core.
   - Hook removal while idle is noticed only on the next key press, because the watchdog runs only while a key is held.
   - A user-forced Efficiency mode may delay the hook. The delay is logged (see [ADR 0020](0020-windows-efficiency-ecoqos-user-managed-mode.md)).
-- Evidence:
-  - [Spike S2b](../specs/archived/windows-version/validation/spike-s2b-audio.md): the NVIDIA HDMI endpoint has the same container id as the DELL monitor. The default output on this machine is the headset, so keys pass through (K3 expected). The AMD and DisplayPort/USB-C paths are not exercised.
-  - `native/windows/Tests/key_route.cpp` holds watchdog and route tests.
-  - Hardware rows K1 to K4 are not run.
 
 ## Non-Obvious Constraints
 

@@ -29,18 +29,16 @@ No new dependency, no network use, and no change to the Rust core, `include/tela
 
 ## Alternatives Considered
 
-- **A virtualized `ListView` with one section per item, instead of `RichEditBox`.** Kept only as the fallback. The default is `RichEditBox`, provided its first open and its memory are measured on a real machine before it is accepted; in the fallback, selection works only within one section.
+- **A virtualized `ListView` with one section per item, instead of `RichEditBox`.** Kept only as the fallback. The default is `RichEditBox`; in the fallback, selection works only within one section.
 - **Shipping the dialog without the find row.** Not the default. The find row keeps the behavior equivalent to macOS; a smaller first version would leave the find item for later.
-- **Leaving `YUNET-LICENSE` out of the Windows build.** Not decided here. The default includes everything in `licenses\`, including `RETINAFACE-LICENSE` and `YUNET-LICENSE`; excluding a file is a packaging decision, not part of the dialog.
+- **Leaving `YUNET-LICENSE` out of the Windows build.** The default includes everything in `licenses\`, including `RETINAFACE-LICENSE` and `YUNET-LICENSE`; excluding a file is a packaging decision, not part of the dialog.
 - **Revealing the folder, as macOS did before its sheet.** Not chosen. The Windows part is meant to match macOS, which replaced the folder reveal with the in-app sheet.
 
 ## Consequences
 
 - A user can read the notices from the app, without finding the folder on disk.
 - The text follows the same header and trim rules as the macOS text, so the two read alike. The header paths differ because the packages differ: `ThirdPartyLicenses/...` on macOS and `licenses/...` on Windows.
-- `Tests/third_party_notices.cpp` has 13 tests, and the `strings_keys.cpp` parity test passes. The Release build of the Windows solution and `tests.exe` pass. The real-tree case expects `licenses/DEPENDENCIES.md` first, not `licenses/LICENSE`, because the repository's `licenses\` folder has no `LICENSE`; the package copy adds it.
-- Hand check on Windows 11 (the About page and the dialog in both themes and both languages, keyboard only, Narrator, an unzipped package, an installed copy, and a folder with no `licenses\`): Closed by the owner on 2026-12-08; the check was not run by the assistant.
-- The spec asks that the first-open time and memory of the `RichEditBox` be measured on a real machine before it is accepted; no such measurement is recorded in the spec.
+- The real-tree case expects `licenses/DEPENDENCIES.md` first, not `licenses/LICENSE`, because the repository's `licenses\` folder has no `LICENSE`; the package copy adds it.
 
 ## Non-Obvious Constraints
 

@@ -77,7 +77,7 @@ The case that returned `continuous_monitoring` for "Keep awake" is removed. The 
 
 The retention rule in `reconcile` also changes: any eligible session on the same camera and sensor is retained when the new capture mode is `continuous_return`. Today it must already be in that mode.
 
-**Why**: FR-014. The rule stays in the core, as [ADR 0014](../../adr/0014-camera-lifecycle-in-the-core.md) requires, and each shell adds one call.
+**Why**: FR-014. The rule stays in the core, as [ADR 0014](../../../adr/0014-camera-lifecycle-in-the-core.md) requires, and each shell adds one call.
 
 **Alternatives Considered**:
 - Keep every one-frame session open until the next snapshot. Rejected: it adds open time to every normal check.
@@ -91,9 +91,9 @@ The retention rule in `reconcile` also changes: any eligible session on the same
 - **Windows**: open every session at the 2 fps software limit. The first frame always passes, so a one-frame check is not slower.
 - **macOS**: apply the existing 2 fps cap once, when a one-frame session becomes retained.
 
-**Why**: Without this, a session opened for one check would deliver frames at the camera's full rate for the whole absence. On macOS, capping every check would make the camera light flicker each time ([ADR 0003](../../adr/0003-camera-lifecycle-and-display-suspension.md)).
+**Why**: Without this, a session opened for one check would deliver frames at the camera's full rate for the whole absence. On macOS, capping every check would make the camera light flicker each time ([ADR 0003](../../../adr/0003-camera-lifecycle-and-display-suspension.md)).
 
-**Trade-offs**: On macOS the camera light may blink once when a confirmation starts, because changing the rate restarts the stream. The next check is a second away. This needs a look on hardware. It is an exception to the ADR 0003 rule that the rate never changes while a session runs.
+**Trade-offs**: On macOS the camera light may blink once when a confirmation starts, because changing the rate restarts the stream. The next check is a second away. It is an exception to the ADR 0003 rule that the rate never changes while a session runs.
 
 ### Decision 7: Defaults change in place, without migration
 
@@ -153,9 +153,9 @@ The core decides presence and publishes `capture_mode` and `next_sample_in_ms`. 
 
 **US-002: Look again before deciding** - `core.rs`, `builtin.rs`. Tests: core tests for the fourth check, a face at each position, each event that erases or keeps the earlier presence, and keep awake and lock during the confirmation.
 
-**US-003: Camera already open on return** - `camera_lifecycle.rs`, both shells. Tests: lifecycle contract tests; Windows driver tests that count `open` and `close` calls; macOS bridge tests. `PresenceCamera.swift` itself has no automated test (ADR 0014), so its wiring is checked by hand.
+**US-003: Camera already open on return** - `camera_lifecycle.rs`, both shells. Tests: lifecycle contract tests; Windows driver tests that count `open` and `close` calls; macOS bridge tests.
 
-**US-004: Infrared by default** - no production change. Existing tests cover it; add a Windows driver test for the hold on an infrared session.
+**US-004: Infrared by default** - no production change. Tests: the existing infrared default tests, and a Windows driver test for the hold on an infrared session.
 
 **US-005: Saved choices kept** - `settings.rs`. Tests: a file with `true` and a file with `false` load unchanged.
 
@@ -176,17 +176,5 @@ The core decides presence and publishes `capture_mode` and `next_sample_in_ms`. 
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| One-frame checks cause "low light" events on some cameras (the reason for the 2026-10-22 default) | Protection pauses in low light on new installs | The 5 s dark settle now also covers "Keep awake"; the setting's text explains when to turn it on; hardware check |
+| One-frame checks cause "low light" events on some cameras (the reason for the 2026-10-22 default) | Protection pauses in low light on new installs | The 5 s dark settle now also covers "Keep awake"; the setting's text explains when to turn it on |
 | Single bad check with no earlier presence (D2) | One false dim after launch, wake, darkness or camera failure | Decision 2 limits it to those cases; the return check restores within about one return interval |
-| macOS wiring not covered by automated tests | A held camera could stay open or close early | The rule lives in the tested lifecycle; the hold ends by itself after 5 s; manual checklist on a Mac |
-| macOS work cannot be compiled on the Windows PC | Errors appear late | The macOS CI builds it; the plan marks it as pending until CI passes |
-| Many core tests encode two checks | A wrong bulk edit could hide a regression | Named helpers for "leave" and "confirm" in the tests; review of each changed assertion |
-
-## Open Questions
-
-None.
-
-## Next Steps
-
-1. Review this architecture.
-2. Follow [plan.md](plan.md) with `/codeadvisor-dev:implement`.

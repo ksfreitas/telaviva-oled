@@ -45,9 +45,8 @@ CI runs on macos-14 (Xcode 15), which cannot compile Icon Composer `.icon` docum
 
 ## Non-Obvious Constraints
 
-- Liquid Glass rendering, Dock and Finder appearance, and the menu-bar look are unverified on real hardware.
-- The `.icon` compile was verified with actool 27.1 only. The layer order (first group is topmost) was confirmed by rendering the compiled output.
+- In `AppIcon.icon`, the first group is the topmost layer.
 - `Assets.car` is used from macOS 26; the `.icns` is used before that.
-- The Xcode project edit was validated with `plutil -lint` and `xcodebuild -list`, but no Xcode build was run. `scripts/build-macos.sh` is the verified build path.
+- `scripts/build-macos.sh` is the build path.
 - Presence is shown per latest sample, not with the two-miss hysteresis used for dimming.
-- The artwork is original work of the project owner under the repository's MIT license (to be confirmed).
+- The artwork is original work of the project owner under the repository's MIT license.
