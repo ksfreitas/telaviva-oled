@@ -160,7 +160,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         // A history change counts as a camera change, like a changed selected_camera_id. With no history,
         // the legacy ID is the key, which matches the one-entry history it implies.
         let nextCameraKey = nextCameraHistory.isEmpty ? nextCameraID : nextCameraHistory.joined(separator: "\n")
-        let nextAlwaysOn = snapshot.settings?.always_on_camera ?? true
+        let nextAlwaysOn = snapshot.settings?.always_on_camera ?? false
         let nextMinConfidence = FaceConfidence.minimum(percent: snapshot.settings?.face_confidence_percent)
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
@@ -191,6 +191,11 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             self.mode = nextMode
             self.captureMode = nextCaptureMode
             self.generation = nextGeneration
+            // A session opened for one check and now retained gets the frame-rate cap once; the camera light
+            // may blink, because changing the rate restarts the stream.
+            let wasContinuous = previousCaptureMode == "continuous_return" || previousCaptureMode == "continuous_monitoring"
+            let isContinuous = nextCaptureMode == "continuous_return" || nextCaptureMode == "continuous_monitoring"
+            if !stop, self.sampling, !wasContinuous, isContinuous { self.setCaptureRate() }
             // The core owns the retry schedule; the shell only obeys retry_in_ms.
             if let retryMs = snapshot.camera?.retry_in_ms {
                 if self.retryTimer == nil || self.retryTimerGeneration != nextGeneration {
@@ -357,6 +362,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         capture.startRunning()
         // The preset selects the active format only once the session runs, so the rate is matched to that format.
         // Retained sessions only: a single-frame session is too short to benefit, and the cap would just make the LED flicker at start.
+        // A one-frame session that becomes retained is capped in `apply`.
         if captureMode == "continuous_return" || captureMode == "continuous_monitoring" { setCaptureRate() }
     }
 
@@ -369,8 +375,8 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     /// Caps the delivered frame rate of the open session. Best effort: it only ever writes a duration taken from,
     /// or strictly inside, a range the active format reports, because AVFoundation raises an Objective-C
     /// exception, which Swift cannot catch, for anything else. Must run after `startRunning`, when the session
-    /// preset has selected the active format. Called once per session: changing the rate of a running camera
-    /// restarts its stream and blinks the LED.
+    /// preset has selected the active format. Called once per session, at start or when a one-frame session becomes
+    /// retained: changing the rate of a running camera restarts its stream and blinks the LED.
     private func setCaptureRate() {
         guard let device = activeDevice, !captureRateControlDisabled else { return }
         let supportedRanges = device.activeFormat.videoSupportedFrameRateRanges
@@ -553,7 +559,13 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             scheduleDarkSettleCheck()
             return
         }
-        report(status: status, cameraStatus: status == "unavailable" ? "error" : "ready", confidence: result.confidence)
+        let submitted = report(status: status, cameraStatus: status == "unavailable" ? "error" : "ready", confidence: result.confidence)
+        // A no-face result starts or continues the core's absence check: a session that would close is held
+        // until the next snapshot keeps or stops it (ADR 0057).
+        if submitted, status == "absent", !keepSessionOpen {
+            lifecycle.holdSession(now: cameraClockNow())
+            keepSessionOpen = true
+        }
     }
 
     private func ensureDetector() -> Bool {
@@ -648,8 +660,10 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// `confidence` is sent only with present or absent, the only statuses the core accepts it with.
-    private func report(status: String, cameraStatus: String, confidence: Float? = nil) {
-        guard !stopped, lifecycle.acceptsCallback(generation: sampleGeneration) else { return }
+    /// Returns whether the observation was submitted.
+    @discardableResult
+    private func report(status: String, cameraStatus: String, confidence: Float? = nil) -> Bool {
+        guard !stopped, lifecycle.acceptsCallback(generation: sampleGeneration) else { return false }
         let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
         lastReportedCameraStatus = cameraStatus
         wakeLog.debug("presence_report status=\(status, privacy: .public) camera_status=\(cameraStatus, privacy: .public) at_ms=\(timestamp, privacy: .public)")
@@ -660,6 +674,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             observation["confidence"] = Double(reported)
         }
         core?.submit(observation)
+        return true
     }
 
     private func cameraClockNow() -> TimeInterval {

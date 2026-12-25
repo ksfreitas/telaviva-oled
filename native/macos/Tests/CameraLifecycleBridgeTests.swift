@@ -11,6 +11,7 @@ private struct CameraLifecycleBridgeTests {
         staleCallbackIsRejected()
         rejectedEventFaultsTheLifecycle()
         tenThousandStepsComplete()
+        heldSessionIsKeptOrStoppedByTheNextSnapshot()
         print("Camera lifecycle bridge tests passed")
     }
 
@@ -92,5 +93,27 @@ private struct CameraLifecycleBridgeTests {
             if lifecycle.acceptsCallback(generation: 1) { accepted += 1 }
         }
         expect(accepted == 10_000, "every one of 10,000 steps must return a result")
+    }
+
+    /// A hold opened after a no-face result keeps a one-frame session until the next snapshot. A retained snapshot
+    /// keeps the session, and a one-frame snapshot stops it.
+    private static func heldSessionIsKeptOrStoppedByTheNextSnapshot() {
+        let retained = CameraLifecycle()
+        _ = retained.reconcile(mode: "face", captureMode: "single_frame", generation: 1,
+                               cameraID: "camera-a", alwaysOn: false)
+        retained.holdSession(now: 0)
+        expect(retained.frame(at: 1) == .discardWarmup, "a held session must discard frames until the next snapshot")
+        expect(!retained.reconcile(mode: "face", captureMode: "continuous_return", generation: 1,
+                                   cameraID: "camera-a", alwaysOn: false),
+               "a retained snapshot must keep the held session")
+
+        let oneFrame = CameraLifecycle()
+        _ = oneFrame.reconcile(mode: "face", captureMode: "single_frame", generation: 1,
+                               cameraID: "camera-a", alwaysOn: false)
+        oneFrame.holdSession(now: 0)
+        expect(oneFrame.frame(at: 1) == .discardWarmup, "a held session must discard frames until the next snapshot")
+        expect(oneFrame.reconcile(mode: "face", captureMode: "single_frame", generation: 1,
+                                  cameraID: "camera-a", alwaysOn: false),
+               "a one-frame snapshot must stop the held session")
     }
 }

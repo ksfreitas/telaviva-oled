@@ -93,6 +93,12 @@ final class CameraLifecycle {
         booleanResult(["type": "begin_dark_settle", "now": now]) ?? false
     }
 
+    /// Holds a one-frame session open after a no-face result until the next `reconcile`, which keeps or stops
+    /// it. Without one, `frame(at:)` expires the hold after five seconds (ADR 0057).
+    func holdSession(now: TimeInterval) {
+        acknowledge(["type": "hold_session", "now": now])
+    }
+
     func isCurrentAssessment(_ token: UInt64) -> Bool {
         booleanResult(["type": "is_current_assessment", "token": token]) ?? false
     }

@@ -100,7 +100,7 @@ private func runLeaseTests() {
     controller.update(enabled: true, requested: true, generation: 1, observationID: 11, validForMilliseconds: 3_000)
     expect(backend.acquireCount == 2, "a newer positive observation replaces the old lease")
     controller.update(enabled: true, requested: false, generation: 1, observationID: 0, validForMilliseconds: 0)
-    expect(backend.releaseCount == 2, "first absent snapshot with reset observation id releases current inhibition")
+    expect(backend.releaseCount == 2, "confirmed absent snapshot with reset observation id releases current inhibition")
     controller.update(enabled: true, requested: true, generation: 1, observationID: 11, validForMilliseconds: 3_000)
     expect(backend.acquireCount == 2, "a revoked positive token cannot replay after absence")
     controller.update(enabled: true, requested: true, generation: 1, observationID: 12, validForMilliseconds: 3_000)

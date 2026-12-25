@@ -222,7 +222,7 @@ TEST(settings_payload_default_values)
     CHECK_EQ(scalarFor(draft, "suspend_presence_on_battery"), std::string("true"));
     CHECK_EQ(scalarFor(draft, "presence_protection_enabled"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "presence_min_brightness_percent"), std::string("20"));
-    CHECK_EQ(scalarFor(draft, "always_on_camera"), std::string("true"));
+    CHECK_EQ(scalarFor(draft, "always_on_camera"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "screensaver_protection_enabled"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "keep_awake_with_presence"), std::string("false"));
     CHECK_EQ(scalarFor(draft, "launch_at_login"), std::string("false"));
@@ -537,12 +537,21 @@ TEST(settings_payload_round_trip_osd_switches_survive)
     CHECK_EQ(scalarOf(json, "osd_volume_enabled"), std::string("true"));
 }
 
-TEST(settings_payload_always_on_camera_missing_key_defaults_to_true)
+TEST(settings_payload_always_on_camera_missing_key_defaults_to_false)
 {
-    // A settings file without the key, such as one written before the default changed, must read as true.
+    // A settings file without the key, such as one written before the default changed, must read as false.
     const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"locale":"auto"}})");
     const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
+    CHECK(!draft.alwaysOnCamera);
+}
+
+// The non-default true is read from the snapshot and written back unchanged.
+TEST(settings_payload_always_on_camera_true_survives_draft_from_snapshot)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(R"({"settings":{"always_on_camera":true}})");
+    const telaviva::SettingsDraft draft = telaviva::draftFromSnapshotSettings(s.settings);
     CHECK(draft.alwaysOnCamera);
+    CHECK_EQ(scalarFor(draft, "always_on_camera"), std::string("true"));
 }
 
 TEST(settings_payload_builtin_option_defaults_to_false)

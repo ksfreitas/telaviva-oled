@@ -242,13 +242,13 @@
     <value>Manter a câmera ligada</value>
   </data>
   <data name="alwaysOnCameraHelp" xml:space="preserve">
-    <value>Mantém a câmera ligada entre as verificações, respeitando as pausas por bateria e tela desligada.</value>
+    <value>Mantém a câmera ligada entre as verificações, respeitando as pausas por bateria e tela desligada. Com esta opção desligada, a câmera ainda fica ligada enquanto o app confirma que você saiu e aguarda seu retorno.</value>
   </data>
   <data name="alwaysOnCameraWarningTitle" xml:space="preserve">
-    <value>Se desligar esta opção</value>
+    <value>Quando ligar esta opção</value>
   </data>
   <data name="alwaysOnCameraWarning" xml:space="preserve">
-    <value>Algumas câmeras passam a ter problemas de detecção e eventos de "pouca iluminação", porque a câmera é aberta só a cada verificação.</value>
+    <value>Ligue esta opção se a câmera deixa de ver rostos ou indica "pouca iluminação" ao abrir a cada verificação. A câmera e a luz dela ficam ligadas e consomem mais energia.</value>
   </data>
   <data name="faceConfidence.title" xml:space="preserve">
     <value>Confiança mínima do rosto</value>

@@ -25,7 +25,8 @@ namespace {
 constexpr std::chrono::milliseconds kWatchdog{5000};
 constexpr std::chrono::milliseconds kSettle{5000};
 constexpr std::chrono::milliseconds kDetectorIdle{30000};
-// Retained capture rate from contracts.md. Single-frame sessions pass 0 and keep the device rate.
+// Software limit of analysed frames for every session: a one-frame session may be retained after its
+// first check, and the first frame always passes, so a single check is not slower.
 constexpr double kRetainedFps = 2.0;
 // An unusable infrared frame inside this many seconds after the open is ignored: the illuminator may still be
 // settling. The session stays open until a usable frame arrives or the acquisition window ends at open + 5 s.
@@ -357,8 +358,12 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
             // Only present and absent are infrared presence results. Anything else is a non-result: it
             // reports infrared_status, closes the session and leaves presence and the camera status alone.
             if (analysis.status == AnalysisStatus::Present || analysis.status == AnalysisStatus::Absent) {
-                reportLocked(statusName(analysis.status), nullptr, CameraSensor::Infrared,
-                             presenceConfidence(analysis));
+                const bool sent = reportLocked(statusName(analysis.status), nullptr, CameraSensor::Infrared,
+                                               presenceConfidence(analysis));
+                if (sent && analysis.status == AnalysisStatus::Absent && !keep) {
+                    holdSession();
+                    keep = true;
+                }
             } else if (analysis.status == AnalysisStatus::Unusable &&
                        frame.steadySeconds < sessionOpenedAt_ + kInfraredUnusableGraceSeconds) {
                 // An unusable frame early in the open is ignored: nothing is submitted and the session stays open for
@@ -378,7 +383,12 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
             // The settle reports the outcome later, so nothing is sent now.
             keep = true;
         } else {
-            reportLocked(statusName(analysis.status), nullptr, CameraSensor::Color, presenceConfidence(analysis));
+            const bool sent = reportLocked(statusName(analysis.status), nullptr, CameraSensor::Color,
+                                           presenceConfidence(analysis));
+            if (sent && analysis.status == AnalysisStatus::Absent && !keep) {
+                holdSession();
+                keep = true;
+            }
         }
         if (!keep) {
             stopCapture(end);
@@ -497,12 +507,14 @@ private:
 
     // Under the mutex. Sends the result only when the lifecycle accepts the sample's generation.
     // The sensor is named only for infrared, so color observations keep their wire form.
-    void reportLocked(const char* status, const char* cameraStatus, CameraSensor sensor = CameraSensor::Color,
+    // Returns false when the lifecycle does not accept the generation (nothing is submitted), and true after
+    // submitter_.submit.
+    bool reportLocked(const char* status, const char* cameraStatus, CameraSensor sensor = CameraSensor::Color,
                       std::optional<double> confidence = std::nullopt)
     {
         const std::string reply = lifecycle_.step(generationEvent(sampleGeneration_));
         if (rawField(reply, "value") != "true") {
-            return;
+            return false;
         }
         lastCameraStatus_ = cameraStatus != nullptr ? cameraStatus : "ready";
         std::optional<std::string> field;
@@ -511,6 +523,7 @@ private:
         }
         submitter_.submit(
             buildPresenceObservation(status, clock_.epochMillis(), sampleGeneration_, field, sensor, confidence));
+        return true;
     }
 
     // Under the mutex. Reports one infrared attempt as infrared_status. It is a non-result: presence, the
@@ -693,7 +706,7 @@ private:
         lifecycle_.step(timedEvent("begin_acquisition", clock_.steadySeconds()));
         armCaptureTimeout(std::nullopt, fx);
         fx.openId = activeCameraId_;
-        fx.openFps = continuous() ? kRetainedFps : 0.0;
+        fx.openFps = kRetainedFps;
         fx.openSensor = sessionSensor_;
     }
 
@@ -762,6 +775,10 @@ private:
         lock.unlock();
         flush(fx);
     }
+
+    // Under the mutex. Keeps a one-frame session open while the core decides about a no-face result: the next
+    // snapshot keeps or closes it, and the lifecycle expires the hold after 5 s without one (ADR 0057).
+    void holdSession() { lifecycle_.step(timedEvent("hold_session", clock_.steadySeconds())); }
 
     // Under the mutex. Starts the dark settle of a single-frame face sample, once per sample.
     bool startDarkSettle(Effects& fx)

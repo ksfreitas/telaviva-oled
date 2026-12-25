@@ -242,13 +242,13 @@
     <value>Keep camera on</value>
   </data>
   <data name="alwaysOnCameraHelp" xml:space="preserve">
-    <value>Keeps the camera on between checks while respecting battery and display sleep pauses.</value>
+    <value>Keeps the camera on between checks while respecting battery and display sleep pauses. When this is off, the camera still stays on while the app confirms that you left and waits for you to return.</value>
   </data>
   <data name="alwaysOnCameraWarningTitle" xml:space="preserve">
-    <value>If you turn this off</value>
+    <value>When to turn this on</value>
   </data>
   <data name="alwaysOnCameraWarning" xml:space="preserve">
-    <value>Some cameras start having detection problems and "low light" events, because the camera is opened only for each check.</value>
+    <value>Turn this on if your camera misses faces or reports "low light" when it opens for each check. The camera and its light then stay on and use more energy.</value>
   </data>
   <data name="faceConfidence.title" xml:space="preserve">
     <value>Minimum face confidence</value>

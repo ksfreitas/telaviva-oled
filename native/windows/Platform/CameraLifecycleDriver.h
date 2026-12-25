@@ -98,6 +98,8 @@ public:
     //  - begin_dark_settle: called when a single-frame face sample is insufficient_light.
     //    Only the first dark result of a sample starts a settle; the camera stays open and
     //    frames are discarded until it ends. The next frame after the settle is final.
+    //  - hold_session: sent after a submitted absent face result when the session would close. The camera stays
+    //    open and frames are discarded until the next snapshot keeps or closes it; 5 s without one expires it.
     //  - timed_out: checked when the watchdog fires. A passed deadline stops the camera and
     //    reports unavailable with busy.
     //  - cancel_deadlines: called whenever the camera stops or the policy changes.

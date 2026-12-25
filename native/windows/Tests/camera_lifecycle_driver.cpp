@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -51,6 +52,9 @@ public:
     {
         ++detectCalls;
         minConfidences.push_back(minConfidence);
+        if (duringDetect) {
+            duringDetect();
+        }
         return detectResult;
     }
 
@@ -68,6 +72,7 @@ public:
     int assessCalls = 0;
     int releaseCalls = 0;
     std::vector<float> minConfidences;  // minimum passed to each detect call, in order
+    std::function<void()> duringDetect;  // when set, runs inside detect, as a snapshot arriving during analysis would
 };
 
 // Records every submitted command, in order.
@@ -369,7 +374,180 @@ TEST(lifecycle_driver_face_absent_reports_absent_without_camera_status)
 
     CHECK(hasPresence(rig.submitter, "absent", ""));
     CHECK_EQ(presenceCount(rig.submitter), 1);
+    // The no-face result holds the session open until the next snapshot ends the hold.
+    CHECK(rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 0);
+}
+
+TEST(lifecycle_driver_single_frame_absent_holds_the_session_and_discards_the_next_frame)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "absent", ""));
+    CHECK_EQ(eventCount(rig.lifecycle, "\"type\":\"hold_session\""), 1);
+    CHECK(rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 0);
+
+    // The held session discards the next frame, so it is not analysed.
+    rig.clock.advance(0.5);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK(rig.camera.isOpen());
+}
+
+// The whole held sequence: the first no-face check, three more checks under continuous_return, a dimmed check,
+// a face and then a single_frame snapshot. The camera opens once and closes once.
+TEST(lifecycle_driver_held_absent_stays_open_through_continuous_checks_and_closes_on_single_frame)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(rig.camera.isOpen());
+
+    // Each continuous_return snapshot arms the next check 1000 ms later, and the same session serves it.
+    for (int check = 0; check < 3; ++check) {
+        rig.driver.onSnapshot(snapshotFor("face", "continuous_return", 5, 1000.0, false));
+        advanceSeconds(rig, 1);
+        deliverFrame(rig);
+    }
+    CHECK_EQ(presenceCount(rig.submitter), 4);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK(rig.camera.isOpen());
+
+    // The dimmed check reports insufficient light at once, and the session stays open.
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_return", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "insufficient_light", ""));
+    CHECK(rig.camera.isOpen());
+
+    // A face under continuous_return is reported and the session still stays open.
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_return", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(rig.camera.isOpen());
+
+    // The single_frame snapshot ends the session: one open and one close in total.
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
     CHECK(!rig.camera.isOpen());
+    CHECK_EQ(openCount(rig), 1);
+    CHECK_EQ(rig.camera.counters().close, 1);
+}
+
+// A single_frame snapshot ends a hold even when it is identical to the snapshot that started it. The next check is
+// due after nextSampleInMs, so the camera opens again only then.
+TEST(lifecycle_driver_identical_single_frame_snapshot_ends_the_hold_and_schedules_the_next_check)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK(rig.camera.isOpen());
+
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 1);
+    CHECK_EQ(openCount(rig), 1);
+
+    advanceSeconds(rig, 1);
+    CHECK_EQ(openCount(rig), 2);
+    deliverFrame(rig);
+    CHECK_EQ(presenceCount(rig.submitter), 2);
+    CHECK(rig.camera.isOpen());
+}
+
+// A dropped report: a continuous_return snapshot for generation 6 arrives while generation 5 is analysed. The session
+// goes on, but the lifecycle refuses the generation 5 result, so nothing is submitted and the session is not held.
+// The camera closes.
+TEST(lifecycle_driver_dropped_absent_report_does_not_hold_the_session)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    rig.analyzer.duringDetect = [&rig] {
+        rig.driver.onSnapshot(snapshotFor("face", "continuous_return", 6, 1000.0, false));
+    };
+    deliverFrame(rig);
+
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK_EQ(eventCount(rig.lifecycle, "\"type\":\"hold_session\""), 0);
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 1);
+}
+
+// The infrared sensor holds the same way: the lit no-face result is reported as infrared and the session stays open.
+TEST(lifecycle_driver_infrared_absent_holds_the_session_and_discards_the_next_frame)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+    deliverLitInfraredFrame(rig);   // t=102.1
+    CHECK(hasPresence(rig.submitter, "absent", ""));
+    CHECK(contains(lastPresence(rig.submitter), "\"sensor\":\"infrared\""));
+    CHECK_EQ(eventCount(rig.lifecycle, "\"type\":\"hold_session\""), 1);
+    CHECK(rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 0);
+
+    // A lit frame inside the hold is discarded, so it is not analysed.
+    rig.clock.advance(0.5);
+    deliverInfraredFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK(rig.camera.isOpen());
+}
+
+// The hold lasts five seconds from the no-face result. With no snapshot in that time, the first frame at or after the
+// end finds the hold expired: it closes the camera and reports busy for color.
+TEST(lifecycle_driver_held_session_closes_on_the_first_frame_after_five_seconds_without_a_snapshot)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Absent};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);   // held from t=101
+    CHECK(rig.camera.isOpen());
+
+    advanceSeconds(rig, 5);   // t=106, no snapshot in those 5 s
+    deliverFrame(rig);
+    CHECK(!rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 1);
+    CHECK(hasPresence(rig.submitter, "unavailable", "busy"));
+    CHECK_EQ(presenceCount(rig.submitter), 2);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+}
+
+// Every open asks the backend for 2 fps, single-frame sessions included. Each open is checked, not only the first.
+TEST(lifecycle_driver_every_open_asks_for_two_fps)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);   // single-frame open, closed by the present result
+
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 6, 1000.0, false));
+    advanceSeconds(rig, 1);   // second open, single-frame again
+    deliverFrame(rig);
+
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_return", 7, 1000.0, false));
+    advanceSeconds(rig, 1);   // third open, retained
+    CHECK_EQ(openCount(rig), 3);
+    for (const FakeCamera::OpenCall& call : rig.camera.openCalls()) {
+        CHECK(call.targetFps == 2.0);
+    }
 }
 
 TEST(lifecycle_driver_dark_single_frame_waits_five_seconds_then_reports_settled_frame)

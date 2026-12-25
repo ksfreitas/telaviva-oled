@@ -54,7 +54,7 @@ struct SettingsSnapshot {
     double return_sampling_interval_s = 0.5;
     bool suspend_presence_on_battery = true;
     double presence_min_brightness_percent = 20.0;
-    bool always_on_camera = true;
+    bool always_on_camera = false;
     bool screensaver_protection_enabled = false;
     bool keep_awake_with_presence = false;
     bool launch_at_login = false;

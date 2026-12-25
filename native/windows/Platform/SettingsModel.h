@@ -19,7 +19,7 @@ struct SettingsDraft {
     double returnSamplingIntervalS = 0.5;
     bool suspendPresenceOnBattery = true;
     double presenceMinBrightnessPercent = 20;
-    bool alwaysOnCamera = true;
+    bool alwaysOnCamera = false;
     bool screensaverProtectionEnabled = false;
     bool keepAwakeWithPresence = false;
     bool hardwareKeysEnabled = false;

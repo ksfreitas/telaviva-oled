@@ -25,7 +25,7 @@ struct SettingsView: View {
     var builtIn: BuiltInControls? = nil
     @State private var locale = "auto"
     @State private var presence = false
-    @State private var alwaysOnCamera = true
+    @State private var alwaysOnCamera = false
     @State private var screensaver = false
     @State private var keepAwakeWithPresence = false
     @State private var lockOnAbsence = false
@@ -529,7 +529,7 @@ struct SettingsView: View {
         guard let value = core.snapshot.settings else { return }
         didLoad = true
         locale = value.locale; presence = value.presence_protection_enabled
-        alwaysOnCamera = value.always_on_camera ?? true
+        alwaysOnCamera = value.always_on_camera ?? false
         screensaver = value.screensaver_protection_enabled; battery = value.suspend_presence_on_battery
         keepAwakeWithPresence = value.keep_awake_with_presence ?? false
         lockOnAbsence = value.lock_on_absence ?? false

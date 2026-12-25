@@ -19,6 +19,7 @@ private struct CoreBridgeTests {
         presenceThresholdByDisplayJSON()
         coreSettingsInferenceDeviceJSON()
         keepAwakeSettingMigrationAndJSON()
+        alwaysOnCameraSettingDefault()
         osdSettingsDecodeAndJSON()
         keepAwakeSnapshotDecodes()
         keepAwakeSessionReconcilesOffToOnThroughTheCore()
@@ -240,6 +241,20 @@ private struct CoreBridgeTests {
                "full settings payload round-trips the enabled value")
         expect(enabled.json["suspend_presence_on_battery"] as? Bool == true,
                "keep-awake settings serialization retains the battery preference")
+    }
+
+    /// Settings from before the always-on option decode it as nil, and every save emits the default of false, which keeps
+    /// the camera in one-frame sessions. An explicit true is kept.
+    private static func alwaysOnCameraSettingDefault() {
+        let absent = decodeSettings([:])
+        expect(absent.always_on_camera == nil, "a snapshot without always_on_camera decodes with it absent")
+        expect((absent.json["always_on_camera"] as? Bool) == false,
+               "an absent always_on_camera is emitted as the default of false")
+        expect((CoreSettings().json["always_on_camera"] as? Bool) == false,
+               "a fresh settings value emits always_on_camera as false")
+        let enabled = decodeSettings(["always_on_camera": true])
+        expect((enabled.json["always_on_camera"] as? Bool) == true,
+               "an explicit always_on_camera of true is emitted as true")
     }
 
     /// The on-screen indicator settings decode when present and emit their defaults when absent; both keys are

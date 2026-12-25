@@ -273,7 +273,7 @@ TEST(keep_awake_revoked_token_cannot_be_replayed)
 
     controller.setSessionEligible(true);
     controller.update(true, true, 1, 10, 3000);
-    controller.update(true, false, 1, 0, 0);  // first absence
+    controller.update(true, false, 1, 0, 0);  // confirmed absence
     CHECK_EQ(backend.releases, 1);
 
     controller.update(true, true, 1, 10, 3000);  // replay of the revoked token
@@ -284,7 +284,7 @@ TEST(keep_awake_revoked_token_cannot_be_replayed)
     CHECK_EQ(backend.acquires, 2);
 }
 
-TEST(keep_awake_first_absence_releases_immediately)
+TEST(keep_awake_confirmed_absence_releases_immediately)
 {
     Timeline timeline;
     FakeBackend backend;
