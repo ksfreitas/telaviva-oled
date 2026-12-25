@@ -48,6 +48,24 @@ final class CameraLifecycle {
     var acquisitionPending: Bool { cached.acquisitionPending }
     var shouldKeepSession: Bool { cached.shouldKeepSession }
 
+    /// True for a capture mode that keeps the session open between checks.
+    static func isRetained(captureMode: String) -> Bool {
+        captureMode == "continuous_return" || captureMode == "continuous_monitoring"
+    }
+
+    /// True when a session already running for one check has just become retained, so it needs the
+    /// frame-rate cap once.
+    static func needsRateCap(previousCaptureMode: String, nextCaptureMode: String,
+                             stopped: Bool, sampling: Bool) -> Bool {
+        !stopped && sampling && !isRetained(captureMode: previousCaptureMode)
+            && isRetained(captureMode: nextCaptureMode)
+    }
+
+    /// True when a no-face result must hold a session that would otherwise close (ADR 0057).
+    static func shouldHold(submitted: Bool, status: String, keepSessionOpen: Bool) -> Bool {
+        submitted && status == "absent" && !keepSessionOpen
+    }
+
     init() {
         #if TELAVIVA_CORE
         var created: OpaquePointer?

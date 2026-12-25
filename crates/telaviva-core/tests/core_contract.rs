@@ -3297,6 +3297,19 @@ fn camera_presence_ignores_stale_generation_and_out_of_order_samples() {
         json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(40_000),"camera_generation":old_generation}),
     );
     assert_eq!(stale_after_sample["camera"]["presence"], "present");
+    // An ignored sample that had been counted would make the dim land earlier.
+    for offset in [41_000, 42_000, 43_000] {
+        let s = send(
+            &mut core,
+            json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(offset),"camera_generation":resumed["camera"]["generation"]}),
+        );
+        assert_eq!(s["monitors"][0]["presence_dimmed"], false);
+    }
+    let s = send(
+        &mut core,
+        json!({"type":"presence_observation","status":"absent","captured_at_ms":capture_time(44_000),"camera_generation":resumed["camera"]["generation"]}),
+    );
+    assert_eq!(s["monitors"][0]["presence_dimmed"], true);
 }
 
 // Ambient follow and per-monitor protection contracts from
@@ -5174,7 +5187,7 @@ fn present_after_the_first_miss_restores_the_presence_interval() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "screen", json!(70));
     enable_presence(&mut core);
-    // A face starts the count. One no-face check after it still confirms, at one second.
+    // A face starts the count. One no-face check after it starts the confirmation, due in one second.
     let s = presence_sample(&mut core, "present", 10_000);
     assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(10000.0));
     let s = presence_sample(&mut core, "absent", 20_000);
@@ -5219,7 +5232,17 @@ fn confirmation_cadence_is_one_second_and_return_interval_applies_only_while_dim
 }
 
 #[test]
-fn unprotected_monitor_misses_do_not_speed_up_sampling() {
+fn an_unprotected_monitor_is_never_dimmed_and_does_not_drive_the_camera() {
+    // Finds a monitor by its id, so the assertions do not depend on the snapshot order.
+    fn dimmed(snapshot: &Value, id: &str) -> bool {
+        snapshot["monitors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == id)
+            .unwrap()["presence_dimmed"]
+            == true
+    }
     // Monitor "a" is protected; monitor "b" is excluded with protection_disabled.
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "a", json!(70));
@@ -5229,11 +5252,21 @@ fn unprotected_monitor_misses_do_not_speed_up_sampling() {
         &mut core,
         json!({"type":"update_settings","settings":{"protection_disabled":["b"]}}),
     );
-    // The short cadence comes from the protected monitor "a" only.
-    let s = presence_sample(&mut core, "absent", 10_000);
-    assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(500.0));
-    // Only the unprotected monitor "b" is left: the camera is suspended, so there is no
-    // sampling cadence and misses cannot speed it up.
+    presence_sample(&mut core, "present", 10_000);
+    // The three checks before the fourth neither dim a monitor nor shorten the confirming cadence,
+    // which comes from the protected monitor "a" alone.
+    for offset in [20_000, 30_000, 40_000] {
+        let s = presence_sample(&mut core, "absent", offset);
+        assert_eq!(s["camera"]["next_sample_in_ms"].as_f64(), Some(1000.0));
+        assert!(!dimmed(&s, "a"));
+        assert!(!dimmed(&s, "b"));
+    }
+    // The fourth check dims the protected monitor "a" and never the excluded monitor "b".
+    let s = presence_sample(&mut core, "absent", 50_000);
+    assert!(dimmed(&s, "a"));
+    assert!(!dimmed(&s, "b"));
+    // With only the unprotected monitor "b" left, the camera is suspended and has no sampling
+    // cadence, so "b" cannot drive the camera.
     let mut core = Core::new(CoreOptions::default()).unwrap();
     discover_monitor(&mut core, "b", json!(70));
     enable_presence(&mut core);

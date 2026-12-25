@@ -391,7 +391,7 @@ TEST(lifecycle_driver_single_frame_absent_holds_the_session_and_discards_the_nex
     CHECK(rig.camera.isOpen());
     CHECK_EQ(rig.camera.counters().close, 0);
 
-    // The held session discards the next frame, so it is not analysed.
+    // The held session discards the next frame, so it is not analyzed.
     rig.clock.advance(0.5);
     deliverFrame(rig);
     CHECK_EQ(rig.analyzer.detectCalls, 1);
@@ -466,7 +466,7 @@ TEST(lifecycle_driver_identical_single_frame_snapshot_ends_the_hold_and_schedule
     CHECK(rig.camera.isOpen());
 }
 
-// A dropped report: a continuous_return snapshot for generation 6 arrives while generation 5 is analysed. The session
+// A dropped report: a continuous_return snapshot for generation 6 arrives while generation 5 is analyzed. The session
 // goes on, but the lifecycle refuses the generation 5 result, so nothing is submitted and the session is not held.
 // The camera closes.
 TEST(lifecycle_driver_dropped_absent_report_does_not_hold_the_session)
@@ -501,7 +501,7 @@ TEST(lifecycle_driver_infrared_absent_holds_the_session_and_discards_the_next_fr
     CHECK(rig.camera.isOpen());
     CHECK_EQ(rig.camera.counters().close, 0);
 
-    // A lit frame inside the hold is discarded, so it is not analysed.
+    // A lit frame inside the hold is discarded, so it is not analyzed.
     rig.clock.advance(0.5);
     deliverInfraredFrame(rig);
     CHECK_EQ(rig.analyzer.detectCalls, 1);

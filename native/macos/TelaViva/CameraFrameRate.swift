@@ -1,8 +1,9 @@
 import Foundation
 
-/// Frame rate of a retained capture session, in frames per second. It is set once, right after the session
-/// starts, and never changed while the session runs: changing the rate of a running camera restarts its
-/// stream and makes the camera LED blink. Matched to the nearest rate the camera supports.
+/// Frame rate of a retained capture session, in frames per second. It is set once, when the session becomes
+/// retained (at start, or when a running one-frame session is retained), and is not changed again while the
+/// session runs: changing the rate of a running camera restarts its stream and makes the camera LED blink.
+/// Matched to the nearest rate the camera supports.
 let sessionFrameRate: Double = 2
 
 /// One supported frame-rate range of a capture format, in frames per second. Cameras may expose several

@@ -12,6 +12,8 @@ private struct CameraLifecycleBridgeTests {
         rejectedEventFaultsTheLifecycle()
         tenThousandStepsComplete()
         heldSessionIsKeptOrStoppedByTheNextSnapshot()
+        heldSessionExpiresWithoutASnapshot()
+        shellDecisionsForAHeldSession()
         print("Camera lifecycle bridge tests passed")
     }
 
@@ -115,5 +117,48 @@ private struct CameraLifecycleBridgeTests {
         expect(oneFrame.reconcile(mode: "face", captureMode: "single_frame", generation: 1,
                                   cameraID: "camera-a", alwaysOn: false),
                "a one-frame snapshot must stop the held session")
+    }
+
+    /// A hold that no snapshot ends expires after five seconds.
+    private static func heldSessionExpiresWithoutASnapshot() {
+        let lifecycle = CameraLifecycle()
+        _ = lifecycle.reconcile(mode: "face", captureMode: "single_frame", generation: 1,
+                                cameraID: "camera-a", alwaysOn: false)
+        lifecycle.holdSession(now: 0)
+        expect(lifecycle.frame(at: 4.9) == .discardWarmup, "a hold must last five seconds")
+        expect(lifecycle.frame(at: 6) == .assessmentExpired, "a hold without a snapshot must expire")
+    }
+
+    /// The shell's decisions for a held session: whether a no-face result holds the session, and whether a
+    /// running session gets the frame-rate cap when it becomes retained.
+    private static func shellDecisionsForAHeldSession() {
+        expect(CameraLifecycle.shouldHold(submitted: true, status: "absent", keepSessionOpen: false),
+               "an absent submitted result must hold the session")
+        expect(!CameraLifecycle.shouldHold(submitted: false, status: "absent", keepSessionOpen: false),
+               "an unsubmitted result must not hold the session")
+        expect(!CameraLifecycle.shouldHold(submitted: true, status: "present", keepSessionOpen: false),
+               "a present result must not hold the session")
+        expect(!CameraLifecycle.shouldHold(submitted: true, status: "absent", keepSessionOpen: true),
+               "a session kept open must not be held again")
+        expect(CameraLifecycle.needsRateCap(previousCaptureMode: "single_frame", nextCaptureMode: "continuous_return",
+                                            stopped: false, sampling: true),
+               "a running session that becomes continuous_return must be capped")
+        expect(CameraLifecycle.needsRateCap(previousCaptureMode: "single_frame",
+                                            nextCaptureMode: "continuous_monitoring",
+                                            stopped: false, sampling: true),
+               "a running session that becomes continuous_monitoring must be capped")
+        expect(!CameraLifecycle.needsRateCap(previousCaptureMode: "single_frame", nextCaptureMode: "continuous_return",
+                                             stopped: true, sampling: true),
+               "a stopped session must not be capped")
+        expect(!CameraLifecycle.needsRateCap(previousCaptureMode: "single_frame", nextCaptureMode: "continuous_return",
+                                             stopped: false, sampling: false),
+               "a session that is not sampling must not be capped")
+        expect(!CameraLifecycle.needsRateCap(previousCaptureMode: "continuous_return",
+                                             nextCaptureMode: "continuous_monitoring",
+                                             stopped: false, sampling: true),
+               "a session already retained must not be capped again")
+        expect(!CameraLifecycle.needsRateCap(previousCaptureMode: "single_frame", nextCaptureMode: "single_frame",
+                                             stopped: false, sampling: true),
+               "a session that stays one-frame must not be capped")
     }
 }

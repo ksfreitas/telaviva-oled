@@ -25,9 +25,9 @@ namespace {
 constexpr std::chrono::milliseconds kWatchdog{5000};
 constexpr std::chrono::milliseconds kSettle{5000};
 constexpr std::chrono::milliseconds kDetectorIdle{30000};
-// Software limit of analysed frames for every session: a one-frame session may be retained after its
+// Software limit of analyzed frames for every session: a one-frame session may be retained after its
 // first check, and the first frame always passes, so a single check is not slower.
-constexpr double kRetainedFps = 2.0;
+constexpr double kSessionFps = 2.0;
 // An unusable infrared frame inside this many seconds after the open is ignored: the illuminator may still be
 // settling. The session stays open until a usable frame arrives or the acquisition window ends at open + 5 s.
 constexpr double kInfraredUnusableGraceSeconds = 3.0;
@@ -706,7 +706,7 @@ private:
         lifecycle_.step(timedEvent("begin_acquisition", clock_.steadySeconds()));
         armCaptureTimeout(std::nullopt, fx);
         fx.openId = activeCameraId_;
-        fx.openFps = kRetainedFps;
+        fx.openFps = kSessionFps;
         fx.openSensor = sessionSensor_;
     }
 

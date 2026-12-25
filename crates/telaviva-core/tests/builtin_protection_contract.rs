@@ -331,7 +331,7 @@ fn builtin_unavailable_calibrating_and_shutdown_empty_the_reasons() {
     }
     let s = presence_sample(&mut core, "absent", 5_000);
     assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
-    // Unavailable empties the reasons and clears the misses and the dim.
+    // Unavailable empties the reasons and clears the dim.
     let s = report(&mut core, false, 60.0, true, false, false);
     assert_eq!(s["builtin_protection"]["reasons"], json!([]));
     report(&mut core, true, 60.0, true, false, false);

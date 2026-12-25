@@ -193,9 +193,8 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             self.generation = nextGeneration
             // A session opened for one check and now retained gets the frame-rate cap once; the camera light
             // may blink, because changing the rate restarts the stream.
-            let wasContinuous = previousCaptureMode == "continuous_return" || previousCaptureMode == "continuous_monitoring"
-            let isContinuous = nextCaptureMode == "continuous_return" || nextCaptureMode == "continuous_monitoring"
-            if !stop, self.sampling, !wasContinuous, isContinuous { self.setCaptureRate() }
+            if CameraLifecycle.needsRateCap(previousCaptureMode: previousCaptureMode, nextCaptureMode: nextCaptureMode,
+                                            stopped: stop, sampling: self.sampling) { self.setCaptureRate() }
             // The core owns the retry schedule; the shell only obeys retry_in_ms.
             if let retryMs = snapshot.camera?.retry_in_ms {
                 if self.retryTimer == nil || self.retryTimerGeneration != nextGeneration {
@@ -562,7 +561,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let submitted = report(status: status, cameraStatus: status == "unavailable" ? "error" : "ready", confidence: result.confidence)
         // A no-face result starts or continues the core's absence check: a session that would close is held
         // until the next snapshot keeps or stops it (ADR 0057).
-        if submitted, status == "absent", !keepSessionOpen {
+        if CameraLifecycle.shouldHold(submitted: submitted, status: status, keepSessionOpen: keepSessionOpen) {
             lifecycle.holdSession(now: cameraClockNow())
             keepSessionOpen = true
         }
@@ -664,6 +663,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     @discardableResult
     private func report(status: String, cameraStatus: String, confidence: Float? = nil) -> Bool {
         guard !stopped, lifecycle.acceptsCallback(generation: sampleGeneration) else { return false }
+        guard let core else { return false }
         let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
         lastReportedCameraStatus = cameraStatus
         wakeLog.debug("presence_report status=\(status, privacy: .public) camera_status=\(cameraStatus, privacy: .public) at_ms=\(timestamp, privacy: .public)")
@@ -673,7 +673,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if let reported = FaceConfidence.observationConfidence(status: status, confidence: confidence) {
             observation["confidence"] = Double(reported)
         }
-        core?.submit(observation)
+        core.submit(observation)
         return true
     }
 

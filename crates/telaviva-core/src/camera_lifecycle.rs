@@ -12,6 +12,8 @@ use serde_json::{json, Value};
 
 /// Seconds allowed for the first usable frame after acquisition starts.
 const ACQUISITION_TIMEOUT: f64 = 5.0;
+/// Seconds a held one-frame session waits for the next snapshot before it expires.
+const HOLD_TIMEOUT: f64 = 5.0;
 /// Seconds of exposure settling before a post-settle frame is accepted.
 const SETTLE_DURATION: f64 = 5.0;
 /// Seconds allowed for the first post-settle frame after settling ends.
@@ -272,10 +274,11 @@ impl CameraLifecycle {
     }
 
     /// Holds the session open after a no-face result. The next `reconcile` ends the hold; frames
-    /// are discarded meanwhile.
+    /// are discarded meanwhile. The hold expires after `HOLD_TIMEOUT`, when `frame` returns
+    /// `assessment_expired`.
     pub fn hold_session(&mut self, now: f64) {
         if self.eligible() {
-            self.hold_deadline = Some(now + ACQUISITION_TIMEOUT);
+            self.hold_deadline = Some(now + HOLD_TIMEOUT);
         }
     }
 
