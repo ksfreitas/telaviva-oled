@@ -35,7 +35,7 @@ fn discover(core: &mut Core, id: &str) -> Value {
     )
 }
 
-// Always-on capture defaults to on, so it is turned off to get single-frame sampling.
+// Pins "Keep camera on" off, so single-frame sampling does not depend on the default.
 fn enable_protection(core: &mut Core) {
     send(core, json!({"type": "power", "on_battery": false}));
     update(
@@ -408,6 +408,31 @@ fn the_brightness_gate_suspending_the_camera_forgets_the_face() {
 }
 
 #[test]
+fn the_builtin_display_going_away_and_back_forgets_the_face() {
+    let mut core = Core::new(CoreOptions::default()).unwrap();
+    enable_protection(&mut core);
+    builtin_report(&mut core, 60.0);
+    let mut clock = 0;
+    sample(&mut core, "present", tick(&mut clock));
+    // A built-in display that goes away suspends the camera.
+    let s = send(
+        &mut core,
+        json!({
+            "type": "builtin_display",
+            "available": false,
+            "brightness": null,
+            "calibrating": false,
+            "protectable": true,
+            "holding": false,
+        }),
+    );
+    assert_eq!(s["camera"]["mode"], "suspended");
+    builtin_report(&mut core, 60.0);
+    let s = sample(&mut core, "absent", tick(&mut clock));
+    assert_eq!(s["builtin_protection"]["reasons"], json!(["presence"]));
+}
+
+#[test]
 fn a_settings_save_that_changes_no_camera_setting_keeps_the_face_and_the_count() {
     let mut core = protected_core();
     let mut clock = 0;
@@ -437,6 +462,20 @@ fn a_power_event_that_does_not_suspend_keeps_the_face_and_the_count() {
     assert_eq!(s["camera"]["presence"], Value::Null);
     let s = sample(&mut core, "absent", tick(&mut clock));
     assert!(!dimmed(&s, "m1"));
+    let s = sample(&mut core, "absent", tick(&mut clock));
+    assert!(dimmed(&s, "m1"));
+}
+
+#[test]
+fn a_battery_suspension_forgets_the_face() {
+    let mut core = protected_core();
+    let mut clock = 0;
+    sample(&mut core, "present", tick(&mut clock));
+    sample(&mut core, "absent", tick(&mut clock));
+    // Running on battery stops the camera, which forgets the earlier face.
+    let s = send(&mut core, json!({"type": "power", "on_battery": true}));
+    assert_eq!(s["camera"]["capture_mode"], "stopped");
+    send(&mut core, json!({"type": "power", "on_battery": false}));
     let s = sample(&mut core, "absent", tick(&mut clock));
     assert!(dimmed(&s, "m1"));
 }

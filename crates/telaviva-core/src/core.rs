@@ -2101,6 +2101,7 @@ impl Core {
             None => false,
             Some(flag) => flag.as_bool().ok_or("holding must be boolean")?,
         };
+        let availability_changed = self.builtin_available != available;
         self.builtin_available = available;
         self.calibrating = calibrating;
         self.builtin.protectable = protectable;
@@ -2112,6 +2113,10 @@ impl Core {
         // A dimmed or restoring screen reports the dimmed level; keep the last undimmed one.
         if !self.builtin_frozen() {
             self.builtin_percent = percent;
+        }
+        // A screen that goes away may suspend the camera, which forgets the earlier face.
+        if availability_changed {
+            self.reconcile_camera();
         }
         self.recompute_follow(None);
         self.reconcile_all()
