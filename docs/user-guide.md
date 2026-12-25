@@ -51,15 +51,15 @@ Settings has the same six pages on macOS and Windows, in this order: General, Pr
 - **Launch at login:** off by default.
 - **Hardware-key steps:** see [Keyboard and hardware keys](#keyboard-and-hardware-keys).
 - **Inference device** (Advanced page): where face detection runs. See [Inference device](#inference-device).
-- **Keep camera on** (Advanced page): on by default. Turning it off can cause detection problems, depending on the camera, and can produce insufficient-light events. See [Presence protection](#presence-protection).
+- **Keep camera on** (Advanced page): off by default. With it on, the camera stays open between checks. Turn it on if your camera often reports insufficient light with one-frame checks; the camera light then stays on between checks, and camera use is higher. Whether it helps depends on the camera and is not measured on hardware yet. See [Presence protection](#presence-protection).
 - **Use the infrared sensor** (Advanced page on Windows): on by default, and shown only for cameras that have an infrared sensor. See [Camera use](#camera-use).
 - **Minimum face confidence** (Advanced page): 30% to 90%, 50% by default. See [Minimum face confidence](#minimum-face-confidence).
 
 ## Keep awake while present
 
-In **Settings > Protection**, enable **Keep awake while a face is detected** (**Manter ativo enquanto um rosto for detectado** in Portuguese). This is separate from presence-based brightness protection. It keeps the camera open between scheduled checks even when **Keep camera on** is saved as off, and runs on battery, at low display brightness and without an external monitor. It does not change those saved preferences. Camera use and battery consumption can increase.
+In **Settings > Protection**, enable **Keep awake while a face is detected** (**Manter ativo enquanto um rosto for detectado** in Portuguese). This is separate from presence-based brightness protection. It keeps presence monitoring active on battery, at low display brightness and without an external monitor. It does not keep the camera open between scheduled checks: with **Keep camera on** off, the camera closes between them, and stays open only during an absence confirmation and while a screen is dimmed for absence (see [Presence protection](#presence-protection)). It does not change those saved preferences. Camera use and battery consumption can increase.
 
-While a face is detected, TelaViva makes temporary requests to keep the display and computer awake and reports activity (macOS) or sends a zero-displacement mouse move each second (Windows) to postpone automatic screensaver and locking. The first valid no-face result releases those requests immediately; the two-check confirmation for brightness protection is unchanged. Darkness, permission denial, camera failure and expired presence evidence also release them. A silent capture stall is bounded by the configured sampling interval plus 15 seconds. Detection occurs at the configured sampling interval, so leaving is not detected instantly.
+While a face is detected, TelaViva makes temporary requests to keep the display and computer awake and reports activity (macOS) or sends a zero-displacement mouse move each second (Windows) to postpone automatic screensaver and locking. The requests are released only when the absence is confirmed: after a face, that is the first check without a face plus three more checks one second apart (see [Presence protection](#presence-protection)); when no face was seen before, the first check without a face confirms the absence at once. Darkness, permission denial, camera failure and expired presence evidence also release them. A silent capture stall is bounded by the configured sampling interval plus 15 seconds. Detection occurs at the configured sampling interval, so leaving is not detected instantly.
 
 Releasing the requests allows the operating system to follow its existing timeouts. Keep awake never locks the screen or puts the computer to sleep, does not change saved OS settings, and does not promise that a full new idle interval starts when you leave. The only feature that locks the screen is the optional [lock after confirmed absence](#lock-the-screen-after-confirmed-absence), and it does so only when you enable it. Disabling the option restores the ordinary monitoring rules and keeps your saved battery, brightness and camera preferences.
 
@@ -79,15 +79,16 @@ On Windows, when the camera chosen for presence also has an infrared sensor, as 
 
 **Protection brightness** is the dimmed target (1–50%), not the camera activation threshold. The separate **Check presence only above brightness** setting controls ordinary camera gating; **Keep awake while a face is detected** keeps local monitoring active independently of that brightness gate.
 
-- Two valid no-face checks dim the monitor, and a returning face clears the presence reason and restores the brightness.
+- A confirmed absence dims the monitor, and a returning face clears the presence reason and restores the brightness. After a face, the absence is confirmed only when the first check without a face and the three checks after it all find nobody. A face at any of them cancels the confirmation at once: nothing dims, locks or starts a screensaver, and Keep awake is not released.
+- With no earlier face, the first check without a face counts at once and dims the monitor. This is the case right after the app starts, after the screen wakes, after low light, after a camera failure or after the camera changes. Saving settings, plugging in the charger and connecting a monitor keep the earlier face.
 - Checks run at the sampling interval. While a monitor is dimmed, return checks run faster.
-- After the first no-face check, the confirming check runs after the short return interval (0.5 seconds by default, range 0.25 to 5 seconds) instead of a full sampling interval, so the monitor dims about one sampling interval plus about half a second after you leave. A present, insufficient-light or unavailable result clears that first miss.
-- The camera stays open during return checks, while inference still follows the configured interval.
+- During a confirmation the checks run one second apart, not at the sampling interval, so the monitor dims about one sampling interval plus 3 to 5 seconds after you leave. The return interval no longer sets this wait. An insufficient-light or unavailable result ends the confirmation and clears the earlier face, so the next check without a face counts at once.
+- From the first check without a face, the camera stays open between checks while the absence is being confirmed and then while a screen stays dimmed for absence, whatever **Keep camera on** and **Keep awake** say. Return checks run at the return interval. A face ends the confirmation or the wait, and the camera closes again unless **Keep camera on** is on. When the confirmed absence has nothing to dim (for example, only **Keep awake** is on, or the screen is below the brightness threshold), the camera goes back to opening for each check.
 - If the camera stops delivering images, its status shows "no image" (on Windows, `Camera: no image` in the footer). The app retries the camera by itself after 30 seconds, then after 1 minute, then every 5 minutes for as long as it keeps failing, and presence protection resumes as soon as the camera answers, without restarting the app. A camera that is not connected ("unavailable") is retried the same way. "permission required" and "error" are not retried, because they need your action. "No image" does not mean that another app is using the camera: a stalled USB camera can cause it.
 
 ### Camera use
 
-With **Keep camera on** turned off, normal presence checks use one-frame sessions. When it is enabled (on by default, in Settings > Advanced), capture is retained between checks without increasing the inference frequency.
+With **Keep camera on** turned off (the default), normal presence checks use one-frame sessions: the camera opens for each check and closes afterwards. When it is turned on (in Settings > Advanced), capture is retained between checks without increasing the inference frequency.
 
 With **Keep awake while present** off, capture stops when:
 
@@ -119,7 +120,7 @@ After a problem, the app tries the infrared sensor again later, with waits that 
 
 The infrared sensor has its own illuminator, which can glow, so you may see light from the camera, especially in a dark room. TelaViva OLED does not switch the illuminator on or off itself. Whether it lights up for an app that only reads the sensor is not yet confirmed on hardware; hardware checks are pending. If you do not want the glow, turn the switch off.
 
-With **Keep camera on** (on by default), the infrared sensor stays open between checks, as the color camera does, so its illuminator may stay lit between checks. With **Keep camera on** turned off, each check uses a one-frame session for the infrared sensor, as it does for color.
+With **Keep camera on** turned on, the infrared sensor stays open between checks, as the color camera does, so its illuminator may stay lit between checks. With **Keep camera on** turned off (the default), each check uses a one-frame session for the infrared sensor, as it does for color, and the sensor stays open only during an absence confirmation and while the app waits for the return.
 
 ### Minimum face confidence
 
@@ -134,7 +135,7 @@ Change it when detection is wrong in your room:
 
 ### Low light
 
-Insufficient light suspends face detection instead of counting as absence. Recovery waits 10 seconds, keeps capture running for five seconds to allow exposure adjustment, then checks a fresh frame. Two usable-light checks are required before face detection resumes. With **Keep camera on** turned off, one-frame sessions are more likely to see a dark frame while the camera adjusts its exposure, depending on the camera.
+Insufficient light suspends face detection instead of counting as absence. Recovery waits 10 seconds, keeps capture running for five seconds to allow exposure adjustment, then checks a fresh frame. Two usable-light checks are required before face detection resumes. With **Keep camera on** turned off, which is the default, each check uses a one-frame session, and one-frame sessions are more likely to see a dark frame while the camera adjusts its exposure, depending on the camera. The five-second settle above now also applies when **Keep awake** is on. If your camera often reports insufficient light, turn **Keep camera on** on: the camera then stays open between checks, so its light stays on and camera use is higher.
 
 On Windows, while the camera's infrared sensor is in use, darkness alone does not suspend presence, so the wait above does not apply to infrared frames. If an infrared frame is unusable, presence reads the color sensor for that check, and the rules above apply only when the color frame is also too dark. On color, on cameras without an infrared sensor, with **Use the infrared sensor** off, and on macOS, the rules above are unchanged.
 
@@ -144,13 +145,13 @@ On Windows, while the camera's infrared sensor is in use, darkness alone does no
 - Display sleep follows the operating system's reported state. A monitor that is manually powered off may remain logically awake, depending on its connection.
 - When monitors have mixed sleep states, monitoring continues for the awake eligible monitors and hardware writes to sleeping targets are withheld.
 - After wake, protection writes use fresh brightness readback and ownership checks.
-- If a monitor that protection has dimmed is disconnected and found again after sleep, under the same monitor ID at the dimmed level, protection restores the brightness it had before the dim. If it comes back at another level, that level is kept. If it comes back under another monitor ID, the earlier brightness is not restored. If you are still away, the monitor dims again after the usual two no-face checks. This memory lasts only while the app runs, so quitting before the monitor returns loses it. Hardware checks are pending.
+- If a monitor that protection has dimmed is disconnected and found again after sleep, under the same monitor ID at the dimmed level, protection restores the brightness it had before the dim. If it comes back at another level, that level is kept. If it comes back under another monitor ID, the earlier brightness is not restored. If you are still away, the monitor dims again after the usual absence confirmation (see [How it works](#how-it-works)). This memory lasts only while the app runs, so quitting before the monitor returns loses it. Hardware checks are pending.
 
 ## Lock the screen after confirmed absence
 
 This option is available on macOS and on Windows. It is off by default and needs [presence protection](#presence-protection) on. Turn on **Act after confirmed absence** in Settings, and choose the **Action**: **Lock the screen** (the default) or **Show the screensaver**. Then set the **Wait before acting** time (1 to 300 seconds, 5 seconds by default). Both actions share that wait. The switch is in the **Absence** section of the **Protection** page, and it can be turned on only while presence protection is on.
 
-- After the display has been dimmed for absence (two no-face checks, as today), the app waits the set time, checks the camera again, and acts only if it still sees nobody and the camera image has enough light.
+- After the display has been dimmed for absence (once the absence is confirmed, see [How it works](#how-it-works)), the app waits the set time, checks the camera again, and acts only if it still sees nobody and the camera image has enough light.
 - **Lock the screen:** on macOS, the app locks the session through a macOS system function. On Windows, it calls the `LockWorkStation` function. It never unlocks the session and never wakes the computer. On macOS it does not change any macOS setting.
 - **Show the screensaver:** the screensaver is the one set in the operating system; the app only starts it and does not lock the session. On Windows, if no screensaver is set, the blank screensaver that ships with Windows is used.
 - Whether the screensaver asks for a password follows the system setting: **On resume, display logon screen** on Windows, and **Require password after screen saver begins** on macOS. The app never unlocks the session.
@@ -178,7 +179,7 @@ This section applies to macOS and Windows. On macOS, the built-in screen of a Ma
 
 ### Protection
 
-- With the switch on, the screen dims when no face is detected, after the same two-check confirmation as external monitors, and when the screensaver starts. It is restored when the face returns or the screensaver stops.
+- With the switch on, the screen dims when no face is detected, after the same absence confirmation as external monitors, and when the screensaver starts. It is restored when the face returns or the screensaver stops.
 - The app restores the screen when it quits. If a restore fails, the app tries again on the next state change, when the screen becomes available again, and at the next launch.
 - **Protection brightness** is a fixed level for each screen, from 1% to 50%. The default is 1%. The same level applies to presence and to the screensaver.
 - Protection never raises a screen above its current brightness. A screen that is already darker than the level keeps its brightness. The slider is not limited by the current brightness.

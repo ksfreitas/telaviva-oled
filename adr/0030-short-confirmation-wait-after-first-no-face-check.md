@@ -1,6 +1,6 @@
 # ADR-0030: Short confirmation wait after the first no-face check
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0057](0057-confirm-absence-on-one-camera-session.md)
 **Date:** 2026-10-18
 **Feature:** oled-protection-absence-confirmation-latency
 **Spec:** [Archived bug plan](../specs/archived/oled-protection-absence-confirmation-latency/spec.md)
@@ -45,3 +45,7 @@ The shells only obey `next_sample_in_ms`: they arm one sample timer from it, and
 ## Amendment 2026-10-29: return interval default 0.5 s
 
 The default of `return_sampling_interval_s` is now 0.5 s. It was 1 s when this ADR was accepted, and the Decision above keeps that original value. The range (0.25 to 5 s) is unchanged, and stored values are not changed. The confirming check after the first miss therefore comes about 0.5 s after it instead of 1 s, and dimming takes about one sampling interval plus about half a second. The Consequences above are kept as recorded.
+
+## Amendment 2026-12-25: superseded
+
+[ADR 0057](0057-confirm-absence-on-one-camera-session.md) supersedes this record. The two-check rule and the short wait for the second check are replaced: after a face, the first no-face check and three more, one per second, on the same camera session must all find nobody before the screen dims. The Decision, Consequences and Non-Obvious Constraints above are kept as recorded, for history.

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- Absence confirmation, on macOS and Windows: after a face, a screen dims only when the first check without a face and three more checks, one per second, all find nobody. One face at any of them cancels it. Before, two checks without a face were enough, the second one a return interval (0.5 s by default) after the first, so a turned head could dim the screen. Dimming now takes about 3 to 5 s longer after a face leaves. Without an earlier face, such as after launch or wake, the first check without a face is still an absence at once. The local diagnostic log records `absence_check_started` and `absence_check_cancelled misses=N`. See ADR 0057.
+- The camera stays open from the first check without a face until a face returns, while the confirmation runs and while the screen is dimmed for absence, whatever "Keep camera on" and "Keep awake" are set to. Before, it closed and reopened between the checks, and with "Keep awake" on it did so at every check. Hardware checks are pending: the camera light may blink once on macOS when a confirmation starts, and energy use is not measured.
+- "Keep awake" is released only when the absence is confirmed, not at the first check without a face. It no longer keeps the camera on between checks: with "Keep camera on" off, the camera closes between normal checks, also with "Keep awake" on.
+- "Keep camera on" is off by default on macOS and Windows, so the camera is closed between checks and its light is off most of the time. Infrared presence on Windows stays on by default. The text under "Keep camera on" in Settings > Advanced describes what turning it on improves and what it costs.
+- Upgrade note: a saved value is kept, so an install that saved "Keep camera on" as on keeps it. To get the new behavior, turn "Keep camera on" off in Settings > Advanced.
+
 ## 0.1.9 - 2026-12-23
 
 ### Added

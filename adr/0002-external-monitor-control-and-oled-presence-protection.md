@@ -40,3 +40,7 @@ The policy and inference logic can be exercised without physical devices, while 
 - Spec: [Archived feature specification](../specs/archived/infrared-presence-detection/spec.md)
 
 This dated amendment changes the low-light rule stated in the Decision and in the Non-Obvious Constraints above, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) records. Darkness suspends presence only when the sensor being read is the color camera. On Windows, while the infrared sensor works, darkness does not suspend presence, and an unusable infrared frame is a non-result that changes no presence state. The other decisions of this record remain in force.
+
+## Amendment 2026-12-25: absence confirmation
+
+This dated amendment changes the two-observation rule stated in the Decision above, as [ADR 0057](0057-confirm-absence-on-one-camera-session.md) records. After a face, an absence needs the first no-face check and three more, one per second, on the same camera session; a face at any of them cancels it. Without an earlier face, such as after launch or wake, the first no-face check is an absence at once. The other decisions of this record remain in force.

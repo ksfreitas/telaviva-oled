@@ -127,3 +127,12 @@ This dated amendment changes the default of the `always_on_camera` setting that 
 **Spec:** [Archived specification](../specs/archived/infrared-presence-detection/spec.md)
 
 This dated amendment changes the low-light rule of the Decision above, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) records. Darkness suspends presence only when the sensor being read is the color camera: on Windows, while the infrared sensor works, darkness does not suspend presence, and color still does. The other decisions of this record remain in force.
+
+## Amendment 2026-12-25: off by default and a held session during the confirmation
+
+This dated amendment changes the default that the 2026-10-22 amendment set for `always_on_camera`: it is false for new settings and for settings files without the key. A saved value is kept, as before.
+
+- While the core confirms an absence, and while a screen dimmed for absence waits for the return, the camera session stays open in `continuous_return` mode, whatever `always_on_camera` and "Keep awake" are set to. A one-frame session that produced a no-face result is held open until the core decides, so the camera is not closed and reopened between the checks. See [ADR 0057](0057-confirm-absence-on-one-camera-session.md).
+- On macOS, the 2 fps cap of the 2026-10-16 capture frame rate amendment is applied once, when a one-frame session becomes retained. This is an exception to that amendment's rule that the rate never changes while a session runs: changing the rate restarts the stream, so the camera light may blink once when a confirmation starts. Windows opens every session at 2 fps instead.
+
+The camera light, the energy use and the behavior of single-check sessions on different cameras are not measured. The other decisions of this record remain in force.

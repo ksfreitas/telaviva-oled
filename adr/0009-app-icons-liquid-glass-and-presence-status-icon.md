@@ -5,6 +5,8 @@
 **Feature:** app-icons-and-presence-status-icon
 **Spec:** [plan](../specs/archived/app-icons-and-presence-status-icon/plan.md)
 
+> Note (2026-12-25): the two-miss hysteresis for dimming mentioned here is replaced by the absence confirmation of [ADR 0057](0057-confirm-absence-on-one-camera-session.md). The text below is kept as recorded.
+
 ## Context
 
 The app had no icon: `Info.plist` had neither `CFBundleIconFile` nor `CFBundleIconName`, and the bundle had no icon asset. The status item was the static SF Symbol `display`.

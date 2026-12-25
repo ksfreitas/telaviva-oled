@@ -4,6 +4,8 @@
 - Date: 2026-12-21
 - Feature: [Screensaver as an alternative absence action](../specs/archived/screensaver-on-absence/spec.md)
 
+> Note (2026-12-25): the two-miss confirmation mentioned here is replaced by the absence confirmation of [ADR 0057](0057-confirm-absence-on-one-camera-session.md). The text below is kept as recorded.
+
 ## Context
 
 [ADR 0041](0041-lock-session-on-confirmed-absence.md), amended by [ADR 0053](0053-infrared-presence-detection-on-windows.md), locks the session after a confirmed absence. The stage arms on the absent sample that dimmed a display, and it requests the lock on a later absent sample taken at least `lock_delay_s` seconds after arming, under the light gate and the two-miss confirmation. Locking is the strongest response, and every return costs a password or biometric prompt. Some users only want the desktop covered while they are away: the screen hidden from passers-by, the static content off the OLED panel, and a return by moving the mouse. Until now the choices were lock or nothing. The operating system's own screensaver timer is idle-based and does not know about presence.

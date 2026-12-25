@@ -5,6 +5,8 @@
 **Feature:** restore-brightness-on-monitor-wake
 **Spec:** [Archived restore-brightness-on-monitor-wake spec](../specs/archived/restore-brightness-on-monitor-wake/spec.md)
 
+> Note (2026-12-25): the two-check absence rule described here is replaced by the absence confirmation of [ADR 0057](0057-confirm-absence-on-one-camera-session.md). The text below is kept as recorded.
+
 ## Context
 
 A dimmed external monitor should return to its saved brightness when it wakes. In one observed run, a monitor that protection had dimmed to 0 % came back at 0 % after waking, and the app did not restore it; the brightness stayed low until the user changed it manually. No hardware trace of that run exists, so the cause below comes from reading the code and is not confirmed on hardware.

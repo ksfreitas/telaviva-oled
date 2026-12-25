@@ -30,3 +30,12 @@ Use process-owned idle-display/system requests plus guarded activity reporting. 
 The feature uses more camera time when enabled and may need event-posting permission on macOS. Synthetic activity can be rejected or ignored; successful API calls do not prove all lock policies are suppressed. macOS uses the private IORegistry `IOConsoleLocked` property and a typed read-only `ScreenSaverController` runtime query alongside session/saver notifications. Windows uses `SetThreadExecutionState` and zero-displacement `SendInput` mouse moves, needs no permission prompt, and reports a policy block instead of pulsing when synthetic input resets are blocked; its implementation is compiled and fake-backend tested, and the owner marked its physical acceptance complete on 2026-10-27 without recording values. Unknown data blocks activity. These platform-specific limitations must be tested on target OS versions. Automated fake-backend tests cannot replace OS idle-deadline and manual-saver acceptance. A failing acceptance case must be recorded and fixed before claiming full support.
 
 Implementation details and actual validation evidence remain in [architecture.md](../specs/archived/keep-awake-with-presence/architecture.md), [contracts.md](../specs/archived/keep-awake-with-presence/contracts.md) and [validation.md](../specs/archived/keep-awake-with-presence/validation.md).
+
+## Amendment 2026-12-25: release after confirmation and camera between checks
+
+This dated amendment changes two decisions of this record, as [ADR 0057](0057-confirm-absence-on-one-camera-session.md) records:
+
+- Keep awake is released when the absence is confirmed, not at the first valid no-face result. A no-face check that starts an absence confirmation leaves the request in place. The evidence lasts the normal sampling interval plus 15 s from the last face, and the confirmation takes about 5 s, so it does not expire first.
+- Keep awake no longer changes the camera's capture mode. With `always_on_camera` (Keep camera on) off, the camera closes between normal checks, also when keep awake is on, so the Decision's words that monitoring "retains capture between bounded inference checks" no longer describe that case. The camera stays open from the first no-face check until a face is found, but only while the absence is being confirmed or while a screen is dimmed for absence.
+
+The two-check rule of brightness protection in this record is replaced by the absence confirmation. The other decisions of this record remain in force.

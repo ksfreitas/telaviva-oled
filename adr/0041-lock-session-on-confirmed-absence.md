@@ -4,6 +4,8 @@
 - Date: 2026-10-29
 - Feature: [Occlusion-robust face detection, 1% presence-check floor and lock screen on absence](../specs/archived/masked-face-detection-and-lock-on-absence/spec.md)
 
+> Note (2026-12-25): the two-miss confirmation in this record is replaced by the absence confirmation of [ADR 0057](0057-confirm-absence-on-one-camera-session.md). The text below is kept as recorded.
+
 ## Context
 
 TelaViva OLED only dims a display when presence is lost. The user guide and ARCHITECTURE.md state that the application never forces a lock and list locking as outside the trigger scope of brightness protection. The owner has now asked for an opt-in lock after confirmed absence, with a light safeguard so that no lock happens when the camera cannot see reliably.
