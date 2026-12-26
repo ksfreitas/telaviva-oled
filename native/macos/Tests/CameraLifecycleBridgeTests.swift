@@ -9,6 +9,7 @@ private struct CameraLifecycleBridgeTests {
     static func main() {
         acquisitionWarmupAndAssessmentThroughTheCore()
         staleCallbackIsRejected()
+        monitoringWithoutAlwaysOnKeepsTheSession()
         rejectedEventFaultsTheLifecycle()
         tenThousandStepsComplete()
         print("Camera lifecycle bridge tests passed")
@@ -62,6 +63,27 @@ private struct CameraLifecycleBridgeTests {
         _ = lifecycle.reconcile(mode: "disabled", captureMode: "single_frame", generation: 3,
                                 cameraID: "camera-a", alwaysOn: false)
         expect(!lifecycle.acceptsCallback(generation: 2), "callbacks must be rejected once the camera is disabled")
+    }
+
+    /// Keep awake uses continuous monitoring while always-on is off. The session must survive the move to light checks
+    /// and back, and a dark face frame must get one settle window.
+    private static func monitoringWithoutAlwaysOnKeepsTheSession() {
+        let lifecycle = CameraLifecycle()
+        expect(!lifecycle.reconcile(mode: "face", captureMode: "continuous_monitoring", generation: 1,
+                                    cameraID: "camera-a", alwaysOn: false), "the first reconcile must not require a stop")
+        expect(lifecycle.shouldKeepSession, "monitoring must keep the session without always-on")
+        expect(!lifecycle.reconcile(mode: "light_only", captureMode: "continuous_monitoring", generation: 2,
+                                    cameraID: "camera-a", alwaysOn: false), "light checks must reuse the session")
+        expect(!lifecycle.reconcile(mode: "face", captureMode: "continuous_monitoring", generation: 3,
+                                    cameraID: "camera-a", alwaysOn: false), "face checks must reuse the session")
+
+        lifecycle.beginAcquisition(now: 0)
+        lifecycle.acquiredFrame()
+        expect(lifecycle.frame(at: 1) == .assessPresence, "the first face frame must be assessed")
+        expect(lifecycle.beginDarkSettle(now: 1), "a dark monitoring frame must start a settle")
+        expect(lifecycle.frame(at: 5.9) == .discardWarmup, "a frame during the dark settle must be discarded")
+        expect(lifecycle.frame(at: 6) == .assessPresence, "the frame at the settle deadline must be assessed")
+        expect(!lifecycle.beginDarkSettle(now: 6), "a dark frame after the settle must be final")
     }
 
     /// The core rejects an event above its 64 KiB cap. The failed call must stop the camera without crashing, and

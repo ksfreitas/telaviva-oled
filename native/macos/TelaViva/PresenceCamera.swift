@@ -19,7 +19,8 @@ private func wakeMilliseconds() -> Int64 { Int64(Date().timeIntervalSince1970 * 
 /// Camera queue QoS. Background keeps frame callbacks and inference on the efficiency cores; revert to .utility here if hardware runs show deferred watchdogs.
 private let cameraQueueQoS: DispatchQoS = .background
 
-/// Uses one-frame sessions by default and can retain a healthy session in opt-in always-on mode.
+/// Retains a healthy session in the continuous capture modes (always-on, keep awake or return checks) and uses
+/// one-frame sessions otherwise.
 /// Return frames are discarded between deadlines; frame bytes never enter the ABI.
 final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let inferenceReport = InferenceDeviceSelection.Report()
@@ -543,9 +544,12 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         case 2: status = "insufficient_light"
         default: status = "unavailable"
         }
-        // A dark single-frame sample gets one settle window; insufficient_light is reported only if it stays dark.
-        if status == "insufficient_light", captureMode == "single_frame", lifecycle.beginDarkSettle(now: cameraClockNow()) {
+        // A dark frame from a camera that has just opened gets one settle window; insufficient_light is reported only
+        // if it stays dark. The core refuses the settle for a warm camera, and return capture never asks for it.
+        if status == "insufficient_light", captureMode != "continuous_return", lifecycle.beginDarkSettle(now: cameraClockNow()) {
             keepSessionOpen = true
+            // In monitoring the check is still pending, so the settled frame is assessed as its result.
+            if captureMode == "continuous_monitoring" { inferenceRequested = true }
             scheduleDarkSettleCheck()
             return
         }

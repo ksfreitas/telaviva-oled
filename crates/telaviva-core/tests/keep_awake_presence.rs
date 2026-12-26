@@ -288,3 +288,28 @@ fn snapshots_do_not_create_an_observation_and_session_event_is_strict() {
         .submit_json(br#"{"type":"keep_awake_session","active":"yes"}"#)
         .is_err());
 }
+
+#[test]
+fn a_dimmed_display_keeps_the_monitoring_session_at_the_return_cadence() {
+    let mut core = Core::new(CoreOptions::default()).unwrap();
+    add_monitor(&mut core, 70.0);
+    send(&mut core, json!({"type":"power","on_battery":false}));
+    send(
+        &mut core,
+        json!({"type":"update_settings","settings":{
+            "keep_awake_with_presence":true,
+            "always_on_camera":false,
+            "presence_protection_enabled":true
+        }}),
+    );
+    send(
+        &mut core,
+        json!({"type":"keep_awake_session","active":true}),
+    );
+    observe(&mut core, "absent");
+    let dimmed = observe(&mut core, "absent");
+    assert_eq!(dimmed["monitors"][0]["presence_dimmed"], true);
+    assert_eq!(dimmed["camera"]["mode"], "face");
+    assert_eq!(dimmed["camera"]["capture_mode"], "continuous_monitoring");
+    assert_eq!(dimmed["camera"]["next_sample_in_ms"], 500.0);
+}

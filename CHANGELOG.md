@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Keep awake with **Keep camera on** turned off no longer closes the camera after every check, on macOS and Windows. With some cameras the first image was dark, so the app stayed in "low light", never detected a face and did not keep the computer awake. The camera now stays open while keep awake is monitoring, as documented, and a dark first image gets 5 seconds to adjust before low light is reported. See the 2026-12-26 amendment to ADR 0003.
+
 ## 0.1.8 - 2026-12-22
 
 ### Added

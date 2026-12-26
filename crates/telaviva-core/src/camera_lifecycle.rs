@@ -1,7 +1,7 @@
 //! Camera session timing, ported from `native/macos/TelaViva/CameraLifecycle.swift`.
 //!
 //! The lifecycle decides session retention, the acquisition deadline, the warm-up and settle
-//! window, the once-per-sample dark settle, the stale-callback check and the assessment token.
+//! window, the dark settle of a cold camera, the stale-callback check and the assessment token.
 //! It never reads a clock: every time-dependent call receives `now` in seconds from the
 //! caller's monotonic clock. Whether the camera runs at all is decided by the core's mode and
 //! capture mode, which the caller passes in through `reconcile`.
@@ -70,6 +70,9 @@ pub struct CameraLifecycle {
     acquisition_deadline: Option<f64>,
     assessment_token: u64,
     dark_settle_used: bool,
+    /// Frames assessed since the camera opened, not counting one whose result a dark settle
+    /// replaced.
+    assessed_frames: u32,
 }
 
 impl Default for CameraLifecycle {
@@ -93,6 +96,7 @@ impl CameraLifecycle {
             acquisition_deadline: None,
             assessment_token: 0,
             dark_settle_used: false,
+            assessed_frames: 0,
         }
     }
 
@@ -146,7 +150,7 @@ impl CameraLifecycle {
         self.assessment_token
     }
 
-    /// True once the single dark settle of the current sample has been spent.
+    /// True once the dark settle has been spent. A new acquisition or a cancel restores it.
     pub fn dark_settle_used(&self) -> bool {
         self.dark_settle_used
     }
@@ -163,7 +167,7 @@ impl CameraLifecycle {
 
     /// True when the session should stay open between samples.
     pub fn should_keep_session(&self) -> bool {
-        self.eligible() && self.always_on && is_continuous(&self.capture_mode)
+        self.eligible() && retains_session(&self.capture_mode, self.always_on)
     }
 
     /// True when a callback tagged with `generation` belongs to the current eligible session.
@@ -209,16 +213,15 @@ impl CameraLifecycle {
             && self.generation == generation
             && same_camera
             && self.always_on == always_on;
-        let retain_always_on = self.always_on
-            && always_on
+        let retain_open = (self.always_on || self.capture_mode == "continuous_monitoring")
+            && retains_session(capture_mode, always_on)
             && next_eligible
-            && same_camera
-            && is_continuous(capture_mode);
+            && same_camera;
         let retain_return = self.capture_mode == "continuous_return"
             && capture_mode == "continuous_return"
             && next_eligible
             && same_camera;
-        let must_restart = !unchanged && !retain_always_on && !retain_return;
+        let must_restart = !unchanged && !retain_open && !retain_return;
         let stop = self.eligible() && (!next_eligible || !same_camera || must_restart);
 
         self.mode = mode.to_owned();
@@ -233,9 +236,11 @@ impl CameraLifecycle {
         stop
     }
 
-    /// Starts the wait for the first usable frame and resets the dark-settle allowance.
+    /// Starts the wait for the first usable frame. The camera has just opened, so it counts as
+    /// cold and may use a dark settle.
     pub fn begin_acquisition(&mut self, now: f64) {
         self.dark_settle_used = false;
+        self.assessed_frames = 0;
         self.acquisition_deadline = Some(now + ACQUISITION_TIMEOUT);
     }
 
@@ -252,14 +257,17 @@ impl CameraLifecycle {
         self.assessment_deadline = Some(now + SETTLE_DURATION + FRAME_TIMEOUT);
     }
 
-    /// Starts the one dark settle allowed per sample, in face mode only. Returns true when the
-    /// settle started, so the caller keeps the session open. Returns false when the dark result
-    /// is final for this sample.
+    /// Starts the dark settle of a camera that has just opened, in face mode only. Returns true
+    /// when the settle started, so the caller keeps the session open. Returns false when the dark
+    /// result is final: the settle was already spent, or a later frame of this session has been
+    /// assessed, so exposure had time to adjust and the scene is dark.
     pub fn begin_dark_settle(&mut self, now: f64) -> bool {
-        if self.mode != "face" || self.dark_settle_used {
+        if self.mode != "face" || self.dark_settle_used || self.assessed_frames > 1 {
             return false;
         }
         self.dark_settle_used = true;
+        // The settled frame replaces this one, so a settle that is cut short can start again.
+        self.assessed_frames = 0;
         self.assessment_token = next_token(self.assessment_token);
         self.settling_until = Some(now + SETTLE_DURATION);
         self.assessment_deadline = Some(now + SETTLE_DURATION + FRAME_TIMEOUT);
@@ -285,6 +293,7 @@ impl CameraLifecycle {
         self.settling_until = None;
         self.assessment_deadline = None;
         self.acquisition_deadline = None;
+        self.assessed_frames = self.assessed_frames.saturating_add(1);
         if self.mode == "light_only" {
             FrameDecision::AssessLight
         } else {
@@ -306,7 +315,7 @@ impl CameraLifecycle {
     }
 
     /// Cancels every pending deadline and supersedes the current assessment token. This also
-    /// restores the dark-settle allowance for the next sample.
+    /// restores the dark-settle allowance, which only a camera that is still cold can use.
     pub fn cancel_deadlines(&mut self) {
         self.assessment_token = next_token(self.assessment_token);
         self.settling_until = None;
@@ -503,6 +512,12 @@ fn is_eligible_mode(mode: &str) -> bool {
 
 fn is_continuous(capture_mode: &str) -> bool {
     capture_mode == "continuous_monitoring" || capture_mode == "continuous_return"
+}
+
+/// True when the policy holds the session between samples. The core reports `continuous_monitoring`
+/// only when the session must stay open, for always-on or for keep awake, so that mode is enough.
+fn retains_session(capture_mode: &str, always_on: bool) -> bool {
+    capture_mode == "continuous_monitoring" || (always_on && is_continuous(capture_mode))
 }
 
 #[cfg(test)]

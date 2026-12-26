@@ -92,8 +92,9 @@ public:
     //    assessment_expired stops the camera and reports unavailable with busy.
     //  - begin_light_assessment: called at each light_only sample. Settles for 5 s, then
     //    arms a watchdog for the post-settle frame.
-    //  - begin_dark_settle: called when a single-frame face sample is insufficient_light.
-    //    Only the first dark result of a sample starts a settle; the camera stays open and
+    //  - begin_dark_settle: called when a single_frame or continuous_monitoring face sample is
+    //    insufficient_light. A continuous_return sample reports it at once.
+    //    Only a camera that has just opened gets a settle; the camera stays open and
     //    frames are discarded until it ends. The next frame after the settle is final.
     //  - timed_out: checked when the watchdog fires. A passed deadline stops the camera and
     //    reports unavailable with busy.

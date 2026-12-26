@@ -127,3 +127,22 @@ This dated amendment changes the default of the `always_on_camera` setting that 
 **Spec:** [Archived specification](../specs/archived/infrared-presence-detection/spec.md)
 
 This dated amendment changes the low-light rule of the Decision above, as [ADR 0053](0053-infrared-presence-detection-on-windows.md) records. Darkness suspends presence only when the sensor being read is the color camera: on Windows, while the infrared sensor works, darkness does not suspend presence, and color still does. The other decisions of this record remain in force.
+
+## Amendment 2026-12-26: retention and dark settle in continuous monitoring
+
+**Feature:** keep-awake-never-detects-with-camera-always-on-off
+**Plan:** [Archived bug plan](../specs/archived/keep-awake-never-detects-with-camera-always-on-off/spec.md)
+
+This dated amendment corrects two rules of this record for `continuous_monitoring`. The other decisions of this record remain in force.
+
+### Decision
+
+- **The capture mode decides retention.** The core reports `continuous_monitoring` for two independent reasons: `always_on_camera`, or keep awake with presence ([ADR 0040](0040-presence-driven-idle-inhibition.md)). That capture mode alone now keeps the session open, whatever `always_on_camera` says. Before this change only `always_on_camera` was checked, so keep awake with that setting off closed the camera after every check.
+- **The dark-frame settle also applies to `continuous_monitoring`.** This changes the 2026-10-16 decision that limited it to single-frame samples. A monitoring session also starts on a cold camera, whose first frame can be dark before exposure settles. Only a camera that has just opened gets the settle: once a later frame of the same session has been assessed, a dark frame is reported at once. This keeps return checks fast under keep awake, where a dimmed display also uses `continuous_monitoring`. A settle that a policy change cuts short may start again. `continuous_return` still reports an insufficient-light frame immediately.
+
+### Consequences
+
+- Keep awake with `always_on_camera` off no longer repeats a cycle of dark first frame, light checks and closed camera in which no face check completes.
+- The camera and its indicator stay on while keep awake is monitoring, including on battery, as ADR 0040 already decided.
+- In a dark room, the first check after the camera opens can take about 5 s longer to report insufficient light. Later checks in the same session are not delayed.
+- The C ABI, the event schema and the settings schema are unchanged.

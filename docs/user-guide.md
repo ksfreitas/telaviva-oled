@@ -86,7 +86,7 @@ On Windows, when the camera chosen for presence also has an infrared sensor, as 
 
 ### Camera use
 
-With **Keep camera on** turned off, normal presence checks use one-frame sessions. When it is enabled (on by default, in Settings > Advanced), capture is retained between checks without increasing the inference frequency.
+With **Keep camera on** turned off, normal presence checks use one-frame sessions, unless **Keep awake while present** is on, which keeps the camera open between checks. When it is enabled (on by default, in Settings > Advanced), capture is retained between checks without increasing the inference frequency.
 
 With **Keep awake while present** off, capture stops when:
 
@@ -118,7 +118,7 @@ After a problem, the app tries the infrared sensor again later, with waits that 
 
 The infrared sensor has its own illuminator, which can glow, so you may see light from the camera, especially in a dark room. TelaViva OLED does not switch the illuminator on or off itself. Whether it lights up for an app that only reads the sensor is not yet confirmed on hardware; hardware checks are pending. If you do not want the glow, turn the switch off.
 
-With **Keep camera on** (on by default), the infrared sensor stays open between checks, as the color camera does, so its illuminator may stay lit between checks. With **Keep camera on** turned off, each check uses a one-frame session for the infrared sensor, as it does for color.
+With **Keep camera on** (on by default), the infrared sensor stays open between checks, as the color camera does, so its illuminator may stay lit between checks. With **Keep camera on** turned off, each check uses a one-frame session for the infrared sensor, as it does for color, unless **Keep awake while present** is on: then the infrared sensor also stays open and its illuminator may stay lit.
 
 ### Low light
 
