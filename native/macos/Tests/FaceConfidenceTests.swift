@@ -17,6 +17,10 @@ private struct FaceConfidenceTests {
         readingPercentRoundsDown()
         readingPercentIsNotThrownOffByFloatRounding()
         readingPercentCoversTheEdgesAndMissingReading()
+        readingPercentIgnoresNonFiniteReadings()
+        draftStartsAtTheDefault()
+        draftLoadsTheStoredValueOrTheDefault()
+        draftWritesOnlyChangedValues()
         print("Face confidence tests passed")
     }
 
@@ -83,5 +87,37 @@ private struct FaceConfidenceTests {
                "a full reading shows as 100 percent")
         expect(FaceConfidence.readingPercent(nil) == nil,
                "a missing reading shows as nil")
+    }
+
+    private static func readingPercentIgnoresNonFiniteReadings() {
+        expect(FaceConfidence.readingPercent(.nan) == nil,
+               "a NaN reading shows as nil")
+        expect(FaceConfidence.readingPercent(.infinity) == nil,
+               "an infinite reading shows as nil")
+    }
+
+    private static func draftStartsAtTheDefault() {
+        expect(FaceConfidenceDraft().percent == 50,
+               "a new draft shows the default 50 percent")
+    }
+
+    private static func draftLoadsTheStoredValueOrTheDefault() {
+        var draft = FaceConfidenceDraft()
+        draft.load(nil)
+        expect(draft.percent == 50,
+               "a missing stored setting loads the default 50 percent")
+        draft.load(65)
+        expect(draft.percent == 65,
+               "a stored 65 percent loads as 65 percent")
+    }
+
+    private static func draftWritesOnlyChangedValues() {
+        var draft = FaceConfidenceDraft()
+        expect(!draft.choose(50),
+               "choosing the value already shown writes nothing")
+        expect(draft.choose(55),
+               "choosing 55 percent writes it")
+        expect(draft.choose(50),
+               "choosing 50 again after 55 writes it back, even while the snapshot still says 50")
     }
 }

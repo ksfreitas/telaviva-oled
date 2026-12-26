@@ -48,6 +48,8 @@ private struct CoreBridgeTests {
         infraredPresenceSettingDefault()
         faceConfidenceSettingRoundTrip()
         faceConfidenceSettingDefault()
+        faceConfidenceSettingBoundsRoundTrip()
+        faceConfidenceSettingNullDecodesAsAbsent()
         faceConfidenceRoundTripsThroughCore()
         cameraFaceConfidenceSnapshotDecodes()
         lockSnapshotDecodes()
@@ -909,6 +911,27 @@ private struct CoreBridgeTests {
                "an absent face_confidence_percent is emitted as the default of 50")
         expect((CoreSettings().json["face_confidence_percent"] as? Double) == 50,
                "a fresh settings value emits face_confidence_percent as 50")
+    }
+
+    /// A minimum face confidence of 30 and of 90 each survives an encode and decode round trip.
+    private static func faceConfidenceSettingBoundsRoundTrip() {
+        for bound in [30.0, 90.0] {
+            let stored = decodeSettings(["face_confidence_percent": bound])
+            expect(stored.face_confidence_percent == bound, "face_confidence_percent \(bound) decodes from a snapshot that carries it")
+            expect((stored.json["face_confidence_percent"] as? Double) == bound,
+                   "face_confidence_percent \(bound) is emitted as stored when set")
+            let emitted = try! JSONSerialization.data(withJSONObject: stored.json)
+            let again = try! JSONDecoder().decode(CoreSettings.self, from: emitted)
+            expect(again.face_confidence_percent == bound, "the emitted face_confidence_percent \(bound) decodes back to \(bound)")
+        }
+    }
+
+    /// A null face confidence decodes as absent, and saves the same default of 50 that a missing key does.
+    private static func faceConfidenceSettingNullDecodesAsAbsent() {
+        let withNull = decodeSettings(["face_confidence_percent": NSNull()])
+        expect(withNull.face_confidence_percent == nil, "a null face_confidence_percent decodes as nil")
+        expect((withNull.json["face_confidence_percent"] as? Double) == 50,
+               "a null face_confidence_percent is emitted as the default of 50, as an absent key is")
     }
 
     /// The core publishes its default of 50 and then a saved value, so the setting is stored by the core.

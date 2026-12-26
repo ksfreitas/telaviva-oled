@@ -29,9 +29,25 @@ enum FaceConfidence {
 
     /// Whole percentage shown in Settings, rounded down; nil when there is no reading.
     static func readingPercent(_ confidence: Double?) -> Int? {
-        guard let value = confidence else { return nil }
+        guard let value = confidence, value.isFinite else { return nil }
         // A whole percentage that went through Float can land just below itself (0.65 is 0.6499999...),
         // so the small offset keeps it on its whole number.
         return Int(floor(value * 100 + 0.001))
+    }
+}
+
+/// The value the slider shows: loaded from the stored setting, then owned by the user, so a late snapshot never moves the thumb.
+struct FaceConfidenceDraft {
+    private(set) var percent: Double = FaceConfidence.defaultPercent
+
+    mutating func load(_ stored: Double?) {
+        percent = stored ?? FaceConfidence.defaultPercent
+    }
+
+    /// True when the choice differs from the last value shown or sent, so it must be written.
+    mutating func choose(_ value: Double) -> Bool {
+        guard value != percent else { return false }
+        percent = value
+        return true
     }
 }

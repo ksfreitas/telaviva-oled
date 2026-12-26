@@ -42,6 +42,8 @@ struct SettingsView: View {
     @State private var volumeKeyStep = 5.0
     /// The threshold the slider shows: the monitored display's own value, synced from the snapshot, never the global draft.
     @State private var presenceMinBrightness = 20.0
+    /// The minimum face confidence the slider shows: loaded from the stored setting, then the last value sent.
+    @State private var faceConfidence = FaceConfidenceDraft()
     @State private var presentInterval = 10.0
     @State private var returnInterval = 0.5
     @State private var inferenceDevice = "auto"
@@ -421,14 +423,14 @@ struct SettingsView: View {
             .font(.caption).foregroundStyle(.secondary)
     }
 
-    /// The minimum face confidence the slider shows: the stored percent, or the core's default before the first snapshot.
+    /// The minimum face confidence the slider shows: the draft, loaded from the stored setting and then owned by the user.
     private var faceConfidenceValue: Double {
-        core.snapshot.settings?.face_confidence_percent ?? FaceConfidence.defaultPercent
+        faceConfidence.percent
     }
 
     /// The slider's binding. SwiftUI calls the setter only for a user move, so a sync from the snapshot never writes.
     private var faceConfidenceSelection: Binding<Double> {
-        Binding(get: { core.snapshot.settings?.face_confidence_percent ?? FaceConfidence.defaultPercent },
+        Binding(get: { faceConfidence.percent },
                 set: { setFaceConfidence($0) })
     }
 
@@ -546,6 +548,7 @@ struct SettingsView: View {
         presenceMinBrightness = storedPresenceMinBrightness(value)
         returnInterval = Double(value.return_sampling_interval_s)
         inferenceDevice = value.inference_device ?? "auto"
+        faceConfidence.load(value.face_confidence_percent)
     }
 
     private func save() {
@@ -567,6 +570,8 @@ struct SettingsView: View {
         // The presence threshold is not saved here: the shown value may belong to the monitored display, so
         // writePresenceMinBrightness sends it. save() keeps the stored threshold from the latest snapshot.
         settings.inference_device = inferenceDevice
+        // The last value sent, so a save made before the snapshot publishes does not undo it.
+        settings.face_confidence_percent = faceConfidence.percent
         core.updateSettings(settings)
     }
 
@@ -579,10 +584,10 @@ struct SettingsView: View {
         core.updateSettings(next)
     }
 
-    /// Writes the minimum face confidence directly, with no draft: save() keeps this field from the latest snapshot.
+    /// Writes the minimum face confidence when the user changes the draft. The draft holds the last value sent, so a
+    /// repeated value is not written again, and a snapshot that has not published yet cannot cause a stale write.
     private func setFaceConfidence(_ value: Double) {
-        guard var next = core.snapshot.settings else { return }
-        guard (next.face_confidence_percent ?? FaceConfidence.defaultPercent) != value else { return }
+        guard faceConfidence.choose(value), var next = core.snapshot.settings else { return }
         next.face_confidence_percent = value
         core.updateSettings(next)
     }
