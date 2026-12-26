@@ -587,7 +587,7 @@ TEST(lifecycle_driver_continuous_return_reports_insufficient_light_at_once)
     CHECK_EQ(openCount(rig), 1);
     CHECK(openedAtAboutTwoFps(rig));
 
-    // Continuous capture skips the dark settle, so the dark result is reported immediately.
+    // Return capture skips the dark settle, so the dark result is reported immediately.
     rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight};
     deliverFrame(rig);
     CHECK(hasPresence(rig.submitter, "insufficient_light", ""));
@@ -731,6 +731,154 @@ TEST(lifecycle_driver_always_on_keeps_camera_open_and_discards_frames_between_ch
     deliverFrame(rig);
     CHECK_EQ(rig.analyzer.detectCalls, 2);
     CHECK_EQ(presenceCount(rig.submitter), 2);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK_EQ(rig.camera.counters().close, 0);
+    CHECK(rig.camera.isOpen());
+}
+
+// Keep awake asks for continuous monitoring while always_on_camera is saved as off.
+TEST(lifecycle_driver_monitoring_without_always_on_keeps_the_camera_open)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK(openedAtAboutTwoFps(rig));
+
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(rig.camera.isOpen());
+
+    // The next snapshot arms the next check; the same session serves it.
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 2);
+    CHECK_EQ(presenceCount(rig.submitter), 2);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK_EQ(rig.camera.counters().close, 0);
+    CHECK(rig.camera.isOpen());
+}
+
+TEST(lifecycle_driver_monitoring_without_always_on_survives_low_light_recovery)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+
+    // Low light moves the core to light_only with a new generation. The open session serves the light check.
+    rig.driver.onSnapshot(snapshotFor("light_only", "continuous_monitoring", 4, 1000.0, false));
+    advanceSeconds(rig, 1);
+    advanceSeconds(rig, 5);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.assessCalls, 1);
+    CHECK(hasPresence(rig.submitter, "usable_light", ""));
+
+    // Light is back: the face check uses the same session.
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 2);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK_EQ(rig.camera.counters().close, 0);
+    CHECK(rig.camera.isOpen());
+}
+
+TEST(lifecycle_driver_dark_monitoring_frame_settles_then_reports_present)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    // The first dark result starts a 5 s settle, so nothing is reported and the camera stays open.
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+    CHECK(rig.camera.isOpen());
+
+    // The same snapshot during the settle starts no new check, and frames inside the settle are discarded.
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 1);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+
+    advanceSeconds(rig, 4);
+    deliverFrame(rig);
+    CHECK_EQ(rig.analyzer.detectCalls, 2);
+    CHECK(hasPresence(rig.submitter, "present", ""));
+    CHECK(!hasPresence(rig.submitter, "insufficient_light", ""));
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK_EQ(rig.camera.counters().close, 0);
+    CHECK(rig.camera.isOpen());
+}
+
+TEST(lifecycle_driver_dark_monitoring_frame_still_dark_after_settle_reports_insufficient_light)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+
+    advanceSeconds(rig, 5);
+    // The analyzer still reports insufficient light, and the settle allowance is spent.
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "insufficient_light", ""));
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK(rig.camera.isOpen());
+    CHECK_EQ(rig.camera.counters().close, 0);
+}
+
+TEST(lifecycle_driver_dark_monitoring_frame_from_a_warm_camera_is_reported_at_once)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+
+    // Exposure settled long ago in this session, so a dark frame means a dark room and needs no settle.
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight};
+    deliverFrame(rig);
+    CHECK(hasPresence(rig.submitter, "insufficient_light", ""));
+    CHECK_EQ(presenceCount(rig.submitter), 2);
+    CHECK_EQ(openCount(rig), 1);
+    CHECK_EQ(rig.camera.counters().close, 0);
+    CHECK(rig.camera.isOpen());
+}
+
+TEST(lifecycle_driver_generation_change_during_a_monitoring_settle_reports_only_the_new_generation)
+{
+    Rig rig;
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::InsufficientLight};
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 3, 1000.0, false));
+    advanceSeconds(rig, 1);
+    deliverFrame(rig);
+    CHECK_EQ(presenceCount(rig.submitter), 0);
+
+    // The new generation drops the settle and takes its own check in the same session.
+    advanceSeconds(rig, 2);
+    rig.driver.onSnapshot(snapshotFor("face", "continuous_monitoring", 4, 1000.0, false));
+    advanceSeconds(rig, 1);
+    rig.analyzer.detectResult = FrameAnalysis{AnalysisStatus::Present};
+    deliverFrame(rig);
+    CHECK_EQ(presenceCount(rig.submitter), 1);
+    CHECK(contains(lastPresence(rig.submitter), "\"status\":\"present\""));
+    CHECK(contains(lastPresence(rig.submitter), "\"camera_generation\":4"));
+
+    // The timers of the dropped settle do nothing.
+    advanceSeconds(rig, 10);
+    CHECK_EQ(presenceCount(rig.submitter), 1);
     CHECK_EQ(openCount(rig), 1);
     CHECK_EQ(rig.camera.counters().close, 0);
     CHECK(rig.camera.isOpen());

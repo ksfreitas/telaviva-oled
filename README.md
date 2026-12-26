@@ -46,7 +46,7 @@ Both apps are native shells over one shared Rust core, with face detection throu
 
 ## Status
 
-The current release is version 0.1.9, dated 2026-12-25, with these limits:
+The current release is version 0.1.9, dated 2026-12-26, with these limits:
 
 - DDC support depends on the monitor, the port, the cable, any adapter or dock, and the graphics hardware. It is not uniform.
 - The Windows build is not code-signed, and the macOS app is ad-hoc signed and not notarized, so each system may warn the first time you open a downloaded copy.

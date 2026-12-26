@@ -1,7 +1,7 @@
 # Feature Specification: Detection confidence setting and Settings parity between macOS and Windows
 
 **Feature Branch**: `feat/detection-sensitivity-and-settings-parity`
-**Status**: Concluded, released as 0.1.9 on 2026-12-25
+**Status**: Concluded, released as 0.1.9 on 2026-12-26
 **Input**: Owner request in the `/codeadvisor-dev:discover` session of 2026-12-23. Two parts: a slider in Settings > Advanced that sets how sure the detector must be before it counts a face, starting at today's value; and one common structure for the macOS and Windows menus and Settings, including the window size.
 
 ## Context and Understanding

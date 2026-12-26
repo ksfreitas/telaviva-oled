@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.1.9 - 2026-12-25
+## 0.1.9 - 2026-12-26
 
 ### Added
 
@@ -25,7 +25,9 @@
 
 ### Fixed
 
+- Keep awake with **Keep camera on** turned off no longer gets stuck on "low light" without ever detecting a face, on macOS and Windows. With some cameras the first image is dark while exposure settles; it now gets 5 seconds to adjust before low light is reported. Only a camera that has just opened gets this wait. See the 2026-12-26 amendment to ADR 0003.
 - Windows: the Settings navigation icons stay centered under the pane button when the pane is collapsed.
+- Windows: the camera status dot in Settings > Advanced lights while a face is detected.
 
 ## 0.1.8 - 2026-12-22
 

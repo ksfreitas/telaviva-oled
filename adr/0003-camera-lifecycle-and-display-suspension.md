@@ -125,3 +125,23 @@ This dated amendment changes the default that the 2026-10-22 amendment set for `
 - On macOS, the 2 fps cap of the 2026-10-16 capture frame rate amendment is applied once, when a one-frame session becomes retained. This is an exception to that amendment's rule that the rate never changes while a session runs: changing the rate restarts the stream, so the camera light may blink once when a confirmation starts. Windows opens every session at 2 fps instead.
 
 The other decisions of this record remain in force.
+
+## Amendment 2026-12-26: retention and dark settle in continuous monitoring
+
+**Feature:** keep-awake-never-detects-with-camera-always-on-off
+**Plan:** [Archived bug plan](../specs/archived/keep-awake-never-detects-with-camera-always-on-off/spec.md)
+
+This dated amendment corrects two rules of this record for `continuous_monitoring`. The other decisions of this record remain in force.
+
+### Decision
+
+- **The capture mode decides retention.** The core reports `continuous_monitoring` for two independent reasons: `always_on_camera`, or keep awake with presence ([ADR 0040](0040-presence-driven-idle-inhibition.md)). That capture mode alone now keeps the session open, whatever `always_on_camera` says. Before this change only `always_on_camera` was checked, so keep awake with that setting off closed the camera after every check.
+- **The dark-frame settle also applies to `continuous_monitoring`.** This changes the 2026-10-16 decision that limited it to single-frame samples. A monitoring session also starts on a cold camera, whose first frame can be dark before exposure settles. Only a camera that has just opened gets the settle: once a later frame of the same session has been assessed, a dark frame is reported at once. This keeps return checks fast under keep awake, where a dimmed display also uses `continuous_monitoring`. A settle that a policy change cuts short may start again. `continuous_return` still reports an insufficient-light frame immediately.
+- **Relation to ADR 0057.** With [ADR 0057](0057-confirm-absence-on-one-camera-session.md), released together with this change, keep awake no longer requests `continuous_monitoring`, so the retention rule serves `always_on_camera`, and the settle of a cold one-frame check is what keeps keep awake from looping on insufficient light.
+
+### Consequences
+
+- Keep awake with `always_on_camera` off no longer repeats a cycle of dark first frame, light checks and closed camera in which no face check completes.
+- With `always_on_camera` off, the camera and its indicator are off between keep awake checks, as ADR 0057 decided.
+- In a dark room, the first check after the camera opens can take about 5 s longer to report insufficient light. Later checks in the same session are not delayed.
+- The C ABI, the event schema and the settings schema are unchanged.

@@ -379,7 +379,7 @@ struct CameraLifecycleDriver::Impl final : ICameraBackendCallbacks {
             // Unusable comes only from infrared frames, so a color frame that reports it is a color error.
             reportLocked("unavailable", "error");
         } else if (!light && analysis.status == AnalysisStatus::InsufficientLight &&
-                   captureMode_ == "single_frame" && startDarkSettle(end)) {
+                   captureMode_ != "continuous_return" && startDarkSettle(end)) {
             // The settle reports the outcome later, so nothing is sent now.
             keep = true;
         } else {
@@ -470,10 +470,9 @@ private:
         return captureMode_ == "continuous_return" || captureMode_ == "continuous_monitoring";
     }
 
-    bool keepSessionOpen() const
-    {
-        return captureMode_ == "continuous_return" || (alwaysOn_ && captureMode_ == "continuous_monitoring");
-    }
+    // Both continuous modes hold the session. The core reports continuous_monitoring only for always-on, so the
+    // always_on_camera setting is not checked here.
+    bool keepSessionOpen() const { return continuous(); }
 
     // Under the mutex. The full camera history of the latest snapshot; the selected id alone when it is empty.
     std::vector<std::string> historyOf() const
@@ -780,13 +779,18 @@ private:
     // snapshot keeps or closes it, and the lifecycle expires the hold after 5 s without one (ADR 0057).
     void holdSession() { lifecycle_.step(timedEvent("hold_session", clock_.steadySeconds())); }
 
-    // Under the mutex. Starts the dark settle of a single-frame face sample, once per sample.
+    // Under the mutex. Starts the dark settle of a single-frame or monitoring face sample. The core grants it only to
+    // a camera that has just opened.
     bool startDarkSettle(Effects& fx)
     {
         const double now = clock_.steadySeconds();
         const std::string reply = lifecycle_.step(timedEvent("begin_dark_settle", now));
         if (rawField(reply, "value") != "true") {
             return false;
+        }
+        if (continuous()) {
+            // The check is still pending, so the settled frame is analysed as its result.
+            inferenceRequested_ = true;
         }
         retire(settleTimer_, fx);
         const double untilSeconds = numberField(reply, "settling_until");

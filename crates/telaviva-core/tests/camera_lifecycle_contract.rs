@@ -617,7 +617,7 @@ fn default_state_is_inactive_single_frame_without_timers() {
 }
 
 #[test]
-fn should_keep_session_requires_always_on_and_continuous_capture() {
+fn should_keep_session_follows_the_capture_mode() {
     let mut single = CameraLifecycle::new();
     single.reconcile("face", "single_frame", 1, Some("camera-a"), true);
     assert!(
@@ -628,8 +628,8 @@ fn should_keep_session_requires_always_on_and_continuous_capture() {
     let mut monitoring = CameraLifecycle::new();
     monitoring.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), false);
     assert!(
-        !monitoring.should_keep_session(),
-        "a session needs always-on"
+        monitoring.should_keep_session(),
+        "continuous monitoring keeps its session without always-on"
     );
 
     let mut returning = CameraLifecycle::new();
@@ -637,6 +637,13 @@ fn should_keep_session_requires_always_on_and_continuous_capture() {
     assert!(
         returning.should_keep_session(),
         "continuous return with always-on is kept"
+    );
+
+    let mut return_only = CameraLifecycle::new();
+    return_only.reconcile("face", "continuous_return", 1, Some("camera-a"), false);
+    assert!(
+        !return_only.should_keep_session(),
+        "the shells hold a return session without always-on themselves"
     );
 
     let mut suspended = CameraLifecycle::new();
@@ -652,6 +659,154 @@ fn should_keep_session_requires_always_on_and_continuous_capture() {
         !suspended.should_keep_session(),
         "a suspended policy keeps no session"
     );
+}
+
+#[test]
+fn monitoring_session_without_always_on_survives_mode_and_generation_changes() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), false);
+
+    let to_light = policy.reconcile(
+        "light_only",
+        "continuous_monitoring",
+        2,
+        Some("camera-a"),
+        false,
+    );
+    assert!(!to_light, "light checks reuse the monitoring session");
+    let to_face = policy.reconcile("face", "continuous_monitoring", 3, Some("camera-a"), false);
+    assert!(!to_face, "face checks reuse the monitoring session");
+
+    let to_single = policy.reconcile("face", "single_frame", 4, Some("camera-a"), false);
+    assert!(to_single, "leaving monitoring stops the retained session");
+}
+
+#[test]
+fn monitoring_session_without_always_on_still_stops_when_required() {
+    let mut replaced = CameraLifecycle::new();
+    replaced.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), false);
+    assert!(
+        replaced.reconcile("face", "continuous_monitoring", 2, Some("camera-b"), false),
+        "a camera change stops the session"
+    );
+
+    let mut suspended = CameraLifecycle::new();
+    suspended.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), false);
+    assert!(
+        suspended.reconcile("suspended", "stopped", 2, Some("camera-a"), false),
+        "suspension stops the session"
+    );
+    assert!(
+        !suspended.should_keep_session(),
+        "a suspended policy keeps no session"
+    );
+}
+
+#[test]
+fn continuous_monitoring_face_dark_settle_runs_once_per_acquisition() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), false);
+    policy.begin_acquisition(0.0);
+    policy.acquired_frame();
+    assert_eq!(
+        policy.frame(1.0),
+        FrameDecision::AssessPresence,
+        "first face frame"
+    );
+    assert!(
+        policy.begin_dark_settle(1.0),
+        "first dark monitoring frame starts a settle"
+    );
+    assert_eq!(
+        policy.frame(5.9),
+        FrameDecision::DiscardWarmup,
+        "settle discards frames"
+    );
+    assert_eq!(
+        policy.frame(6.0),
+        FrameDecision::AssessPresence,
+        "frame at the settle deadline is assessed"
+    );
+    assert!(
+        !policy.begin_dark_settle(6.0),
+        "a dark frame after the settle is final"
+    );
+}
+
+#[test]
+fn a_warm_camera_gets_no_dark_settle() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), false);
+    policy.begin_acquisition(0.0);
+    policy.acquired_frame();
+    assert_eq!(
+        policy.frame(1.0),
+        FrameDecision::AssessPresence,
+        "first check, usable frame"
+    );
+    assert_eq!(
+        policy.frame(61.0),
+        FrameDecision::AssessPresence,
+        "second check in the same session"
+    );
+    assert!(
+        !policy.begin_dark_settle(61.0),
+        "a dark frame from a warm camera is final"
+    );
+
+    // A policy change cancels the deadlines, but the session stays open and the camera stays warm.
+    let stop = policy.reconcile("face", "continuous_monitoring", 2, Some("camera-a"), false);
+    assert!(!stop, "the session is retained");
+    policy.cancel_deadlines();
+    assert_eq!(
+        policy.frame(121.0),
+        FrameDecision::AssessPresence,
+        "check after the policy change"
+    );
+    assert!(
+        !policy.begin_dark_settle(121.0),
+        "a policy change does not make the camera cold"
+    );
+
+    policy.begin_acquisition(200.0);
+    policy.acquired_frame();
+    assert_eq!(
+        policy.frame(201.0),
+        FrameDecision::AssessPresence,
+        "first frame of a new session"
+    );
+    assert!(
+        policy.begin_dark_settle(201.0),
+        "a camera that has just opened may settle"
+    );
+}
+
+#[test]
+fn a_dark_settle_cut_short_by_a_policy_change_can_start_again() {
+    let mut policy = CameraLifecycle::new();
+    policy.reconcile("face", "continuous_monitoring", 1, Some("camera-a"), false);
+    policy.begin_acquisition(0.0);
+    policy.acquired_frame();
+    assert_eq!(
+        policy.frame(1.0),
+        FrameDecision::AssessPresence,
+        "first face frame"
+    );
+    assert!(policy.begin_dark_settle(1.0), "the cold frame settles");
+
+    let stop = policy.reconcile("face", "continuous_monitoring", 2, Some("camera-a"), false);
+    assert!(!stop, "the session is retained");
+    policy.cancel_deadlines();
+    assert_eq!(
+        policy.frame(2.0),
+        FrameDecision::AssessPresence,
+        "first frame after the policy change"
+    );
+    assert!(
+        policy.begin_dark_settle(2.0),
+        "exposure never settled, so the settle starts again"
+    );
+    assert_eq!(policy.settling_until(), Some(7.0), "a full settle window");
 }
 
 #[test]
@@ -1501,6 +1656,34 @@ fn color_to_infrared_with_the_same_camera_id_stops_and_cancels_deadlines() {
         "the new sensor is stored"
     );
     assert_eq!(policy.camera_id(), Some("camera-a"));
+}
+
+#[test]
+fn sensor_change_stops_a_monitoring_session_without_always_on() {
+    let mut policy = CameraLifecycle::new();
+    let color = reconcile_event_with_sensor(
+        "face",
+        "continuous_monitoring",
+        1,
+        Some("camera-a"),
+        "color",
+        false,
+    );
+    assert_eq!(value_of(&step_json(&mut policy, &color)), &json!(false));
+
+    let infrared = reconcile_event_with_sensor(
+        "face",
+        "continuous_monitoring",
+        2,
+        Some("camera-a"),
+        "infrared",
+        false,
+    );
+    assert_eq!(
+        value_of(&step_json(&mut policy, &infrared)),
+        &json!(true),
+        "the other sensor needs a new session"
+    );
 }
 
 #[test]
