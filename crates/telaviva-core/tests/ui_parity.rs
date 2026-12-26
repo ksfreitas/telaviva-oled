@@ -125,7 +125,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     (
         "builtin.protection.toggle.help",
-        "Screen name: the Laptop screen on Windows, this screen on macOS; Windows also writes screensaver as one word.",
+        "Screen name: the Laptop screen on Windows, this screen on macOS.",
     ),
     (
         "builtin.slider.disabledWhileProtected",
