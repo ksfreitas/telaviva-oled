@@ -537,7 +537,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem.button else { return }
-        if Self.opensStatusMenu(NSApp.currentEvent) {
+        if let event = NSApp.currentEvent, StatusItemMenu.opensMenu(type: event.type, modifiers: event.modifierFlags) {
             if popover.isShown { popover.performClose(sender) }
             // Just below the button: its bottom edge is maxY in a flipped view and minY otherwise.
             let below = button.isFlipped ? button.bounds.maxY + 4 : button.bounds.minY - 4
@@ -545,13 +545,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                 .popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: button)
         } else if popover.isShown { popover.performClose(sender) }
         else { core.refresh(); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
-    }
-
-    /// A right mouse up, or a left mouse up with Control held, opens the status menu instead of the popover.
-    private static func opensStatusMenu(_ event: NSEvent?) -> Bool {
-        guard let event else { return false }
-        if event.type == .rightMouseUp { return true }
-        return event.type == .leftMouseUp && event.modifierFlags.contains(.control)
     }
 
     @MainActor private func openSettings(tab: SettingsTab? = nil) {

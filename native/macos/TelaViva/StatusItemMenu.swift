@@ -29,6 +29,13 @@ final class StatusItemMenu: NSObject {
         return item
     }
 
+    /// A right mouse up, or a left mouse up with Control held, opens the status menu instead of the popover.
+    /// The caller passes the current event and treats a missing event as not opening the menu.
+    static func opensMenu(type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags) -> Bool {
+        if type == .rightMouseUp { return true }
+        return type == .leftMouseUp && modifiers.contains(.control)
+    }
+
     @objc private func settingsSelected() { openSettings() }
 
     @objc private func aboutSelected() { openAbout() }
