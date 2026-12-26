@@ -659,7 +659,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     /// `confidence` is sent only with present or absent, the only statuses the core accepts it with.
-    /// Returns whether the observation was submitted.
+    /// Returns whether the core accepted the observation.
     @discardableResult
     private func report(status: String, cameraStatus: String, confidence: Float? = nil) -> Bool {
         guard !stopped, lifecycle.acceptsCallback(generation: sampleGeneration) else { return false }
@@ -673,8 +673,7 @@ final class PresenceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if let reported = FaceConfidence.observationConfidence(status: status, confidence: confidence) {
             observation["confidence"] = Double(reported)
         }
-        core.submit(observation)
-        return true
+        return core.submit(observation)
     }
 
     private func cameraClockNow() -> TimeInterval {
