@@ -52,7 +52,7 @@ std::string keyText(const std::optional<std::string>& key)
 
 }  // namespace
 
-// Each display status keeps the camera line's color and warning it had before the helper existed.
+// A display status without a presence result is neutral; only the attention flag differs between the rows.
 TEST(camera_status_text_kind_matches_each_display_status)
 {
     struct Expected {
@@ -61,7 +61,6 @@ TEST(camera_status_text_kind_matches_each_display_status)
         bool attention;
     };
     const Expected table[] = {
-        { "present", StatusKind::Ok, false },
         { "absent", StatusKind::Neutral, false },
         { "insufficient_light", StatusKind::Neutral, false },
         { "ready", StatusKind::Neutral, false },
@@ -74,16 +73,36 @@ TEST(camera_status_text_kind_matches_each_display_status)
         { "suspended_no_monitor", StatusKind::Neutral, false },
         { "suspended_display_sleep", StatusKind::Neutral, false },
         { "suspended_low_brightness", StatusKind::Neutral, false },
-        { "permission", StatusKind::Warning, true },
-        { "busy", StatusKind::Warning, true },
-        { "unavailable", StatusKind::Warning, true },
-        { "error", StatusKind::Warning, true },
+        { "permission", StatusKind::Neutral, true },
+        { "busy", StatusKind::Neutral, true },
+        { "unavailable", StatusKind::Neutral, true },
+        { "error", StatusKind::Neutral, true },
     };
     for (const Expected& row : table) {
         const CameraStatusText text = cameraStatusText(cameraSnapshot(row.status));
         CHECK_EQ(text.statusKey, std::string(row.status));
         CHECK(text.statusKind == row.kind);
         CHECK(text.attention == row.attention);
+    }
+}
+
+// The camera dot is positive only while the camera reports a face; every other presence result is neutral.
+TEST(camera_status_text_ok_only_while_camera_reports_a_face)
+{
+    struct Expected {
+        const char* displayStatus;
+        const char* presence;
+        StatusKind kind;
+    };
+    const Expected table[] = {
+        { "ready", "present", StatusKind::Ok },
+        { "ready", "absent", StatusKind::Neutral },
+        { "ready", "insufficient_light", StatusKind::Neutral },
+        { "ready", nullptr, StatusKind::Neutral },
+    };
+    for (const Expected& row : table) {
+        const CameraStatusText text = cameraStatusText(presenceSnapshot(row.displayStatus, row.presence, nullptr));
+        CHECK(text.statusKind == row.kind);
     }
 }
 
@@ -94,7 +113,7 @@ TEST(camera_status_text_falls_back_to_raw_status_then_unknown)
     raw.status = "unavailable";
     const CameraStatusText fromRaw = cameraStatusText(raw);
     CHECK_EQ(fromRaw.statusKey, std::string("unavailable"));
-    CHECK(fromRaw.statusKind == StatusKind::Warning);
+    CHECK(fromRaw.statusKind == StatusKind::Neutral);
     CHECK(fromRaw.attention);
 
     // With neither set, the line reads unknown and is neutral.
@@ -112,10 +131,10 @@ TEST(camera_status_text_sensor_suffix_only_for_infrared_presence_while_ready)
     CHECK_EQ(keyText(cameraStatusText(presenceSnapshot("ready", "absent", "infrared")).sensorSuffixKey),
         std::string("cameraSensor.infrared"));
 
-    // The suffix changes neither the status key nor the color of the camera line.
+    // The suffix changes neither the status key nor the color of the camera line, which stays positive for the face.
     const CameraStatusText withSuffix = cameraStatusText(presenceSnapshot("ready", "present", "infrared"));
     CHECK_EQ(withSuffix.statusKey, std::string("ready"));
-    CHECK(withSuffix.statusKind == StatusKind::Neutral);
+    CHECK(withSuffix.statusKind == StatusKind::Ok);
     CHECK(!withSuffix.attention);
 
     // A color presence gets no suffix, for face or absence alike.

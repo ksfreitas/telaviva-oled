@@ -8,13 +8,14 @@
 
 namespace telaviva {
 
-// The kind of a status line. Ok is the positive dot, Warning the orange one and Neutral the secondary text.
+// The kind of a status line. Ok is the positive dot, Warning the orange one (used by the infrared failure states) and
+// Neutral the secondary text.
 enum class StatusKind { Neutral, Ok, Warning };
 
 struct CameraStatusText {
     // Key of the camera line, looked up as "cameraStatus.<statusKey>": the display status, else the raw status, else "unknown".
     std::string statusKey;
-    // Kind of the camera line: Ok for a detected face, Warning for the attention states, Neutral otherwise.
+    // Kind of the camera line: Ok while the camera reports a face, Neutral otherwise.
     StatusKind statusKind = StatusKind::Neutral;
     // True for permission, busy, unavailable and error. Only permission links to the Windows privacy setting.
     bool attention = false;

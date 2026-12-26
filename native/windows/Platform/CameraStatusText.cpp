@@ -32,11 +32,10 @@ CameraStatusText cameraStatusText(const CameraSnapshot& camera)
         text.statusKey = "unknown";
     }
     text.attention = attentionStatus(text.statusKey);
-    // A detected face is positive, the attention states warn, and every other state is neutral.
-    if (text.statusKey == "present") {
+    // The camera dot is positive only while the camera reports a face (presence "present"), as on macOS. Every other
+    // state stays neutral; the attention states warn through text.attention and the warning bar, not through the dot.
+    if (camera.presence && *camera.presence == "present") {
         text.statusKind = StatusKind::Ok;
-    } else if (text.attention) {
-        text.statusKind = StatusKind::Warning;
     }
 
     // The suffix names the sensor behind a face or absence result. A presence result is only meaningful while the
