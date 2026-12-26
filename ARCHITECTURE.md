@@ -586,4 +586,4 @@ What changed in the architecture:
 - **Where the rules live.** Both rules are in `crates/telaviva-core/src/camera_lifecycle.rs`. The Windows driver keeps a session open for both continuous modes, and each shell skips the settle request in `continuous_return`.
 - **Interface.** The C ABI, the event schema and the settings schema are unchanged. `ABI_VERSION` stays 1.
 
-Status: implemented on macOS and Windows. The live check with the new build on the affected Mac and the build on Windows are pending, and no hardware result is claimed here.
+Status: implemented on macOS and Windows. The main live check passed on the affected Mac on 2026-12-26 (built-in camera). The checks for turning keep awake off and for locking the session, and the build on Windows, are pending.

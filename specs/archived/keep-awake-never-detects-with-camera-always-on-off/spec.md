@@ -208,7 +208,7 @@ Live check on the affected Mac, with the new build installed and the same settin
 
 - **Workaround until the fix is installed:** turn on **Keep camera on** in Settings > Advanced. By reading the code, detection should then recover within about 90 seconds with a 60-second interval. This was not run.
 - **Energy:** the camera and its indicator will stay on while keep awake is on, including on battery. That is the documented behavior, but users with **Keep camera on** off will notice it for the first time.
-- **Not included:** whether **Suspend checks on battery** should also apply to keep awake. The owner has not decided, and it would change ADR 0040.
+- **Not included:** applying **Suspend checks on battery** to keep awake. ADR 0040 stays as it is: keep awake continues to check for a face on battery.
 - **Confidence:** the macOS failure was observed live. The Windows failure is inferred from the same two conditions in its driver and was not reproduced.
 - **Baseline on 2026-12-26, before any change:** `camera_lifecycle_contract` passes 51 tests and `keep_awake_presence` passes 10, so the current suite does not detect this bug.
 - **Dependencies:** none added.
@@ -220,4 +220,7 @@ Implemented on 2026-12-26.
 - Steps 1 to 7 are done as planned. The new tests failed before the fix in the core, the Swift bridge and the Windows driver.
 - **Changed after code review** ([report](codereview.md)): only a camera that has just opened gets the dark settle. As first implemented, a dark frame while the display was dimmed under keep awake would also have waited 5 s. The rule lives in the core, so both shells share it. The review also added `ARCHITECTURE.md` and `docs/user-guide.md`, which this plan had said did not need changes.
 - **Step 8, run:** format, clippy, 755 Rust tests, all 31 scripts in `tools/tests`, and `scripts/build-macos.sh`. The Windows driver and its 58 tests were compiled on macOS, outside the repository, against the real core, and pass.
-- **Step 8, not run:** the live check with the new build installed, and `scripts/build-windows.ps1` on Windows.
+- **Step 8, live check (2026-12-26, affected Mac, built-in camera, keep awake on and Keep camera on off):**
+  - Old build, just before the swap: a cold face check reported `insufficient_light`, two light checks reopened the camera, and the app held no power assertion.
+  - New build, 77 s from launch: one `start_running`, a 5 s settle on the first check, `present` on both checks 60 s apart, and the system and display power assertions held throughout.
+- **Step 8, not run:** live check items 4 (turn keep awake off) and 5 (lock and unlock the session), and `scripts/build-windows.ps1` on Windows.

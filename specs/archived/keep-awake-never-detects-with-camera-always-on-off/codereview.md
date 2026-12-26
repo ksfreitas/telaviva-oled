@@ -1,6 +1,6 @@
 # Tasks: Code review — keep-awake-camera-retention
 
-**Branch**: main (uncommitted changes) **Context**: `specs/archived/keep-awake-never-detects-with-camera-always-on-off/spec.md` **Target**: working tree, 10 files **Base**: main @ f40cf5a **Head**: f40cf5a plus uncommitted changes **Reviewed**: 2026-12-26 **Status**: Fixed ✅ (live check and real Windows build pending)
+**Branch**: main (uncommitted changes) **Context**: `specs/archived/keep-awake-never-detects-with-camera-always-on-off/spec.md` **Target**: working tree, 10 files **Base**: main @ f40cf5a **Head**: f40cf5a plus uncommitted changes **Reviewed**: 2026-12-26 **Status**: Fixed ✅ (main live check passed on 2026-12-26; real Windows build pending)
 
 ## Summary
 
