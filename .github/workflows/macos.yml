@@ -1,9 +1,14 @@
 name: macOS checks
 on:
   push:
+    branches: ['**']  # Tags are left out: a release tag points to a commit that its branch already ran.
   pull_request:
 permissions:
   contents: read
+# A newer push replaces the run of the older one, so fewer jobs wait for the scarce macOS runners.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   rust:
     runs-on: macos-15

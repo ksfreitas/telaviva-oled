@@ -1,0 +1,55 @@
+# GitHub often has no Apple Silicon runner free and drops a macOS job after 15 minutes without running it
+# (actions/runner-images#15291). This re-runs only those jobs, up to three times. A job that ran and failed is not
+# re-run.
+name: macOS runner retry
+on:
+  workflow_run:
+    workflows: [macOS checks]
+    types: [completed]
+permissions:
+  actions: write
+  checks: read
+  contents: read
+jobs:
+  retry:
+    # Only the first attempt starts the retries, so a re-run cannot start another loop.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Re-run the jobs that got no runner
+        run: |
+          for attempt in 1 2 3; do
+            # Re-running an outdated commit would cancel the run of the newer one.
+            head=$(gh api "repos/$GH_REPO/git/ref/heads/$HEAD_BRANCH" --jq .object.sha || true)
+            if [ "$head" != "$HEAD_SHA" ]; then
+              echo "The branch has moved on or is gone; nothing to re-run."
+              exit 0
+            fi
+            jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest" \
+              --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+            if [ -z "$jobs" ]; then
+              echo "All jobs passed."
+              exit 0
+            fi
+            for job in $jobs; do
+              notes=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+              if ! grep -q "not acquired by Runner" <<< "$notes"; then
+                echo "Job $job ran and did not pass; not re-running."
+                exit 1
+              fi
+            done
+            echo "Retry $attempt of 3."
+            gh run rerun "$RUN_ID" --failed
+            sleep 60
+            gh run watch "$RUN_ID" --interval 120 > /dev/null
+          done
+          status=$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)
+          echo "Result after three retries: $status"
+          [ "$status" = "success" ]
