@@ -27,11 +27,11 @@ The layered style can stay on for the life of the window.
 | `cargo fmt`, `cargo clippy -D warnings`, `cargo test --workspace` | Pass |
 | macOS: `tools/tests/*.sh` and `scripts/build-macos.sh` | Not run: no Mac; CI runs them after a push |
 
-The build of 2026-12-27 wrote `dist\TelaVivaOLED-0.1.9-win-x64.zip` with the transition and the camera fix (SHA-256 `F8065814D64585EC4614CB5D81352DF4BF2BD5FBA1162D677657CF5603E331B0`). It was not uploaded; the asset of the v0.1.9 release is unchanged.
+The build of 2026-12-27 wrote `dist\TelaVivaOLED-0.1.9-win-x64.zip` with the transition and the camera fix (SHA-256 `F8065814D64585EC4614CB5D81352DF4BF2BD5FBA1162D677657CF5603E331B0`). It replaced the Windows asset of the v0.1.9 release on 2026-12-27, built from commit 6aac95d, and the release notes were updated. The macOS asset and the tag are unchanged.
 
 ## Hands-on, Windows - not run
 
-These take window focus, so they wait for the owner's go-ahead. The installed build (2026-12-27) has the camera fix but not the late-close restart added by the code review; none of the checks below has been made.
+These take window focus, so they wait for the owner's go-ahead. The published build was installed on 2026-12-27; none of the checks below has been made.
 
 - Fade in from the tray icon, with no opaque frame before it on the first show.
 - Fade out with a click outside, with Esc and when Settings opens. The first Settings window takes time to create on the UI thread, so look for a flyout that stays half faded.

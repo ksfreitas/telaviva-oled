@@ -585,4 +585,4 @@ What changed in the architecture:
 - **Windows camera order.** The camera lifecycle driver runs opens one at a time and restarts a session that a late close ended.
 - **Interface.** The C ABI, the event schema and the settings schema are unchanged. `ABI_VERSION` stays 1.
 
-Status: the transition is implemented on macOS and Windows, and the camera order fix is Windows only. The macOS build and tests and the hands-on checks on both platforms have not run. The version stays 0.1.9, and the published 0.1.9 assets do not contain these changes.
+Status: the transition is implemented on macOS and Windows, and the camera order fix is Windows only. The macOS build and tests and the hands-on checks on both platforms have not run. The version stays 0.1.9. The Windows zip of the v0.1.9 release was replaced on 2026-12-27 with a build of commit 6aac95d; the macOS zip and the tag are unchanged.
