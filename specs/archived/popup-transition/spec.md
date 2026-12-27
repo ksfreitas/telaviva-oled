@@ -92,7 +92,7 @@ Documentation, ADR, validation on both platforms.
 
 Status (2026-12-26): steps 1 to 6 are done, on branch `feat/popup-transition`, not committed. Step 7 is partly done: the automated Windows checks pass; the macOS commands and all hands-on checks have not run. See [popup-transition-validation.md](validation.md).
 
-Finalized on 2026-12-27 and archived with step 7 still open. The open checks are listed in [validation.md](validation.md).
+Finalized on 2026-12-27 and archived with step 7 still open. The open checks are listed in [validation.md](validation.md). The macOS CI passed later that day; the hands-on checks are still open.
 
 ### [x] 1. Gate: layered flyout on Windows
 
