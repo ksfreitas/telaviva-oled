@@ -16,6 +16,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using telaviva::AnalysisStatus;
@@ -336,6 +337,15 @@ int eventCount(const RecordingLifecycle& lifecycle, const std::string& needle)
         }
     }
     return count;
+}
+
+// Polls done() every 1 ms until it returns true or the limit has passed, whichever comes first.
+void waitFor(const std::function<bool()>& done, std::chrono::milliseconds limit)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (!done() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 }
 
 }  // namespace
@@ -1794,4 +1804,100 @@ TEST(lifecycle_driver_confidence_is_not_reported_for_insufficient_light_or_error
     deliverFrame(failed);
     CHECK(hasPresence(failed.submitter, "unavailable", "error"));
     CHECK(!contains(lastPresence(failed.submitter), "\"confidence\""));
+}
+
+// A close that overtakes an open leaves the camera closed. The open is held in its hook while a snapshot turns the
+// camera off, so the close runs before the open marks the camera open. The camera must still end closed.
+TEST(lifecycle_driver_close_that_overtakes_an_open_leaves_the_camera_closed)
+{
+    Rig rig;
+    rig.camera.setOpenHook([&rig] {
+        rig.driver.onSnapshot(snapshotFor("disabled", "stopped", 6, std::nullopt, false));
+    });
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+
+    CHECK_EQ(openCount(rig), 1);
+    CHECK(!rig.camera.isOpen());
+}
+
+// Two opens never run at once. The color open is held in its hook while the core flips the sensor to infrared. The
+// driver closes the color session and makes the infrared sample due at once. That sample runs on a second thread, so
+// its open reaches the camera while the color open is still starting. Only one stream may be open at the end.
+TEST(lifecycle_driver_never_opens_two_streams_at_once)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    std::thread second;
+    rig.camera.setOpenHook([&rig, &second] {
+        rig.driver.onSnapshot(infraredSnapshot(5));
+        // The infrared sample is the only timer due now. Taking it out means this thread's advance does not run it
+        // again after the hook returns. The second thread uses the scheduler only before the first wait below ends.
+        const std::vector<std::function<void()>> due = rig.scheduler.takeDueCallbacks();
+        const int scheduledBefore = rig.scheduler.scheduledCount();
+        second = std::thread([due] {
+            for (const std::function<void()>& fn : due) {
+                fn();
+            }
+        });
+        // The second thread arms its capture watchdog just before it opens, and leaves the scheduler alone after that.
+        waitFor([&] { return rig.scheduler.scheduledCount() > scheduledBefore; }, std::chrono::seconds(10));
+        // Opens that were not serialized would start now and overlap this one.
+        waitFor([&] { return rig.camera.maxConcurrentOpens() > 1; }, std::chrono::milliseconds(100));
+    });
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    if (second.joinable()) {
+        second.join();
+    }
+
+    CHECK_EQ(rig.camera.maxConcurrentOpens(), 1);
+    CHECK_EQ(openCount(rig), 2);
+    CHECK(openedWith(rig, 0, CameraSensor::Color));
+    CHECK(openedWith(rig, 1, CameraSensor::Infrared));
+    CHECK(rig.camera.isOpen());
+    CHECK(rig.camera.activeSensor() == CameraSensor::Infrared);
+}
+
+// A close decided before a newer open, and run after it, is skipped: that open already ended the older session.
+TEST(lifecycle_driver_skips_a_close_that_a_newer_open_has_passed)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    // The sensor flip stops the color session and makes the infrared sample due. The sample runs while the stop
+    // is still cancelling its timers, so its open passes the close.
+    rig.scheduler.setCancelHook([&rig] {
+        for (const std::function<void()>& fn : rig.scheduler.takeDueCallbacks()) {
+            fn();
+        }
+    });
+    rig.driver.onSnapshot(infraredSnapshot(5));
+
+    CHECK_EQ(openCount(rig), 2);
+    CHECK_EQ(rig.camera.counters().close, 0);
+    CHECK(rig.camera.isOpen());
+    CHECK(rig.camera.activeSensor() == CameraSensor::Infrared);
+}
+
+// A close that was already under way when a newer open started can end that newer stream. The driver notices and
+// takes the sample again.
+TEST(lifecycle_driver_restarts_a_session_that_a_late_close_ended)
+{
+    Rig rig;
+    rig.camera.setDevices({pairedCamera("cam-a")});
+    rig.driver.onSnapshot(snapshotFor("face", "single_frame", 5, 1000.0, false));
+    advanceSeconds(rig, 1);
+    rig.camera.setCloseHook([&rig] {
+        for (const std::function<void()>& fn : rig.scheduler.takeDueCallbacks()) {
+            fn();
+        }
+    });
+    rig.driver.onSnapshot(infraredSnapshot(5));
+    advanceSeconds(rig, 1);
+
+    CHECK_EQ(openCount(rig), 3);
+    CHECK(rig.camera.isOpen());
+    CHECK(rig.camera.activeSensor() == CameraSensor::Infrared);
 }

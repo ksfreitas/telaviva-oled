@@ -3,6 +3,7 @@
 #include "Platform/IClock.h"
 #include "Platform/Scheduler.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -42,6 +43,8 @@ public:
         const TimerId id = nextId_++;
         toleranceLog_.push_back(tolerance);
         timers_.push_back(Timer{id, now_ + delay, std::move(fn)});
+        // Counted last, after the timer is stored, so a thread that waits for the count also sees the timer.
+        ++scheduledCount_;
         return id;
     }
 
@@ -50,10 +53,20 @@ public:
         for (auto it = timers_.begin(); it != timers_.end(); ++it) {
             if (it->id == id) {
                 timers_.erase(it);
-                return;
+                break;
             }
         }
+        if (cancelHook_) {
+            // Moved out and cleared first, so a cancel made by the hook does not run it again.
+            std::function<void()> hook = std::move(cancelHook_);
+            cancelHook_ = nullptr;
+            hook();
+        }
     }
+
+    // Runs once, inside the next cancel() call, after the timer was removed. Lets a test act between the steps the
+    // driver takes outside its lock.
+    void setCancelHook(std::function<void()> hook) { cancelHook_ = std::move(hook); }
 
     void advance(std::chrono::milliseconds span)
     {
@@ -81,8 +94,36 @@ public:
         now_ = target;
     }
 
+    // Removes every timer that is due at the current virtual time and returns its callback, in due order (ties by
+    // id). The callbacks are not run here: the caller runs them, possibly on another thread, and advance() no longer
+    // sees them, so each runs once.
+    std::vector<std::function<void()>> takeDueCallbacks()
+    {
+        std::vector<std::function<void()>> due;
+        for (;;) {
+            auto next = timers_.end();
+            for (auto it = timers_.begin(); it != timers_.end(); ++it) {
+                if (it->due > now_) {
+                    continue;
+                }
+                if (next == timers_.end() || it->due < next->due ||
+                    (it->due == next->due && it->id < next->id)) {
+                    next = it;
+                }
+            }
+            if (next == timers_.end()) {
+                break;
+            }
+            due.push_back(std::move(next->fn));
+            timers_.erase(next);
+        }
+        return due;
+    }
+
     const std::vector<std::chrono::milliseconds>& toleranceLog() const { return toleranceLog_; }
     std::size_t pendingCount() const { return timers_.size(); }
+    // Number of scheduleOnce() calls so far. Atomic, so another thread can wait for a timer to be scheduled.
+    int scheduledCount() const { return scheduledCount_.load(); }
 
 private:
     struct Timer {
@@ -95,6 +136,8 @@ private:
     std::vector<std::chrono::milliseconds> toleranceLog_;
     std::chrono::milliseconds now_{0};
     TimerId nextId_ = 1;
+    std::function<void()> cancelHook_;
+    std::atomic<int> scheduledCount_{0};
 };
 
 }  // namespace telaviva

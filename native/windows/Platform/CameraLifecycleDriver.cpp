@@ -6,6 +6,7 @@
 #include "FaceConfidence.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -37,8 +38,10 @@ constexpr double kInfraredUnusableGraceSeconds = 3.0;
 struct Effects {
     std::vector<TimerId> cancel;
     bool close = false;
+    uint64_t closeSession = 0;  // The session the close was decided for.
     bool releaseDetector = false;
     std::optional<std::string> openId;
+    uint64_t openSession = 0;  // The session the open was decided for.
     double openFps = 0.0;
     CameraSensor openSensor = CameraSensor::Color;
 };
@@ -424,6 +427,11 @@ private:
     IClock& clock_;
     IScheduler& scheduler_;
 
+    // Held across camera_.open(); never taken while mutex_ is held.
+    std::mutex openMutex_;
+    // The session of the newest open handed to the camera. Read by closes without any lock.
+    std::atomic<uint64_t> newestOpen_{0};
+
     // Every field below is guarded by mutex_. Timer and camera callbacks compare the session,
     // generation and epoch they captured, so a callback that outlived its session does nothing.
     std::mutex mutex_;
@@ -493,15 +501,64 @@ private:
         for (const TimerId id : fx.cancel) {
             scheduler_.cancel(id);
         }
-        if (fx.close) {
+        // A close that lost the race to a newer open is skipped: that open already ended the older session.
+        if (fx.close && newestOpen_.load() <= fx.closeSession) {
             camera_.close();
+            // The check and the close are two steps. A newer open that started in between may have lost its stream to
+            // this close, so its session is started again. A lock around both would deadlock: close() waits for frame
+            // delivery, and delivery closes through here.
+            const uint64_t newest = newestOpen_.load();
+            if (newest > fx.closeSession) {
+                restartSession(newest);
+            }
         }
         if (fx.releaseDetector) {
             analyzer_.releaseIdle();
         }
         if (fx.openId) {
-            camera_.open(*fx.openId, fx.openFps, fx.openSensor, *this);
+            openCamera(fx);
         }
+    }
+
+    // Runs with mutex_ released. Camera effects are decided under mutex_ and run here on whichever thread decided
+    // them (pool timers, the core snapshot thread, frame delivery), so a close can run before the open it was meant
+    // for. Opens run one at a time, and an open whose session has ended is skipped or closed again. Without this a
+    // stream stays on, unknown to the driver, until the app exits.
+    void openCamera(const Effects& fx)
+    {
+        // Only timer threads open, so frame delivery never waits on this mutex.
+        std::lock_guard<std::mutex> order(openMutex_);
+        if (!isCurrentSession(fx.openSession)) {
+            return;
+        }
+        newestOpen_.store(fx.openSession);
+        camera_.open(*fx.openId, fx.openFps, fx.openSensor, *this);
+        // open() discards close requests made before it started, so a close that overtook it is repeated here.
+        if (!isCurrentSession(fx.openSession)) {
+            camera_.close();
+        }
+    }
+
+    bool isCurrentSession(uint64_t session)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !stopped_ && sampling_ && session_ == session;
+    }
+
+    // Runs with mutex_ released. Ends the session and takes its sample again at once, as a device change does.
+    void restartSession(uint64_t session)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (stopped_ || !sampling_ || session_ != session) {
+            return;
+        }
+        Effects fx;
+        stopCapture(fx);
+        if (eligible()) {
+            scheduleSample(std::chrono::milliseconds(0));
+        }
+        lock.unlock();
+        flush(fx);
     }
 
     // Under the mutex. Sends the result only when the lifecycle accepts the sample's generation.
@@ -576,6 +633,7 @@ private:
         cancelPolicyTimers(fx);
         if (sampling_) {
             fx.close = true;
+            fx.closeSession = session_;
         }
         sampling_ = false;
         ++session_;
@@ -707,6 +765,7 @@ private:
         fx.openId = activeCameraId_;
         fx.openFps = kSessionFps;
         fx.openSensor = sessionSensor_;
+        fx.openSession = session_;
     }
 
     void armCaptureTimeout(std::optional<uint64_t> token, Effects& fx, std::chrono::milliseconds delay = kWatchdog)

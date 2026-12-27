@@ -930,14 +930,18 @@ bool MediaCaptureBackend::open(const std::string& cameraId, double targetFps, Ca
     }
 
     bool stored = false;
+    std::shared_ptr<Session> replaced;
     {
         std::lock_guard<std::mutex> lock(impl_->stateMutex);
         // A close() that ran before this point found no stored session, so the request is checked here, under the lock.
         if (!impl_->closeRequested.load()) {
-            impl_->session = session;
+            replaced = std::exchange(impl_->session, session);
             stored = true;
         }
     }
+    // Null unless another open stored a session meanwhile. It is ended, never just dropped: a dropped session keeps
+    // its stream running.
+    endSession(replaced);
     if (!stored) {
         // The session that just started is ended. A requested close is not an error, so nothing is reported.
         teardown(*session);
