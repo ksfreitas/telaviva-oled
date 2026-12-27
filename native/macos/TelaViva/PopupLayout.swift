@@ -30,6 +30,11 @@ enum PopupLayout {
     static func listCap(visibleScreenHeight: CGFloat, extraChrome: CGFloat = 0) -> CGFloat {
         max(120, visibleScreenHeight - chromeHeight - extraChrome - 100)
     }
+
+    /// Whether the popover opens and closes with the system transition. Reduce Motion turns it off.
+    static func animates(reduceMotion: Bool) -> Bool {
+        !reduceMotion
+    }
 }
 
 /// Card heights keyed by card ID, collected up the view tree. When keys repeat, the later value wins.

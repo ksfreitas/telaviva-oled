@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- macOS: the popup's transition is turned off while Reduce Motion is on.
+
 ## 0.1.9 - 2026-12-26
 
 ### Added
@@ -22,12 +26,15 @@
 - Windows: the popup lists the built-in screen first, and the absence action can be turned on only while presence protection is on.
 - Texts that exist on both platforms are now the same.
 - Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `face_confidence_percent`, as it already does for earlier additive settings. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
+- Windows: the flyout fades in (150 ms) and out (100 ms) instead of appearing and disappearing at once. With Animation effects off it behaves as before. This reached the Windows zip after the first publication of 0.1.9. See ADR 0058.
 
 ### Fixed
 
 - Keep awake with **Keep camera on** turned off no longer gets stuck on "low light" without ever detecting a face, on macOS and Windows. With some cameras the first image is dark while exposure settles; it now gets 5 seconds to adjust before low light is reported. Only a camera that has just opened gets this wait. See the 2026-12-26 amendment to ADR 0003.
 - Windows: the Settings navigation icons stay centered under the pane button when the pane is collapsed.
 - Windows: the camera status dot in Settings > Advanced lights while a face is detected.
+- Windows: the camera light could stay on until the app was closed, even with "Keep camera on" off. Two camera opens could overlap, at launch or when the sensor changed, and one stream was never closed. This reached the Windows zip after the first publication of 0.1.9.
+- Windows: a camera close that arrived late could end the check that had just started, leaving the camera unused for a few seconds and showing no image for it. This reached the Windows zip after the first publication of 0.1.9.
 
 ## 0.1.8 - 2026-12-22
 

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Host/OsdWindow.h"
 #include "Host/LineIcon.h"
+#include "Host/SystemMotion.h"
 #include "microsoft.ui.xaml.window.h"
 
 #include <winrt/Microsoft.UI.Composition.SystemBackdrops.h>
@@ -118,16 +119,6 @@ bool advancedEffectsEnabled()
 {
     try {
         return winrt::Windows::UI::ViewManagement::UISettings{}.AdvancedEffectsEnabled();
-    }
-    catch (const winrt::hresult_error&) {
-        return true;
-    }
-}
-
-bool animationsEnabled()
-{
-    try {
-        return winrt::Windows::UI::ViewManagement::UISettings{}.AnimationsEnabled();
     }
     catch (const winrt::hresult_error&) {
         return true;

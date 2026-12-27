@@ -574,3 +574,15 @@ What changed in the architecture:
 - **Interface.** The C ABI, the event schema and the settings schema are unchanged. `ABI_VERSION` stays 1.
 
 Status: implemented on macOS and Windows.
+
+## popup-transition — 2026-12-27
+
+[ADR 0058](adr/0058-popup-show-and-hide-transition.md) and [ADR 0059](adr/0059-order-windows-camera-opens-and-closes.md) record the decisions. The archived [spec](specs/archived/popup-transition/spec.md), [validation record](specs/archived/popup-transition/validation.md) and [code review report](specs/archived/popup-transition/codereview.md) are in `specs/archived/popup-transition/`.
+
+What changed in the architecture:
+
+- **Popup transition.** The Windows flyout is a layered window that fades as a whole. `Platform/PopupFade.h` holds the UI-free fade model and `PopupWindow` drives it. `Host/SystemMotion.h` reads the system animation setting for the flyout and the on-screen indicator. On macOS the popover animation follows Reduce Motion.
+- **Windows camera order.** The camera lifecycle driver runs opens one at a time and restarts a session that a late close ended.
+- **Interface.** The C ABI, the event schema and the settings schema are unchanged. `ABI_VERSION` stays 1.
+
+Status: the transition is implemented on macOS and Windows, and the camera order fix is Windows only. The macOS build and tests and the hands-on checks on both platforms have not run. The version stays 0.1.9, and the published 0.1.9 assets do not contain these changes.

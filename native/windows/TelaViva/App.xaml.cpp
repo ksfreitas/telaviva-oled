@@ -269,6 +269,7 @@ namespace winrt::TelaViva::implementation
             });
         }
 
+        auto flyout = winrt::get_self<winrt::TelaViva::implementation::PopupWindow>(popup_);
         const HWND hwnd = windowHandle(popup_);
         const UINT dpi = GetDpiForWindow(hwnd);
         const auto appWindow = popup_.AppWindow();
@@ -276,11 +277,13 @@ namespace winrt::TelaViva::implementation
         const RECT anchor = trayHost_ ? trayHost_->iconRect() : RECT{};
         const POINT position = flyoutPosition(anchor, size.Width, size.Height, dpi);
 
+        flyout->PrepareShow();
         appWindow.Move(Windows::Graphics::PointInt32{ position.x, position.y });
         appWindow.Show();
         // Activation makes the window eligible for Deactivated, which hides it on click-away.
         popup_.Activate();
         SetForegroundWindow(hwnd);
+        flyout->StartShow();
     }
 
     void App::showTrayMenu(POINT anchor, bool fromKeyboard)
@@ -288,7 +291,7 @@ namespace winrt::TelaViva::implementation
         // The flyout is also a light-dismiss surface, so only one of the two is shown at a time.
         if (popup_)
         {
-            popup_.AppWindow().Hide();
+            winrt::get_self<winrt::TelaViva::implementation::PopupWindow>(popup_)->HideNow();
         }
 
         if (!trayMenu_)
@@ -314,7 +317,7 @@ namespace winrt::TelaViva::implementation
         // The flyout is a light-dismiss surface, so it closes when Settings opens.
         if (popup_)
         {
-            popup_.AppWindow().Hide();
+            winrt::get_self<winrt::TelaViva::implementation::PopupWindow>(popup_)->Dismiss();
         }
 
         // Every open centers on the monitor of the tray icon; the cursor stands in when the shell cannot report it.

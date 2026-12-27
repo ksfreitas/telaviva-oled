@@ -215,6 +215,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         reconcileKeepAwakeSession()
         popover = NSPopover()
         popover.behavior = .transient
+        popover.delegate = self
         let openSettingsAction: () -> Void = { [weak self] in self?.openSettings() }
         let refreshDisplaysAction: () -> Void = ddc.refresh
         let popupView = MonitorPopup(core: core, controls: manualControls, openSettings: openSettingsAction,
@@ -544,7 +545,11 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             statusItemMenu.makeMenu(locale: core.snapshot.settings?.locale)
                 .popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: button)
         } else if popover.isShown { popover.performClose(sender) }
-        else { core.refresh(); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
+        else { core.refresh(); applyPopoverMotion(); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
+    }
+
+    private func applyPopoverMotion() {
+        popover.animates = PopupLayout.animates(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     @MainActor private func openSettings(tab: SettingsTab? = nil) {
@@ -749,4 +754,12 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 private let powerSourceChanged: IOPowerSourceCallbackType = { context in
     guard let context else { return }
     Unmanaged<MenuBarController>.fromOpaque(context).takeUnretainedValue().reportPower()
+}
+
+extension MenuBarController: NSPopoverDelegate {
+    /// Every close passes here, including the ones AppKit starts for a click outside.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        applyPopoverMotion()
+        return true
+    }
 }

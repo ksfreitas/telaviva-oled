@@ -138,6 +138,8 @@ The macOS menu-bar popup is an `NSPopover` 344 pt wide, with the system popover 
    - Lines under a slider: a locked built-in slider is dimmed and followed by "Locked while the screen is protected." A monitor whose write was rejected shows "Could not apply; showing confirmed value" in red with its icon (the error kind). The built-in card shows its notice, with an orange triangle, at its foot.
 5. **Footer.** Two full-width menu-style rows: "TelaViva Settings…" with the ⌘, shortcut and the gear symbol, and "Quit TelaViva" with the ⌘Q shortcut and the power symbol.
 
+**Motion.** The popup opens and closes with a short transition, and it appears and disappears at once when the system asks for less motion. On macOS it is the system `NSPopover` animation, turned off with Reduce Motion. On Windows the whole flyout window fades in over 150 ms and out over 100 ms, linear in opacity and with no movement, turned off with Animation effects. The flyout also fades out when Settings opens, and it hides at once when the icon menu opens. See [ADR 0058](../adr/0058-popup-show-and-hide-transition.md).
+
 ### Icon menu
 
 On both platforms, a right-click on the icon (also Control-click on macOS) opens a menu with Settings, About TelaViva OLED and, after a separator, Quit. A left-click opens the popup.
@@ -274,6 +276,7 @@ Reference pairs:
 - Standard controls stay in use wherever SwiftUI or AppKit provides them. Custom drawing is the last resort.
 - The on-screen indicator speaks through one announcement that does not move focus: an `NSAccessibility` announcement on macOS and a UIA notification on Windows. On macOS the whole indicator is hidden from accessibility. On Windows only the icon and the slider use the Raw accessibility view, so the caption and the value stay in the UIA tree.
 - Windows: the decorative icons use the `Raw` accessibility view, and every status keeps its text beside the dot.
+- Motion follows the system setting: Reduce Motion on macOS and Animation effects on Windows turn off the popup transition and the fade of the on-screen indicator.
 
 ## Platform mapping
 
@@ -299,6 +302,7 @@ The macOS column names the Swift types. The Windows column names the WinUI 3 typ
 | Popup footer rows | Menu-style rows in `MonitorPopup` | Implemented in the flyout footer (`PopupWindow.xaml`): a `Button` for Settings with a gear icon, and a 32 x 32 DIP power button for Quit, on `TelaVivaFlyoutFooterBrush` |
 | Sidebar tile colors | `SettingsTab.tileColor`, drawn by `SettingsSidebarTile` | Not applied on Windows: the Windows boards show no tiles, and the navigation items keep the system look |
 | Popup panel | `NSPopover` with the system shape and material; `Theme.popupWidth` | Implemented: a 360 DIP wide flyout (`PopupWindow.xaml`) with the header, low-light banner, cards and footer. Its placement, corner radius and backdrop are unchanged |
+| Popup transition | `NSPopover.animates`, set from `PopupLayout.animates(reduceMotion:)` in `MenuBarController.swift` | Implemented: an opacity fade of the whole window (`Platform/PopupFade.h`, `PopupWindow.xaml.cpp`) |
 | Low-light banner | `PopupNoticeBanner` in `MonitorPopup.swift`: the orange warning triangle, the title and the text, on system orange at 14 % opacity with the card radius; shown while `AppText.cameraInLowLight` is true | Implemented: `CameraBanner` in the flyout (`PopupWindow.xaml`), with the system caution background, a 16 DIP warning icon, the title and the text. The board's `#433519` is not set in code (see [Palette](#palette)) |
 | Settings window | `NSWindow` with a unified toolbar; `SettingsWindowLayout` | Implemented: a WinUI window at 1100 x 800 DIP by default and 760 x 560 DIP minimum (`SettingsWindow.xaml.cpp`), a 320 DIP navigation pane and a 16 DIP app icon in the title bar. |
 | Notices sheet | Sheet opened by "Licenses…" on the About page: 600 x 460 pt; title 13 pt bold; caption 11 pt; read-only monospaced 11 pt text on a quaternary rounded rectangle, radius 8; Close is the default button | Implemented: `ThirdPartyNoticesDialog`, a `ContentDialog` 600 DIP wide with a read-only Consolas 11 `RichEditBox`, a find row with Previous and Next, Close as the default button, and Ctrl+F to focus the find field |

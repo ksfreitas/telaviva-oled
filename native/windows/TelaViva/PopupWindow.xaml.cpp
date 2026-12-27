@@ -6,6 +6,7 @@
 #include "MonitorCard.xaml.h"
 #include "Host/LineIcon.h"
 #include "Host/Strings.h"
+#include "Host/SystemMotion.h"
 #include "microsoft.ui.xaml.window.h"
 
 #include <winrt/Microsoft.UI.h>
@@ -22,6 +23,7 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <iterator>
@@ -131,6 +133,15 @@ namespace winrt::TelaViva::implementation
         constexpr double kCardSideMargin = 12;
         // Slack added to each measured card height: at fractional scales (125%, 150%) the laid-out card is up to ~3 DIP taller than its measured desired height, which clipped the bottom of the card in the scroll viewport.
         constexpr double kCardMeasureSlack = 4.0;
+
+        // One step per frame at 60 Hz.
+        constexpr std::chrono::milliseconds kFadeStep{ 16 };
+
+        // Monotonic milliseconds for the fade: late timer ticks skip steps and do not make it longer.
+        std::int64_t fadeClockMs()
+        {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
     }
 
     PopupWindow::PopupWindow()
@@ -223,7 +234,7 @@ namespace winrt::TelaViva::implementation
         Microsoft::UI::Xaml::Input::KeyboardAccelerator escape;
         escape.Key(winrt::Windows::System::VirtualKey::Escape);
         escape.Invoked([this](auto const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const& args) {
-            AppWindow().Hide();
+            Dismiss();
             args.Handled(true);
         });
         RootGrid().KeyboardAccelerators().Append(escape);
@@ -236,13 +247,131 @@ namespace winrt::TelaViva::implementation
             {
                 if (args.WindowActivationState() == Microsoft::UI::Xaml::WindowActivationState::Deactivated)
                 {
-                    AppWindow().Hide();
+                    Dismiss();
                 }
             });
 
         // DWM attributes are applied once the presenter is set. No separate first-Show hook exists
         // in this class, so they are not re-applied after Show.
         applyFrameAttributes(hwnd_);
+    }
+
+    void PopupWindow::PrepareShow()
+    {
+        StopFadeTimer();
+        closing_ = false;
+        SetClickThrough(false);
+        const std::int64_t now = fadeClockMs();
+        if (!telaviva::host::animationsEnabled()) {
+            fade_.reset(1.0);
+        }
+        else if (!AppWindow().IsVisible()) {
+            fade_.reset(0.0);
+        }
+        else {
+            // Shown again during a fade: the next run starts from what is on screen.
+            fade_.reset(fade_.opacityAt(now));
+        }
+        // A layered window needs its alpha before it is shown.
+        SetAlpha(fade_.alpha(now));
+    }
+
+    void PopupWindow::StartShow()
+    {
+        // Showing can deactivate the window at once; that dismissal wins.
+        const std::int64_t now = fadeClockMs();
+        if (closing_ || fade_.opacityAt(now) >= 1.0) {
+            return;
+        }
+        fade_.startIn(now);
+        if (!StartFadeTimer()) {
+            fade_.reset(1.0);
+            SetAlpha(255);
+        }
+    }
+
+    void PopupWindow::Dismiss()
+    {
+        if (closing_ || !AppWindow().IsVisible()) {
+            return;
+        }
+        if (!telaviva::host::animationsEnabled()) {
+            HideNow();
+            return;
+        }
+        closing_ = true;
+        SetClickThrough(true);
+        fade_.startOut(fadeClockMs());
+        if (!StartFadeTimer()) {
+            HideNow();
+        }
+    }
+
+    void PopupWindow::HideNow()
+    {
+        StopFadeTimer();
+        // Hidden before the state is restored. Hiding can raise Deactivated, which must find nothing to do.
+        closing_ = true;
+        AppWindow().Hide();
+        closing_ = false;
+        SetClickThrough(false);
+        fade_.reset(1.0);
+    }
+
+    void PopupWindow::OnFadeTick()
+    {
+        SetAlpha(fade_.alpha(fadeClockMs()));
+        if (fade_.active()) {
+            return;
+        }
+        StopFadeTimer();
+        if (closing_) {
+            HideNow();
+        }
+    }
+
+    bool PopupWindow::StartFadeTimer()
+    {
+        try {
+            if (!fadeTimer_) {
+                auto timer = DispatcherQueue().CreateTimer();
+                timer.Interval(kFadeStep);
+                timer.Tick([this](auto const&, auto const&) { OnFadeTick(); });
+                fadeTimer_ = timer;
+            }
+            fadeTimer_.Start();
+            return true;
+        }
+        catch (const winrt::hresult_error&) {
+            return false;
+        }
+    }
+
+    void PopupWindow::StopFadeTimer()
+    {
+        if (fadeTimer_) {
+            fadeTimer_.Stop();
+        }
+    }
+
+    void PopupWindow::SetAlpha(std::uint8_t alpha)
+    {
+        // The layered style lets the whole window fade: backdrop, frame and content together. The
+        // presenter can rewrite the window styles, so the style is checked at each use.
+        const LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        if ((exStyle & WS_EX_LAYERED) == 0) {
+            SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+        }
+        SetLayeredWindowAttributes(hwnd_, 0, alpha, LWA_ALPHA);
+    }
+
+    void PopupWindow::SetClickThrough(bool enabled)
+    {
+        const LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        const LONG_PTR wanted = enabled ? (exStyle | WS_EX_TRANSPARENT) : (exStyle & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT));
+        if (wanted != exStyle) {
+            SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, wanted);
+        }
     }
 
     void PopupWindow::SetActions(telaviva::host::IFlyoutActions* actions)

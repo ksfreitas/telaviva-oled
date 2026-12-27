@@ -23,6 +23,8 @@ Click the menu bar icon (macOS) or the tray icon (Windows) to open it. A right-c
 
 The built-in screen of a laptop is listed first. Under a monitor's name, the popup says why its controls cannot be used: identical monitors that cannot be told apart, a display that is asleep, controls that are not supported, or a monitor that is not responding. A camera problem (missing permission, busy, unavailable or error) is shown near the top, with a button that opens the camera privacy settings when permission is missing.
 
+The popup opens and closes with a short transition: the system popover animation on macOS, and a fade on Windows. With Reduce Motion on (macOS) or Animation effects off (Windows), it appears and disappears at once.
+
 - Each detected external monitor has a card with an independent brightness slider and speaker volume slider. A control the monitor does not support is shown as unavailable. On macOS and Windows, a laptop's built-in screen has a card too, with a brightness slider and no volume slider. See [Laptop screen protection](#laptop-screen-protection).
 - The popup fits one to three monitors and scrolls beyond three.
 - On macOS, the brightness and volume sliders have a sun and a speaker icon. **Protect** has a shield icon and a mini switch, and **Protection brightness** is a thin slider with a caption above it. Hover over a slider for its explanation in the selected language, and screen readers expose the control names and explanatory help.

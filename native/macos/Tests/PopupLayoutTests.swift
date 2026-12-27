@@ -23,6 +23,7 @@ private struct PopupLayoutTests {
         listCapLeavesRoomForChromeAndMenuBar()
         listCapHasMinimumOnTinyScreens()
         listCapReservesRoomForExtraChrome()
+        popoverAnimatesOnlyWithoutReduceMotion()
         print("Popup layout tests passed")
     }
 
@@ -104,5 +105,12 @@ private struct PopupLayoutTests {
                "list cap with the low-light banner is smaller by exactly the banner height")
         expect(PopupLayout.listCap(visibleScreenHeight: 100, extraChrome: PopupLayout.lowLightBannerHeight) == 120,
                "list cap still floors at 120 on a tiny screen with the low-light banner")
+    }
+
+    private static func popoverAnimatesOnlyWithoutReduceMotion() {
+        expect(PopupLayout.animates(reduceMotion: false) == true,
+               "popover animates when Reduce Motion is off")
+        expect(PopupLayout.animates(reduceMotion: true) == false,
+               "popover does not animate when Reduce Motion is on")
     }
 }
