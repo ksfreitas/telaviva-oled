@@ -168,6 +168,10 @@ Issues and pull requests are welcome. Before you start, read [`AGENTS.md`](AGENT
 - Redistributed dependencies and assets must be open source. Any new network use needs an architecture decision record first.
 - Documentation and commit messages are in English (US).
 
+## Support
+
+If TelaViva OLED is useful to you, you can support its development through [GitHub Sponsors](https://github.com/sponsors/ksfreitas).
+
 ## License
 
 TelaViva OLED is licensed under the [MIT License](LICENSE). Third-party dependency, model, runtime and DDC attribution records are in [`licenses/`](licenses/README.md); those notices remain separate from the project's license. The Windows build redistributes the Windows App SDK and WinUI 3 runtime under Microsoft Software License Terms; see [`licenses/windows/`](licenses/windows/README.md).
