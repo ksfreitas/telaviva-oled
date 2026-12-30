@@ -217,6 +217,17 @@ final class CoreBridge: ObservableObject {
         return ["type": "update_settings", "settings": ["monitored_display_id": value]]
     }
 
+    /// Replaces the whole `sensors` object through `update_settings`. The core rejects an invalid object.
+    @discardableResult
+    func updateSensors(_ sensors: SensorSettings) -> Bool {
+        submit(CoreBridge.sensorsCommand(sensors))
+    }
+
+    /// The `update_settings` body that replaces the `sensors` object. Pure, so the payload can be checked without a running core.
+    static func sensorsCommand(_ sensors: SensorSettings) -> [String: Any] {
+        ["type": "update_settings", "settings": ["sensors": sensors.json]]
+    }
+
     /// Reports the built-in display's level for brightness follow. Callable from any thread and fire-and-forget:
     /// a rejected report leaves the core's previous state in place. `protectable` and `holding` default to false,
     /// so a report without them is the legacy report.
@@ -333,9 +344,11 @@ struct CoreSnapshot: Decodable {
     var keepAwake: CoreKeepAwake = .disabled
     /// Lock-on-absence stage and request. Nil on snapshots produced by cores without the feature.
     var lock: CoreLock?
+    /// The MQTT sensor state. Nil on snapshots from cores without sensors, which still decode.
+    var sensors: SensorsSnapshot?
     enum CodingKeys: String, CodingKey {
         case revision, settings, monitors, pending_actions, camera, ambient, builtinProtection = "builtin_protection",
-             monitoredDisplay = "monitored_display", keepAwake = "keep_awake", lock
+             monitoredDisplay = "monitored_display", keepAwake = "keep_awake", lock, sensors
     }
     static let unavailable = CoreSnapshot(revision: nil, settings: nil, monitors: [], pending_actions: [], camera: nil)
     private init(revision: UInt64?, settings: CoreSettings?, monitors: [CoreMonitor]?, pending_actions: [PendingAction]?, camera: CameraSnapshot?) {
@@ -358,6 +371,8 @@ struct CoreSnapshot: Decodable {
         monitoredDisplay = try container.decodeIfPresent(CoreMonitoredDisplay.self, forKey: .monitoredDisplay) ?? .automatic
         keepAwake = try container.decodeIfPresent(CoreKeepAwake.self, forKey: .keepAwake) ?? .disabled
         lock = try container.decodeIfPresent(CoreLock.self, forKey: .lock)
+        // A malformed sensors object must not cost the rest of the snapshot, so it reads as absent.
+        sensors = try? container.decodeIfPresent(SensorsSnapshot.self, forKey: .sensors)
     }
 
     func keepAwakeRemainingMilliseconds(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> UInt64 {
@@ -561,6 +576,9 @@ struct CoreSettings: Decodable {
     var absence_action: String?
     /// Minimum detector confidence for a face, 30 to 90. Optional to decode older snapshots; saves always emit it.
     var face_confidence_percent: Double?
+    /// The MQTT sensor settings, read from snapshots. Absent on snapshots from cores without sensors. `json` never
+    /// sends them: `updateSensors(_:)` is the only path that writes the object, so an unrelated save cannot replace it.
+    var sensors: SensorSettings?
 
     /// Keys are listed explicitly because the three ambient fields use snake_case raw names.
     enum CodingKeys: String, CodingKey {
@@ -573,7 +591,8 @@ struct CoreSettings: Decodable {
         case protectionDisabled = "protection_disabled"
         case presenceMinBrightnessByDisplay = "presence_min_brightness_by_display"
         case builtinAutoBrightnessOffOnProtection = "builtin_auto_brightness_off_on_protection"
-        case keep_awake_with_presence, lock_on_absence, lock_delay_s, infrared_presence, absence_action, face_confidence_percent
+        case keep_awake_with_presence, lock_on_absence, lock_delay_s, infrared_presence, absence_action, face_confidence_percent,
+             sensors
     }
 
     /// Omits `selected_camera_id` and `camera_history` on purpose: only `selectCamera(_:)` sends the camera, so an

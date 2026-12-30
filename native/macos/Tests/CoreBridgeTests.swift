@@ -57,6 +57,10 @@ private struct CoreBridgeTests {
         lockResultCommandShape()
         lockResultIsAcceptedByCore()
         updateCheckerUsesRealCore()
+        sensorsSnapshotDecodes()
+        snapshotWithoutSensorsDecodes()
+        sensorSettingsDecodeAndStayOutOfSaves()
+        sensorsCommandShape()
         print("Core bridge asynchronous tests passed")
     }
 
@@ -1035,6 +1039,66 @@ private struct CoreBridgeTests {
         expect(waitUntil { shutdownFinished }, "shutdown completes before the temporary directory is removed")
         expect(!bridge.submitLockResult(token: 3, ok: true, error: nil),
                "a lock result after shutdown is rejected and reported to the caller")
+    }
+
+    /// The sensors section decodes from a snapshot that carries it, with number, boolean and null readings.
+    private static func sensorsSnapshotDecodes() {
+        let snapshot = decodeSnapshot(["sensors": [
+            "connection": "connected", "error": NSNull(), "next_tick_in_ms": 1000,
+            "values": [
+                ["id": "s-1f3a", "status": "ok", "value": 142.0, "live": true, "received_at_ms": 120_500],
+                ["id": "s-88c0", "status": "ok", "value": true, "live": false],
+                ["id": "s-2", "status": "waiting", "value": NSNull(), "live": false]
+            ]
+        ]])
+        expect(snapshot.sensors?.connection == "connected" && snapshot.sensors?.error == nil
+               && snapshot.sensors?.nextTickInMs == 1_000,
+               "the sensors connection and next tick decode from a snapshot that carries them")
+        let values = snapshot.sensors?.values ?? []
+        expect(values.count == 3, "every sensor value decodes")
+        expect(values[0] == SensorValue(id: "s-1f3a", status: "ok", value: SensorReading.number(142), live: true,
+                                        receivedAtMs: 120_500),
+               "a number reading decodes with its arrival time")
+        expect(values[1].value == SensorReading.bool(true), "a boolean reading decodes")
+        expect(values[2].value == nil, "a null reading decodes as nil")
+    }
+
+    /// Snapshots from before the sensors existed still decode, with the section absent. A malformed section reads as
+    /// absent too, and does not cost the rest of the snapshot.
+    private static func snapshotWithoutSensorsDecodes() {
+        expect(decodeSnapshot([:]).sensors == nil, "a snapshot without sensors decodes with the section absent")
+        let malformed = decodeSnapshot(["revision": 4, "sensors": ["connection": 7]])
+        expect(malformed.sensors == nil && malformed.revision == 4,
+               "a malformed sensors section reads as absent and keeps the rest of the snapshot")
+    }
+
+    /// The sensors object decodes from a settings snapshot, and a settings save never carries it.
+    private static func sensorSettingsDecodeAndStayOutOfSaves() {
+        let withSensors = decodeSettings(["sensors": [
+            "server": ["enabled": true, "host": "mqtt.local", "port": 1883, "username": "u", "tls": false],
+            "items": [["id": "s-1", "name": "Light", "kind": "numeric", "topic": "t/light", "field": "/lux",
+                       "availability_topic": ""]],
+            "brightness_enabled": true, "monitors": [String: Any](), "presence_source": "camera",
+            "presence_sensor_id": NSNull(), "absence_wait_s": 5
+        ]])
+        expect(withSensors.sensors?.server.host == "mqtt.local" && withSensors.sensors?.items.first?.id == "s-1",
+               "the sensors object decodes from a settings snapshot")
+        expect(decodeSettings([:]).sensors == nil, "settings without sensors decode with them absent")
+        expect(withSensors.json["sensors"] == nil, "a settings save never carries the sensors object")
+    }
+
+    /// The sensors command replaces the whole object through update_settings, and carries nothing else.
+    private static func sensorsCommandShape() {
+        var sensors = SensorSettings.defaults
+        sensors.brightnessEnabled = true
+        let command = CoreBridge.sensorsCommand(sensors)
+        expect(JSONSerialization.isValidJSONObject(command), "the sensors command is valid JSON")
+        expect((command["type"] as? String) == "update_settings", "the sensors command is an update_settings command")
+        let settings = command["settings"] as? [String: Any]
+        expect(settings?.count == 1, "the sensors command carries only the sensors object")
+        let object = settings?["sensors"] as? [String: Any]
+        expect((object?["brightness_enabled"] as? Bool) == true && object?["server"] != nil,
+               "the sensors object is sent as its settings payload")
     }
 
     private static func updateCheckerUsesRealCore() {

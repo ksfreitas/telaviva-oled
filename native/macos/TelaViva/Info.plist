@@ -14,4 +14,5 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSCameraUsageDescription</key><string>TelaViva uses the camera locally to detect whether anyone is present and protect your OLED display.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>TelaViva OLED connects to the MQTT server you configure to read your sensors.</string>
 </dict></plist>

@@ -9,6 +9,7 @@ swiftc "$ROOT/native/macos/TelaViva/AutoBrightnessHolding.swift" \
   "$ROOT/native/macos/TelaViva/BuiltInBrightnessMonitor.swift" \
   "$ROOT/native/macos/TelaViva/DiagnosticLog.swift" \
   "$ROOT/native/macos/TelaViva/CoreBridge.swift" \
+  "$ROOT/native/macos/TelaViva/SensorSettings.swift" \
   "$ROOT/native/macos/TelaViva/ManualMonitorControls.swift" \
   "$ROOT/native/macos/TelaViva/ControlsBridge.swift" \
   "$ROOT/native/macos/TelaViva/ControlsDriver.swift" \

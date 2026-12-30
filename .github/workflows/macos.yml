@@ -106,6 +106,8 @@ jobs:
         run: tools/tests/test-monitor-card-status.sh
       - name: Test status item menu
         run: tools/tests/test-status-item-menu.sh
+      - name: Test sensor settings
+        run: tools/tests/test-sensor-settings.sh
       - name: Install Rust tools and arm64 target
         run: |
           rustup toolchain install stable --profile minimal
@@ -118,6 +120,8 @@ jobs:
         run: tools/tests/test-camera-lifecycle-bridge.sh
       - name: Test controls bridge
         run: tools/tests/test-controls-bridge.sh
+      - name: Test MQTT driver
+        run: tools/tests/test-mqtt-driver.sh
       - name: Fetch pinned Apple Silicon ONNX Runtime
         run: tools/inference/fetch-macos-runtime.sh
       - name: Test RetinaFace occlusion fixtures

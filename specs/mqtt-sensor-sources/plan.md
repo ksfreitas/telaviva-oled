@@ -32,27 +32,30 @@ Rules for every phase:
 - The test server is in Node, not Python: this Windows machine has no Python, and Node is also on the CI runners.
 - `StreamSocket` works unpackaged; no fallback needed. Certificate failures report `SocketError` status 23 (expired), 24 (untrusted root) or 25 (wrong name), with `ServerCertificateErrorSeverity` 1. A refused port is status 12 after about 2 s. Closing during a pending read ends it with `OperationAborted`. A write completes while a read is pending. A failing TLS connect can stall for 20 s, so the transport needs its own cancel. `Cancel()` makes `GetResults` throw `0x8000000E`. Name resolution failure was not exercised: `HostName` rejects `.invalid` names.
 
-## Phase 2: Foundational — protocol and settings in the core ⏳ (~20 min)
+## Phase 2: Foundational — protocol and settings in the core ✅ (~20 min)
 
 ⚠️ CRITICAL: blocks everything below
 
-- [ ] T005 [P] Write failing tests in `crates/telaviva-core/src/mqtt/codec.rs` for the packets in contracts.md: exact bytes of `CONNECT` (with and without user), `SUBSCRIBE`, `PINGREQ`, `DISCONNECT`; parsing `CONNACK`, `SUBACK`, `PUBLISH`, `PINGRESP` split at every byte; oversized and malformed packets; 10,000 pseudo-random inputs without a panic.
-- [ ] T006 Implement `codec.rs`, and register `mod mqtt` in `lib.rs`.
-- [ ] T007 [P] Write failing tests in `src/mqtt/value.rs`: whole message and JSON Pointer, numbers and numeric text, non-finite numbers, boolean pairs ignoring case, unknown text, invalid UTF-8, plain and JSON availability.
-- [ ] T008 Implement `value.rs`.
-- [ ] T009 [P] Write failing tests in `src/mqtt/browse.rs`: field discovery, limits and `truncated`, detected kinds and pairs, and the availability suggestion for Zigbee2MQTT, ESPHome and Tasmota topics.
-- [ ] T010 Implement `browse.rs`.
-- [ ] T011 Write failing tests in `src/mqtt/session.rs`: subscription only to configured topics, keep-alive and missed `PINGRESP`, both retry schedules, retry reset by `configure` and `resume`, all values `waiting` after a reconnection, `live` false for retained messages, `subscribe_denied`, and stale connection numbers ignored.
-- [ ] T012 Implement `session.rs` and `src/mqtt/mod.rs` (events, effects, `sensor_state` as `submit_command`).
-- [ ] T013 Write failing tests in `crates/telaviva-core/tests/mqtt_contract.rs` for the four exported functions: JSON shapes, null and invalid arguments, no `open` effect with the default or a disabled configuration, never a `PUBLISH`, and no password or address in any error.
-- [ ] T014 Add `tv_mqtt_*` to `src/ffi.rs`, `include/telaviva_core.h` and `tests/header_contract.rs`.
-- [ ] T015 [P] Write failing tests in `tests/sensor_settings_contract.rs`: every rule of the data model table; the key is absent from the file while default and always present in snapshots; an invalid object on load becomes the default and keeps the other settings; a 0.1.9 file loads unchanged.
-- [ ] T016 Implement `src/sensors/settings.rs`, and connect it in `settings.rs`, and in `update_settings` and `snapshot_value` in `core.rs`. A change to `sensors` that is not about presence must not start a new camera generation.
-- [ ] T017 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, then `tools\windows\build-rust-dlls.ps1` and `check-dll-exports.ps1`.
+- [x] T005 [P] Write failing tests in `crates/telaviva-core/src/mqtt/codec.rs` for the packets in contracts.md: exact bytes of `CONNECT` (with and without user), `SUBSCRIBE`, `PINGREQ`, `DISCONNECT`; parsing `CONNACK`, `SUBACK`, `PUBLISH`, `PINGRESP` split at every byte; oversized and malformed packets; 10,000 pseudo-random inputs without a panic.
+- [x] T006 Implement `codec.rs`, and register `mod mqtt` in `lib.rs`.
+- [x] T007 [P] Write failing tests in `src/mqtt/value.rs`: whole message and JSON Pointer, numbers and numeric text, non-finite numbers, boolean pairs ignoring case, unknown text, invalid UTF-8, plain and JSON availability.
+- [x] T008 Implement `value.rs`.
+- [x] T009 [P] Write failing tests in `src/mqtt/browse.rs`: field discovery, limits and `truncated`, detected kinds and pairs, and the availability suggestion for Zigbee2MQTT, ESPHome and Tasmota topics.
+- [x] T010 Implement `browse.rs`.
+- [x] T011 Write failing tests in `src/mqtt/session.rs`: subscription only to configured topics, keep-alive and missed `PINGRESP`, both retry schedules, retry reset by `configure` and `resume`, all values `waiting` after a reconnection, `live` false for retained messages, `subscribe_denied`, and stale connection numbers ignored.
+- [x] T012 Implement `session.rs` and `src/mqtt/mod.rs` (events, effects, `sensor_state` as `submit_command`).
+- [x] T013 Write failing tests in `crates/telaviva-core/tests/mqtt_contract.rs` for the four exported functions: JSON shapes, null and invalid arguments, no `open` effect with the default or a disabled configuration, never a `PUBLISH`, and no password or address in any error.
+- [x] T014 Add `tv_mqtt_*` to `src/ffi.rs`, `include/telaviva_core.h` and `tests/header_contract.rs`.
+- [x] T015 [P] Write failing tests in `tests/sensor_settings_contract.rs`: every rule of the data model table; the key is absent from the file while default and always present in snapshots; an invalid object on load becomes the default and keeps the other settings; a 0.1.9 file loads unchanged.
+- [x] T016 Implement `src/sensors/settings.rs`, and connect it in `settings.rs`, and in `update_settings` and `snapshot_value` in `core.rs`. A change to `sensors` that is not about presence must not start a new camera generation.
+- [x] T017 Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --all-targets --locked`, then `tools\windows\build-rust-dlls.ps1` and `check-dll-exports.ps1`.
 
 **Checkpoint**: ✋ Foundation ready
 
 **Notes**:
+
+- Sensor values carry `received_at_ms` so the shells can show when a value last arrived (FR-007). It was missing from the contract; `contracts.md` has the emission rule.
+- The core side of `sensor_state` and `sensor_tick` (part of T040) was done here, because Phase 3 shows live values from the snapshot.
 
 ## Phase 3: Connection and Sensors page (US8) ⏳ (~35 min)
 

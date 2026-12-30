@@ -6,6 +6,7 @@ trap 'rm -rf "$TEMP_DIR"' EXIT HUP INT TERM
 swiftc "$ROOT/native/macos/TelaViva/StatusItemMenu.swift" \
   "$ROOT/native/macos/TelaViva/DiagnosticLog.swift" \
   "$ROOT/native/macos/TelaViva/CoreBridge.swift" \
+  "$ROOT/native/macos/TelaViva/SensorSettings.swift" \
   "$ROOT/native/macos/TelaViva/ManualMonitorControls.swift" \
   "$ROOT/native/macos/TelaViva/ControlsBridge.swift" \
   "$ROOT/native/macos/TelaViva/ControlsDriver.swift" \
