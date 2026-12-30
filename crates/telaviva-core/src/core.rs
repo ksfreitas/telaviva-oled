@@ -3,7 +3,8 @@ use crate::diagnostics::{self, Diagnostics};
 use crate::infrared::{self, InfraredState};
 use crate::keep_awake::KeepAwakePresence;
 use crate::lock::{AbsenceAction, LockFacts, LockStage};
-use crate::sensors::SensorRuntime;
+use crate::sensors::follow::FollowState;
+use crate::sensors::{FollowSubject, SensorRuntime};
 use crate::settings::{self, AmbientCurve, Settings};
 use serde::{
     de::{MapAccess, SeqAccess, Visitor},
@@ -277,6 +278,7 @@ impl Core {
                 "lock_result" => &["type", "token", "ok", "error"],
                 "sensor_state" => &["type", "at_ms", "connection", "error", "values"],
                 "sensor_tick" => &["type", "at_ms"],
+                "sensor_calibration" => &["type", "monitor_id", "active"],
                 "shutdown" => &["type"],
                 _ => return Err(format!("unknown command type: {kind}")),
             },
@@ -376,7 +378,12 @@ impl Core {
                 self.saver_state = state;
                 self.reconcile_all()?;
             }
-            "set_brightness" | "set_volume" => self.manual_set(kind, &value)?,
+            "set_brightness" | "set_volume" => {
+                self.manual_set(kind, &value)?;
+                if kind == "set_brightness" {
+                    self.sensor_follow_refresh()?;
+                }
+            }
             "update_settings" => self.update_settings(&value)?,
             "hardware_result" => self.hardware_result(&value)?,
             "lock_result" => self.lock_result(&value)?,
@@ -385,8 +392,21 @@ impl Core {
                 if let Some(fields) = self.sensors.apply_state(&value)? {
                     self.diagnostics.push("sensor_connection", None, &fields);
                 }
+                self.sensor_follow_refresh()?;
             }
-            "sensor_tick" => self.sensors.tick(&value)?,
+            "sensor_tick" => {
+                self.sensors.tick(&value)?;
+                self.sensor_follow_refresh()?;
+            }
+            "sensor_calibration" => {
+                let id = string(&value, "monitor_id")?.to_owned();
+                let active = value
+                    .get("active")
+                    .and_then(Value::as_bool)
+                    .ok_or("active must be boolean")?;
+                self.sensors.set_calibrating(&id, active);
+                self.sensor_follow_refresh()?;
+            }
             "shutdown" => self.shutdown_policy()?,
             _ => return Err(format!("unknown command type: {kind}")),
         }
@@ -446,6 +466,8 @@ impl Core {
         self.bump_camera_generation();
         // A replacement drops the old Monitor, so a dim it still holds is parked before it goes.
         self.park_dim(id);
+        // A discovered monitor starts without sensor follow state, as after a disconnect.
+        self.sensors.forget_monitor(id);
         // A dim this core left on the device resumes only when the monitor returns at the same
         // dimmed level. Any other level is the monitor's or the user's, so it is adopted as before.
         // Only a stable, supported rediscovery consumes the entry. An ambiguous or unsupported
@@ -495,6 +517,9 @@ impl Core {
             );
         }
         // Follow runs after discovery sets the baseline, so the response carries the write.
+        if self.settings.sensors.brightness_enabled {
+            return self.refresh_follow();
+        }
         self.recompute_follow(Some(id));
         if resumed.is_some()
             || self
@@ -514,6 +539,7 @@ impl Core {
         // The Monitor is about to be dropped, so a dim it still holds is parked before its state goes.
         self.park_dim(&id);
         self.monitors.remove(&id);
+        self.sensors.forget_monitor(&id);
         self.diagnostics
             .push("monitor_disconnected", Some(id.as_str()), "");
         self.actions.retain(|a| a.monitor_id != id);
@@ -699,6 +725,11 @@ impl Core {
             m.baseline = Some(raw);
             m.manual_override = true;
             m.restore_failures = 0;
+            // A sensor-following monitor holds at the value the user set, so a later reconcile does
+            // not write the sensor's target over it.
+            if self.sensors.hold(&id) {
+                m.follow_raw = None;
+            }
             // Defensive: clears a stale entry if a shell ever sets brightness for a parked id. A
             // parked id never has a stable, supported Monitor, so the checks above return first.
             self.parked_dims.remove(&id);
@@ -941,8 +972,7 @@ impl Core {
             self.begin_camera_resume();
         }
         self.reconcile_camera();
-        self.recompute_follow(None);
-        self.reconcile_all()
+        self.refresh_follow()
     }
 
     fn keep_awake_session(&mut self, v: &Value) -> Result<(), String> {
@@ -2177,8 +2207,95 @@ impl Core {
         }
     }
 
-    // Mapped raw target for one monitor, or None while follow is not applying to it.
+    // Raw target for one monitor, or None while follow is not applying to it. The source table of
+    // architecture Decision 4: the sensor source gives its own target, and the laptop screen gives
+    // it when the sensor source is off or the monitor is in fallback.
     fn follow_target(&self, m: &Monitor) -> Option<f64> {
+        match self.sensor_source(m) {
+            (FollowState::Off | FollowState::Fallback, _) => self.laptop_follow_target(m),
+            (_, percent) => percent.map(|percent| percent_raw(m, percent)),
+        }
+    }
+
+    // The sensor source of one monitor: its state, and the brightness percent it gives now.
+    fn sensor_source(&self, m: &Monitor) -> (FollowState, Option<f64>) {
+        self.sensors
+            .source(&self.settings.sensors, &m.id, sensor_eligible(m))
+    }
+
+    // What sets the monitor's brightness now, for the snapshot.
+    fn follow_active(&self, m: &Monitor) -> &'static str {
+        match self.sensor_source(m) {
+            (FollowState::Off | FollowState::Fallback, _)
+                if self.laptop_follow_target(m).is_some() =>
+            {
+                "laptop"
+            }
+            (FollowState::Following | FollowState::Waiting, Some(_)) => "sensor",
+            _ => "none",
+        }
+    }
+
+    // Advances the sensor followers to the sensor clock, then recomputes the follow targets and
+    // reconciles every monitor. The sensor commands call it only while the sensor source is on.
+    fn refresh_follow(&mut self) -> Result<(), String> {
+        let subjects = self.follow_subjects();
+        self.sensors
+            .advance_followers(&self.settings.sensors, &subjects);
+        self.recompute_follow(None);
+        self.log_sensor_follow();
+        self.reconcile_all()
+    }
+
+    // The sensor commands change nothing while the sensor source is off.
+    fn sensor_follow_refresh(&mut self) -> Result<(), String> {
+        if !self.settings.sensors.brightness_enabled {
+            return Ok(());
+        }
+        self.refresh_follow()
+    }
+
+    fn follow_subjects(&self) -> Vec<FollowSubject> {
+        self.monitors
+            .values()
+            .map(|m| FollowSubject {
+                id: m.id.clone(),
+                eligible: sensor_eligible(m),
+                protected: self.protection_holds(m),
+            })
+            .collect()
+    }
+
+    // Protection holds a monitor when a dim reason applies to it, as reconcile_all decides it.
+    fn protection_holds(&self, m: &Monitor) -> bool {
+        let protected = !self.settings.protection_disabled.contains(&m.id);
+        let saver = self.settings.screensaver_protection_enabled && self.saver_state == "active";
+        protected && (m.presence_dimmed || saver)
+    }
+
+    // One diagnostic line for each monitor whose sensor_follow state changed.
+    fn log_sensor_follow(&mut self) {
+        if !self.settings.sensors.brightness_enabled {
+            return;
+        }
+        let states: Vec<(String, FollowState)> = self
+            .monitors
+            .values()
+            .map(|m| (m.id.clone(), self.sensor_source(m).0))
+            .collect();
+        for (id, state) in states {
+            if self.sensors.note_state(&id, state.name()) {
+                self.diagnostics.push(
+                    "sensor_follow",
+                    Some(id.as_str()),
+                    &format!("state={}", state.name()),
+                );
+            }
+        }
+    }
+
+    // The laptop screen's target for one monitor, as before the sensor source existed.
+    fn laptop_follow_target(&self, m: &Monitor) -> Option<f64> {
         if !self.settings.ambient_follow_enabled
             || !self.builtin_available
             || self.calibrating
@@ -2286,7 +2403,8 @@ impl Core {
     pub fn snapshot_value(&self) -> Result<Value, String> {
         let monitors:Vec<Value>=self.monitors.values().map(|m|json!({"id":m.id,"name":m.name,"identity_status":m.identity,"connection_path":m.path,"generation":m.generation,"display_state":m.display_state,
             "presence_dimmed":m.presence_dimmed,"brightness":feature_json(&m.brightness),"volume":feature_json(&m.volume),
-            "follow":self.follow_eligibility(m),"protected":!self.settings.protection_disabled.contains(&m.id),"primary":m.primary})).collect();
+            "follow":self.follow_eligibility(m),"protected":!self.settings.protection_disabled.contains(&m.id),"primary":m.primary,
+            "follow_active":self.follow_active(m),"sensor_follow":self.sensor_source(m).0.name()})).collect();
         let mut scheduled_monitors = BTreeSet::new();
         let actions: Vec<Value> = self.actions.iter()
             .filter(|a| scheduled_monitors.insert(a.monitor_id.as_str()))
@@ -2396,7 +2514,9 @@ impl Core {
         let mut settings_value = serde_json::to_value(&self.settings).map_err(|e| e.to_string())?;
         settings_value["sensors"] =
             serde_json::to_value(&self.settings.sensors).map_err(|e| e.to_string())?;
-        let sensors = self.sensors.snapshot();
+        let sensors = self
+            .sensors
+            .snapshot(self.settings.sensors.brightness_enabled);
         let value = json!({"revision":self.revision,"settings":settings_value,"sensors":sensors,"monitors":monitors,"pending_actions":actions,
             "ambient":{"enabled":self.settings.ambient_follow_enabled,"available":self.builtin_available,"active":self.settings.ambient_follow_enabled&&self.builtin_available,"calibrating":self.calibrating,"builtin_percent":self.builtin_percent},
             "builtin_protection":{"protectable":self.builtin.protectable,"protected":self.builtin.protectable&&!self.settings.protection_disabled.contains(builtin::BUILTIN_ID),"available":self.builtin_available,"reasons":builtin_reasons,"target_percent":self.builtin_target_percent(),"hold_auto_brightness":self.settings.builtin_auto_brightness_off_on_protection&&!builtin_reasons.is_empty(),"holding":self.builtin.holding},
@@ -2662,6 +2782,16 @@ fn curve_percent(curve: &AmbientCurve, level: f64) -> Option<f64> {
 }
 pub(crate) fn map_normalized(v: f64, min: f64, max: f64) -> f64 {
     min + (v / 100.0) * (max - min)
+}
+// The sensor source drives stable monitors whose brightness the core can write.
+fn sensor_eligible(m: &Monitor) -> bool {
+    m.identity == "stable" && m.brightness.supported
+}
+// A percent target as the raw value the monitor takes, rounded and clamped like the laptop follow.
+fn percent_raw(m: &Monitor, percent: f64) -> f64 {
+    map_normalized(percent, m.brightness.min, m.brightness.max)
+        .round()
+        .clamp(m.brightness.min, m.brightness.max)
 }
 // Inverse of map_normalized: a raw device value as a percentage of its range.
 fn normalized(raw: f64, min: f64, max: f64) -> f64 {

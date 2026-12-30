@@ -1,14 +1,18 @@
 //! MQTT sensors as brightness and presence sources. This module holds the `sensors` settings
 //! object and the runtime state that the `sensor_state` and `sensor_tick` commands update.
 
+pub(crate) mod follow;
 pub(crate) mod settings;
 
-use self::settings::SensorItem;
+use self::follow::{FollowState, Follower};
+use self::settings::{SensorItem, SensorPoint, SensorSettings};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Limits and words of the sensor commands, from specs/mqtt-sensor-sources/contracts.md.
 const MAX_STATE_VALUES: usize = 32;
+// Monitors that may be calibrating at once. A calibration for another monitor is accepted, unstored.
+const MAX_CALIBRATING: usize = 64;
 const CONNECTIONS: [&str; 4] = ["disabled", "connecting", "connected", "disconnected"];
 const STATUSES: [&str; 4] = ["ok", "waiting", "offline", "invalid"];
 const ERROR_CODES: [&str; 10] = [
@@ -30,9 +34,26 @@ const VALUE_FIELDS: [&str; 5] = ["id", "status", "value", "live", "received_at_m
 pub(crate) struct SensorRuntime {
     /// Latest accepted `at_ms`. It never moves backward.
     clock_ms: u64,
+    /// False until the first sensor_state or sensor_tick: the clock means nothing before that.
+    clock_known: bool,
     connection: &'static str,
     error: Option<&'static str>,
     slots: Vec<Slot>,
+    /// One follower per monitor under the sensor source. Runtime only, never persisted.
+    followers: BTreeMap<String, Follower>,
+    /// Monitors that are calibrating. Runtime only, never persisted.
+    calibrating: BTreeSet<String>,
+    /// The `sensor_follow` state last logged for each monitor.
+    reported: BTreeMap<String, &'static str>,
+}
+
+/// What the core knows about one monitor when the sensor source runs.
+pub(crate) struct FollowSubject {
+    pub(crate) id: String,
+    /// Stable identity and supported brightness.
+    pub(crate) eligible: bool,
+    /// Protection holds the monitor now.
+    pub(crate) protected: bool,
 }
 
 /// One configured sensor and its last reported state.
@@ -89,9 +110,13 @@ impl SensorRuntime {
     pub(crate) fn new(items: &[SensorItem]) -> Self {
         let mut runtime = Self {
             clock_ms: 0,
+            clock_known: false,
             connection: "disabled",
             error: None,
             slots: Vec::new(),
+            followers: BTreeMap::new(),
+            calibrating: BTreeSet::new(),
+            reported: BTreeMap::new(),
         };
         runtime.configure(items);
         runtime
@@ -123,6 +148,7 @@ impl SensorRuntime {
     pub(crate) fn apply_state(&mut self, command: &Value) -> Result<Option<String>, String> {
         let state = parse_state(command)?;
         self.clock_ms = self.clock_ms.max(state.at_ms);
+        self.clock_known = true;
         let changed = state.connection != self.connection || state.error != self.error;
         self.connection = state.connection;
         self.error = state.error;
@@ -143,12 +169,129 @@ impl SensorRuntime {
     pub(crate) fn tick(&mut self, command: &Value) -> Result<(), String> {
         let at_ms = at_ms_of(command)?;
         self.clock_ms = self.clock_ms.max(at_ms);
+        self.clock_known = true;
         Ok(())
     }
 
-    /// The `sensors` object of the snapshot. `next_tick_in_ms` is null because no timer is
-    /// scheduled yet.
-    pub(crate) fn snapshot(&self) -> Value {
+    /// Brings the followers up to date with the settings and the monitors, then advances them to
+    /// the sensor clock. With the sensor source off, every follower and calibration is dropped.
+    pub(crate) fn advance_followers(
+        &mut self,
+        settings: &SensorSettings,
+        subjects: &[FollowSubject],
+    ) {
+        if !settings.brightness_enabled {
+            self.followers.clear();
+            self.calibrating.clear();
+            self.reported.clear();
+            return;
+        }
+        self.followers
+            .retain(|id, _| subjects.iter().any(|subject| subject.id == *id));
+        for subject in subjects {
+            match configured_source(settings, &subject.id).filter(|_| subject.eligible) {
+                None => {
+                    self.followers.remove(&subject.id);
+                }
+                Some((sensor_id, points)) => {
+                    let current = self
+                        .followers
+                        .get(&subject.id)
+                        .is_some_and(|follower| follower.matches(sensor_id, points));
+                    if !current {
+                        self.followers
+                            .insert(subject.id.clone(), Follower::new(sensor_id, points));
+                    }
+                }
+            }
+        }
+        if !self.clock_known {
+            return;
+        }
+        let now = self.clock_ms;
+        for subject in subjects {
+            let raw = configured_source(settings, &subject.id)
+                .and_then(|(sensor_id, _)| reading_value(&self.slots, self.connection, sensor_id));
+            let calibrating = self.calibrating.contains(&subject.id);
+            if let Some(follower) = self.followers.get_mut(&subject.id) {
+                follower.step(now, raw, subject.protected, calibrating);
+            }
+        }
+    }
+
+    /// The sensor source of one monitor: its state, and the brightness percent it gives now.
+    pub(crate) fn source(
+        &self,
+        settings: &SensorSettings,
+        monitor_id: &str,
+        eligible: bool,
+    ) -> (FollowState, Option<f64>) {
+        if !settings.brightness_enabled {
+            return (FollowState::Off, None);
+        }
+        if !eligible || configured_source(settings, monitor_id).is_none() {
+            return (FollowState::NotConfigured, None);
+        }
+        match self.followers.get(monitor_id) {
+            Some(follower) => (follower.state(), follower.target()),
+            None => (FollowState::Waiting, None),
+        }
+    }
+
+    /// A manual brightness change on a monitor: holds its follower. True when it is held afterwards.
+    pub(crate) fn hold(&mut self, monitor_id: &str) -> bool {
+        let now = self.clock_ms;
+        match self.followers.get_mut(monitor_id) {
+            Some(follower) => {
+                follower.hold(now);
+                follower.held()
+            }
+            None => false,
+        }
+    }
+
+    /// A sensor_calibration command. Any monitor id is accepted; the set of calibrating monitors is
+    /// bounded.
+    pub(crate) fn set_calibrating(&mut self, monitor_id: &str, active: bool) {
+        if !active {
+            self.calibrating.remove(monitor_id);
+        } else if self.calibrating.len() < MAX_CALIBRATING || self.calibrating.contains(monitor_id)
+        {
+            self.calibrating.insert(monitor_id.to_owned());
+        }
+    }
+
+    /// A monitor that is disconnected or discovered again starts without follow state.
+    pub(crate) fn forget_monitor(&mut self, monitor_id: &str) {
+        self.followers.remove(monitor_id);
+        self.calibrating.remove(monitor_id);
+        self.reported.remove(monitor_id);
+    }
+
+    /// Records the sensor state of a monitor for the diagnostics. True when it differs from the
+    /// state last recorded.
+    pub(crate) fn note_state(&mut self, monitor_id: &str, name: &'static str) -> bool {
+        if self.reported.get(monitor_id) == Some(&name) {
+            return false;
+        }
+        self.reported.insert(monitor_id.to_owned(), name);
+        true
+    }
+
+    /// Milliseconds until the next sensor tick is due, while the sensor source is on.
+    fn next_tick_in_ms(&self, enabled: bool) -> Option<u64> {
+        if !enabled {
+            return None;
+        }
+        self.followers
+            .values()
+            .filter_map(|follower| follower.next_tick_in(self.clock_ms))
+            .min()
+    }
+
+    /// The `sensors` object of the snapshot. `next_tick_in_ms` is null while the sensor source is
+    /// off or no follower needs a tick.
+    pub(crate) fn snapshot(&self, enabled: bool) -> Value {
         let values: Vec<Value> = self
             .slots
             .iter()
@@ -165,9 +308,37 @@ impl SensorRuntime {
         json!({
             "connection": self.connection,
             "error": self.error,
-            "next_tick_in_ms": null,
+            "next_tick_in_ms": self.next_tick_in_ms(enabled),
             "values": values,
         })
+    }
+}
+
+/// The sensor and curve that a monitor follows, when it has a sensor and a curve of at least two
+/// points.
+fn configured_source<'a>(
+    settings: &'a SensorSettings,
+    monitor_id: &str,
+) -> Option<(&'a str, &'a [SensorPoint])> {
+    let monitor = settings.monitors.get(monitor_id)?;
+    let sensor_id = monitor.sensor_id.as_deref()?;
+    let points = monitor.curves.get(sensor_id)?;
+    (points.len() >= 2).then_some((sensor_id, points.as_slice()))
+}
+
+/// The numeric value of a sensor when it can drive a monitor: the MQTT connection is up and the
+/// sensor's status is ok.
+fn reading_value(slots: &[Slot], connection: &str, sensor_id: &str) -> Option<f64> {
+    if connection != "connected" {
+        return None;
+    }
+    let slot = slots.iter().find(|slot| slot.item.id == sensor_id)?;
+    if slot.reading.status != "ok" {
+        return None;
+    }
+    match slot.reading.value {
+        Some(SensorValue::Number(number)) => Some(number),
+        _ => None,
     }
 }
 
