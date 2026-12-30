@@ -104,7 +104,7 @@ struct AmbientBrightnessView: View {
     /// point, so the monitor gets its brightness back before the source changes.
     private func choose(_ next: AmbientBrightnessSource) {
         guard let settings = core.snapshot.settings else { return }
-        let switches = next.switches(ambientFollow: settings.ambientFollowEnabled)
+        let switches = next.switches(ambientFollow: settings.ambientFollowEnabled ?? false)
         var sensors = settings.sensors ?? SensorSettings.defaults
         sensors.brightnessEnabled = switches.sensorBrightness
         if source == .macBookScreen && next != .macBookScreen {
