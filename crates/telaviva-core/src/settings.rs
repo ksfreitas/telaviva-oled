@@ -1,3 +1,4 @@
+use crate::sensors::settings::SensorSettings;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -105,6 +106,13 @@ pub struct Settings {
     // stores the switch; macOS never reports an infrared sensor.
     #[serde(default = "yes")]
     pub infrared_presence: bool,
+    // The MQTT sensors. Written only when it differs from the default; see sensors::settings.
+    #[serde(
+        default,
+        skip_serializing_if = "SensorSettings::is_default",
+        deserialize_with = "lenient_sensors"
+    )]
+    pub sensors: SensorSettings,
 }
 
 // One monitor's calibration. Each point pairs a monitor brightness percent (`monitor`) with the
@@ -265,6 +273,18 @@ where
         _ => default_absence_action(),
     })
 }
+// A stored sensors object that does not deserialize or does not validate loads as the default, so
+// the other settings of the file survive.
+fn lenient_sensors<'de, D>(deserializer: D) -> Result<SensorSettings, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<SensorSettings>(value)
+        .ok()
+        .filter(|sensors| sensors.validate().is_ok())
+        .unwrap_or_default())
+}
 fn default_inference_device() -> String {
     "auto".into()
 }
@@ -334,6 +354,7 @@ impl Default for Settings {
             protection_disabled: Default::default(),
             builtin_auto_brightness_off_on_protection: false,
             infrared_presence: true,
+            sensors: SensorSettings::default(),
         }
     }
 }
@@ -504,6 +525,7 @@ impl Settings {
         {
             return Err("invalid protection monitor ID".into());
         }
+        self.sensors.validate()?;
         Ok(())
     }
 }

@@ -7,6 +7,8 @@ pub mod ffi;
 pub mod infrared;
 mod keep_awake;
 pub mod lock;
+pub mod mqtt;
+mod sensors;
 mod settings;
 mod strict_json;
 pub mod update;

@@ -3,6 +3,7 @@ use crate::diagnostics::{self, Diagnostics};
 use crate::infrared::{self, InfraredState};
 use crate::keep_awake::KeepAwakePresence;
 use crate::lock::{AbsenceAction, LockFacts, LockStage};
+use crate::sensors::SensorRuntime;
 use crate::settings::{self, AmbientCurve, Settings};
 use serde::{
     de::{MapAccess, SeqAccess, Visitor},
@@ -158,6 +159,8 @@ pub struct Core {
     // absence at once. Some(0): the last valid result was a face. Some(1..=3): that many no-face
     // checks since the face; the next one after Some(3) confirms the absence. Runtime only.
     misses_since_face: Option<u8>,
+    // MQTT sensor state from the sensor_state commands. Runtime only, never persisted.
+    sensors: SensorRuntime,
 }
 
 impl Core {
@@ -178,6 +181,7 @@ impl Core {
             .map(settings::load)
             .transpose()?
             .unwrap_or_default();
+        let sensors = SensorRuntime::new(&settings.sensors.items);
         Ok(Self {
             settings,
             config_path: options.config_path,
@@ -215,6 +219,7 @@ impl Core {
             infrared: InfraredState::new(),
             last_infrared_ms: 0,
             last_accepted_ms: 0,
+            sensors,
         })
     }
 
@@ -270,6 +275,8 @@ impl Core {
                     "holding",
                 ],
                 "lock_result" => &["type", "token", "ok", "error"],
+                "sensor_state" => &["type", "at_ms", "connection", "error", "values"],
+                "sensor_tick" => &["type", "at_ms"],
                 "shutdown" => &["type"],
                 _ => return Err(format!("unknown command type: {kind}")),
             },
@@ -374,6 +381,12 @@ impl Core {
             "hardware_result" => self.hardware_result(&value)?,
             "lock_result" => self.lock_result(&value)?,
             "builtin_display" => self.builtin_display(&value)?,
+            "sensor_state" => {
+                if let Some(fields) = self.sensors.apply_state(&value)? {
+                    self.diagnostics.push("sensor_connection", None, &fields);
+                }
+            }
+            "sensor_tick" => self.sensors.tick(&value)?,
             "shutdown" => self.shutdown_policy()?,
             _ => return Err(format!("unknown command type: {kind}")),
         }
@@ -846,6 +859,12 @@ impl Core {
                 "infrared_presence" => {
                     next.infrared_presence = val.as_bool().ok_or("setting must be boolean")?
                 }
+                // Replaces the whole object. The message is fixed so it never echoes a host, user
+                // name, topic or sensor name; validate() below checks the rules.
+                "sensors" => {
+                    next.sensors = serde_json::from_value(val.clone())
+                        .map_err(|_| "invalid sensors settings".to_owned())?
+                }
                 _ => return Err(format!("unknown setting: {key}")),
             }
         }
@@ -871,6 +890,14 @@ impl Core {
         // The shells read the minimum from every snapshot, so a new value applies to the next
         // check. A new camera generation would drop the reading the user is calibrating against.
         camera_next.face_confidence_percent = self.settings.face_confidence_percent;
+        // Only these three sensor fields change the camera. Other sensor changes, such as the items,
+        // keep the camera generation as well.
+        if next.sensors.presence_source == self.settings.sensors.presence_source
+            && next.sensors.presence_sensor_id == self.settings.sensors.presence_sensor_id
+            && next.sensors.absence_wait_s == self.settings.sensors.absence_wait_s
+        {
+            camera_next.sensors = self.settings.sensors.clone();
+        }
         let settings_changed = camera_next != self.settings;
         // Per-monitor protection: a monitor that becomes unprotected drops its dims (reconcile_all
         // restores it).
@@ -891,6 +918,7 @@ impl Core {
             self.builtin.presence_dimmed = false;
         }
         self.settings = next;
+        self.sensors.configure(&self.settings.sensors.items);
         if settings_changed {
             self.bump_camera_generation();
             // A settings save ends an infrared retry wait.
@@ -2364,7 +2392,12 @@ impl Core {
             }
         };
         let observation_id = self.keep_awake_presence.observation_id();
-        let value = json!({"revision":self.revision,"settings":self.settings,"monitors":monitors,"pending_actions":actions,
+        // The sensors object is always in the snapshot, even when it is default and not stored.
+        let mut settings_value = serde_json::to_value(&self.settings).map_err(|e| e.to_string())?;
+        settings_value["sensors"] =
+            serde_json::to_value(&self.settings.sensors).map_err(|e| e.to_string())?;
+        let sensors = self.sensors.snapshot();
+        let value = json!({"revision":self.revision,"settings":settings_value,"sensors":sensors,"monitors":monitors,"pending_actions":actions,
             "ambient":{"enabled":self.settings.ambient_follow_enabled,"available":self.builtin_available,"active":self.settings.ambient_follow_enabled&&self.builtin_available,"calibrating":self.calibrating,"builtin_percent":self.builtin_percent},
             "builtin_protection":{"protectable":self.builtin.protectable,"protected":self.builtin.protectable&&!self.settings.protection_disabled.contains(builtin::BUILTIN_ID),"available":self.builtin_available,"reasons":builtin_reasons,"target_percent":self.builtin_target_percent(),"hold_auto_brightness":self.settings.builtin_auto_brightness_off_on_protection&&!builtin_reasons.is_empty(),"holding":self.builtin.holding},
             "monitored_display":{"id":monitored_id,"automatic":self.settings.monitored_display_history.is_empty()},

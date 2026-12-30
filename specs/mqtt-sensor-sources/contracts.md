@@ -87,8 +87,8 @@ The brightness source of the user interface maps to two switches:
 
 ```json
 { "type": "sensor_state", "at_ms": 120500, "connection": "connected", "error": null,
-  "values": [ { "id": "s-1f3a", "status": "ok", "value": 142.0, "live": true },
-              { "id": "s-88c0", "status": "waiting", "value": null, "live": false } ] }
+  "values": [ { "id": "s-1f3a", "status": "ok", "value": 142.0, "live": true, "received_at_ms": 120400 },
+              { "id": "s-88c0", "status": "waiting", "value": null, "live": false, "received_at_ms": null } ] }
 ```
 
 - `connection`: `disabled`, `connecting`, `connected`, `disconnected`.
@@ -96,6 +96,8 @@ The brightness source of the user interface maps to two switches:
 - `status`: `ok`, `waiting` (no message since this connection), `offline` (the availability topic says so), `invalid` (last message not usable).
 - `value`: a number for numeric sensors and a boolean for boolean ones when `ok`, otherwise null.
 - `live`: false when the last message was a retained one.
+- `received_at_ms`: the time, on the same clock as `at_ms`, of the last message received on the sensor's own topic in this connection; null when none.
+- Emission (sent by the core, not by the shell): a `sensor_state` is sent at once when anything other than `at_ms` and `received_at_ms` differs from the last one sent. When only `received_at_ms` values differ, it is sent only if at least 1000 ms have passed since the last one.
 - A sensor that is not listed, or an unknown id, is accepted and counts as `waiting` or is ignored.
 
 **`sensor_tick`** — `{ "type": "sensor_tick", "at_ms": 121500 }`. Sent when the snapshot's `sensors.next_tick_in_ms` elapses.
@@ -107,12 +109,13 @@ The brightness source of the user interface maps to two switches:
 ```json
 "sensors": {
   "connection": "connected", "error": null, "next_tick_in_ms": 1000,
-  "values": [ { "id": "s-1f3a", "status": "ok", "value": 142.0, "live": true } ]
+  "values": [ { "id": "s-1f3a", "status": "ok", "value": 142.0, "live": true, "received_at_ms": 120400 } ]
 },
 "presence": { "source": "camera_and_sensor", "state": "present", "by": "sensor", "problem": null }
 ```
 
 - `next_tick_in_ms`: null when no timer is needed.
+- `values` has one entry per configured sensor, in settings order. A sensor that has never been reported is `waiting`, with null `value`, `live` false and null `received_at_ms`. A sensor that is removed, or whose settings change beyond the name, drops its stored state; one that is added again starts as `waiting`.
 - `presence.state`: `present`, `absent`, `waiting` (absence not confirmed yet), `unknown` or `off`.
 - `presence.by`: `camera`, `sensor`, `both` or null.
 - `presence.problem`: null, `no_sensor`, `server_disconnected`, `sensor_offline`, `sensor_waiting`, `sensor_invalid`.

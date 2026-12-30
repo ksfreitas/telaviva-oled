@@ -2,6 +2,10 @@ use crate::camera_lifecycle::{CameraLifecycle, StepError, MAX_EVENT_BYTES};
 use crate::controls::{
     Controls, StepError as ControlsStepError, MAX_EVENT_BYTES as CONTROLS_MAX_EVENT_BYTES,
 };
+use crate::mqtt::{
+    Mqtt, StepError as MqttStepError, MAX_DATA_BYTES as MQTT_MAX_DATA_BYTES,
+    MAX_EVENT_BYTES as MQTT_MAX_EVENT_BYTES,
+};
 use crate::update::{self, UpdateError};
 use crate::{Core, CoreOptions};
 use serde::Deserialize;
@@ -59,6 +63,14 @@ pub struct TvControls {
 }
 
 const _: () = assert_send_sync::<TvControls>();
+
+/// Opaque handle for the MQTT sensor sessions. Like `TvControls`, it is `Send` and `Sync` through
+/// its mutex alone, and the assertion below keeps that true.
+pub struct TvMqtt {
+    mqtt: Mutex<Mqtt>,
+}
+
+const _: () = assert_send_sync::<TvMqtt>();
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -464,6 +476,139 @@ pub unsafe extern "C" fn tv_controls_destroy(controls: *mut TvControls) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if !controls.is_null() {
             drop(Box::from_raw(controls));
+        }
+    }));
+}
+
+#[no_mangle]
+/// Creates an idle MQTT handle: nothing configured, nothing connected.
+///
+/// Returns `TV_ABI_MISMATCH` when `abi_version` is not `ABI_VERSION`.
+///
+/// # Safety
+/// `out_mqtt` must point to a writable handle pointer.
+pub unsafe extern "C" fn tv_mqtt_create(abi_version: u32, out_mqtt: *mut *mut TvMqtt) -> i32 {
+    guarded(|| {
+        if out_mqtt.is_null() {
+            return TV_INVALID_ARGUMENT;
+        }
+        if abi_version != ABI_VERSION {
+            return TV_ABI_MISMATCH;
+        }
+        *out_mqtt = Box::into_raw(Box::new(TvMqtt {
+            mqtt: Mutex::new(Mqtt::new()),
+        }));
+        TV_OK
+    })
+}
+
+#[no_mangle]
+/// Applies one UTF-8 JSON event and copies the JSON result into a Rust-owned buffer.
+///
+/// A rejected event returns `TV_INVALID_ARGUMENT`, or `TV_SIZE_LIMIT` when it is longer than
+/// 64 KiB or carries a password longer than 512 bytes. It leaves the sessions unchanged and
+/// writes no buffer.
+///
+/// # Safety
+/// `mqtt` must be live; `event` must point to `event_len` readable bytes when non-null; `out`
+/// must point to a writable `TvBuffer`.
+pub unsafe extern "C" fn tv_mqtt_step(
+    mqtt: *mut TvMqtt,
+    event: *const u8,
+    event_len: usize,
+    out: *mut TvBuffer,
+) -> i32 {
+    guarded(|| {
+        if mqtt.is_null() || out.is_null() || (event_len > 0 && event.is_null()) {
+            return TV_INVALID_ARGUMENT;
+        }
+        if event_len > MQTT_MAX_EVENT_BYTES {
+            return TV_SIZE_LIMIT;
+        }
+        let h = &*mqtt;
+        let input = if event_len == 0 {
+            &[][..]
+        } else {
+            slice::from_raw_parts(event, event_len)
+        };
+        let result = {
+            let Ok(mut machine) = h.mqtt.lock() else {
+                return TV_INTERNAL;
+            };
+            machine.step(input)
+        };
+        let text = match result {
+            Ok(text) => text,
+            Err(MqttStepError::InputTooLarge { .. }) => return TV_SIZE_LIMIT,
+            Err(_) => return TV_INVALID_ARGUMENT,
+        };
+        let bytes = text.into_bytes().into_boxed_slice();
+        let written = bytes.len();
+        let ptr = Box::into_raw(bytes) as *mut u8;
+        (*out).data = ptr;
+        (*out).len = written;
+        TV_OK
+    })
+}
+
+#[no_mangle]
+/// Feeds the bytes received on one connection and copies the JSON result into a Rust-owned
+/// buffer. A chunk longer than 1 MiB returns `TV_SIZE_LIMIT` and writes no buffer.
+///
+/// # Safety
+/// `mqtt` must be live; `data` must point to `data_len` readable bytes when non-null; `out`
+/// must point to a writable `TvBuffer`.
+pub unsafe extern "C" fn tv_mqtt_receive(
+    mqtt: *mut TvMqtt,
+    connection: u64,
+    now_ms: u64,
+    data: *const u8,
+    data_len: usize,
+    out: *mut TvBuffer,
+) -> i32 {
+    guarded(|| {
+        if mqtt.is_null() || out.is_null() || (data_len > 0 && data.is_null()) {
+            return TV_INVALID_ARGUMENT;
+        }
+        if data_len > MQTT_MAX_DATA_BYTES {
+            return TV_SIZE_LIMIT;
+        }
+        let h = &*mqtt;
+        let input = if data_len == 0 {
+            &[][..]
+        } else {
+            slice::from_raw_parts(data, data_len)
+        };
+        let result = {
+            let Ok(mut machine) = h.mqtt.lock() else {
+                return TV_INTERNAL;
+            };
+            machine.receive(connection, now_ms, input)
+        };
+        let text = match result {
+            Ok(text) => text,
+            Err(MqttStepError::InputTooLarge { .. }) => return TV_SIZE_LIMIT,
+            Err(_) => return TV_INVALID_ARGUMENT,
+        };
+        let bytes = text.into_bytes().into_boxed_slice();
+        let written = bytes.len();
+        let ptr = Box::into_raw(bytes) as *mut u8;
+        (*out).data = ptr;
+        (*out).len = written;
+        TV_OK
+    })
+}
+
+#[no_mangle]
+/// Destroys an MQTT handle. A null handle is ignored. Sockets that the shell still holds are not
+/// closed by the handle.
+///
+/// # Safety
+/// `mqtt` must be null or a live handle with no concurrent calls.
+pub unsafe extern "C" fn tv_mqtt_destroy(mqtt: *mut TvMqtt) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !mqtt.is_null() {
+            drop(Box::from_raw(mqtt));
         }
     }));
 }
