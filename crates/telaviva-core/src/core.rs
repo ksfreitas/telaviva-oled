@@ -1094,31 +1094,12 @@ impl Core {
                 self.last_presence = Some("present");
                 self.last_presence_sensor = Some(sensor);
                 self.last_face_confidence = confidence;
-                if self.settings.keep_awake_with_presence && self.session_active {
-                    self.keep_awake_presence.observe_present(
-                        ts,
-                        gen,
-                        self.settings.presence_sampling_interval_s,
-                        Instant::now(),
-                    );
-                } else {
-                    self.keep_awake_presence.invalidate();
-                }
                 // Infrared results never clear low light; only color observations do.
                 if !infrared_sensor {
                     self.low_light = false;
                     self.usable_light_samples = 0;
                 }
-                if self.brightness_presence_active() {
-                    for m in self.monitors.values_mut() {
-                        clear_presence_dim(&mut self.diagnostics, m);
-                        if !m.saver_dimmed {
-                            m.manual_override = false;
-                        }
-                    }
-                    self.builtin.clear_presence();
-                }
-                self.reconcile_all()?;
+                self.apply_present_effects(ts, gen)?;
             }
             "absent" => {
                 if self.camera_mode() != "face" {
@@ -1143,51 +1124,7 @@ impl Core {
                 self.last_presence = Some("absent");
                 self.last_presence_sensor = Some(sensor);
                 self.last_face_confidence = confidence;
-                if !self.brightness_presence_active() {
-                    return Ok(());
-                }
-                let protection_disabled = &self.settings.protection_disabled;
-                for m in self.monitors.values_mut() {
-                    if m.display_state == "asleep" || protection_disabled.contains(&m.id) {
-                        continue;
-                    }
-                    if !m.presence_dimmed {
-                        self.diagnostics
-                            .push("presence_dim", Some(m.id.as_str()), "");
-                    }
-                    m.presence_dimmed = true;
-                }
-                // Only a shell that reported the built-in as adjustable has one to dim.
-                if self.builtin_available && self.builtin_protected() {
-                    if !self.builtin.presence_dimmed {
-                        self.diagnostics
-                            .push("presence_dim", Some(builtin::BUILTIN_ID), "");
-                    }
-                    self.builtin.presence_dimmed = true;
-                }
-                // Queues the dim writes of this sample first, so presence_dims_settled() sees them
-                // when the lock facts are built below.
-                self.reconcile_all()?;
-                // The stage arms on the absent sample that produced the dim, then requests after
-                // the configured delay.
-                let before = self.lock.stage();
-                let delay_ms = (self.settings.lock_delay_s * 1000.0) as u64;
-                let facts = self.lock_facts();
-                self.lock.observe_absent(ts, delay_ms, facts);
-                let after = self.lock.stage();
-                if !matches!(before, LockStage::Armed { .. })
-                    && matches!(after, LockStage::Armed { .. })
-                {
-                    let fields = format!("action={}", facts.action.as_str());
-                    self.diagnostics.push("lock_armed", None, &fields);
-                }
-                if !matches!(before, LockStage::Requested { .. })
-                    && matches!(after, LockStage::Requested { .. })
-                {
-                    let action = self.lock.action(facts.action);
-                    let fields = format!("action={}", action.as_str());
-                    self.diagnostics.push("lock_requested", None, &fields);
-                }
+                self.apply_absent_effects(ts)?;
             }
             "insufficient_light" => {
                 self.keep_awake_presence.invalidate();
@@ -1198,10 +1135,7 @@ impl Core {
                 self.low_light = true;
                 self.usable_light_samples = 0;
                 if self.brightness_presence_active() {
-                    for m in self.monitors.values_mut() {
-                        clear_presence_dim(&mut self.diagnostics, m);
-                    }
-                    self.builtin.clear_presence();
+                    self.release_presence_dims();
                 }
                 self.reconcile_camera();
                 self.reconcile_all()?;
@@ -1221,10 +1155,7 @@ impl Core {
                     self.note_camera_failure();
                 }
                 if self.brightness_presence_active() {
-                    for m in self.monitors.values_mut() {
-                        clear_presence_dim(&mut self.diagnostics, m);
-                    }
-                    self.builtin.clear_presence();
+                    self.release_presence_dims();
                 }
                 self.reconcile_camera();
                 self.reconcile_all()?;
@@ -1241,6 +1172,88 @@ impl Core {
             _ => return Err("invalid presence status".into()),
         }
         Ok(())
+    }
+
+    // Keep-awake evidence of a present sample, then the presence dims cleared while protection
+    // is active. The camera generation tags the keep-awake evidence.
+    fn apply_present_effects(&mut self, ts: u64, gen: u64) -> Result<(), String> {
+        if self.settings.keep_awake_with_presence && self.session_active {
+            self.keep_awake_presence.observe_present(
+                ts,
+                gen,
+                self.settings.presence_sampling_interval_s,
+                Instant::now(),
+            );
+        } else {
+            self.keep_awake_presence.invalidate();
+        }
+        if self.brightness_presence_active() {
+            for m in self.monitors.values_mut() {
+                clear_presence_dim(&mut self.diagnostics, m);
+                if !m.saver_dimmed {
+                    m.manual_override = false;
+                }
+            }
+            self.builtin.clear_presence();
+        }
+        self.reconcile_all()
+    }
+
+    // Dims the protected monitors and the built-in after a confirmed absence, then arms or
+    // requests the lock at the clock value of that sample.
+    fn apply_absent_effects(&mut self, ts: u64) -> Result<(), String> {
+        if !self.brightness_presence_active() {
+            return Ok(());
+        }
+        let protection_disabled = &self.settings.protection_disabled;
+        for m in self.monitors.values_mut() {
+            if m.display_state == "asleep" || protection_disabled.contains(&m.id) {
+                continue;
+            }
+            if !m.presence_dimmed {
+                self.diagnostics
+                    .push("presence_dim", Some(m.id.as_str()), "");
+            }
+            m.presence_dimmed = true;
+        }
+        // Only a shell that reported the built-in as adjustable has one to dim.
+        if self.builtin_available && self.builtin_protected() {
+            if !self.builtin.presence_dimmed {
+                self.diagnostics
+                    .push("presence_dim", Some(builtin::BUILTIN_ID), "");
+            }
+            self.builtin.presence_dimmed = true;
+        }
+        // Queues the dim writes of this sample first, so presence_dims_settled() sees them
+        // when the lock facts are built below.
+        self.reconcile_all()?;
+        // The stage arms on the absent sample that produced the dim, then requests after
+        // the configured delay.
+        let before = self.lock.stage();
+        let delay_ms = (self.settings.lock_delay_s * 1000.0) as u64;
+        let facts = self.lock_facts();
+        self.lock.observe_absent(ts, delay_ms, facts);
+        let after = self.lock.stage();
+        if !matches!(before, LockStage::Armed { .. }) && matches!(after, LockStage::Armed { .. }) {
+            let fields = format!("action={}", facts.action.as_str());
+            self.diagnostics.push("lock_armed", None, &fields);
+        }
+        if !matches!(before, LockStage::Requested { .. })
+            && matches!(after, LockStage::Requested { .. })
+        {
+            let action = self.lock.action(facts.action);
+            let fields = format!("action={}", action.as_str());
+            self.diagnostics.push("lock_requested", None, &fields);
+        }
+        Ok(())
+    }
+
+    // Clears the presence dim on every monitor and on the built-in display.
+    fn release_presence_dims(&mut self) {
+        for m in self.monitors.values_mut() {
+            clear_presence_dim(&mut self.diagnostics, m);
+        }
+        self.builtin.clear_presence();
     }
 
     // Applies the shell's report of the infrared sensor for the selected camera. It never changes
