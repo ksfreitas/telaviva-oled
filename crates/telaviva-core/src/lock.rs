@@ -35,7 +35,9 @@ pub struct LockFacts {
     pub enabled: bool,
     pub dimmed: bool,
     pub session_active: bool,
-    pub camera_face: bool,
+    // The detector supports the absence: the camera sees a face (camera source), or the sensor's
+    // verdict is an absence (sensor sources). The core sets it.
+    pub detector_ready: bool,
     // The action the setting selects now. A request copies it, so later changes do not reach it.
     pub action: AbsenceAction,
     // The core's screensaver state is "active".
@@ -193,7 +195,7 @@ impl LockState {
                 seen_inactive,
                 action,
             } => {
-                // Locked ignores camera_face and the session state, except to note that the
+                // Locked ignores detector_ready and the session state, except to note that the
                 // session went inactive and then active again. A screensaver hold ends on the
                 // screensaver state instead: it ends when the screensaver is no longer running
                 // while the session is active.
@@ -292,9 +294,9 @@ impl LockState {
 }
 
 // The absence condition C: the absence action (lock or screensaver) is allowed only while the
-// presence dim is on and the camera sees a face in an active session.
+// presence dim is on and the detector is ready (see LockFacts::detector_ready) in an active session.
 fn condition(facts: LockFacts) -> bool {
-    facts.enabled && facts.dimmed && facts.session_active && facts.camera_face
+    facts.enabled && facts.dimmed && facts.session_active && facts.detector_ready
 }
 
 // Shared rule of Requested and Failed. Returns the updated seen_inactive while the stage stays,
@@ -305,7 +307,7 @@ fn pending_seen(facts: LockFacts, seen_inactive: bool) -> Option<bool> {
     let stays = facts.enabled
         && facts.dimmed
         && if facts.session_active {
-            !seen_inactive && facts.camera_face
+            !seen_inactive && facts.detector_ready
         } else {
             true
         };
@@ -338,7 +340,7 @@ mod tests {
             enabled: true,
             dimmed: true,
             session_active: true,
-            camera_face: true,
+            detector_ready: true,
             action: AbsenceAction::Lock,
             saver_active: false,
             dim_settled: true,
@@ -376,7 +378,7 @@ mod tests {
         out[0].enabled = false;
         out[1].dimmed = false;
         out[2].session_active = false;
-        out[3].camera_face = false;
+        out[3].detector_ready = false;
         out
     }
 
@@ -455,7 +457,7 @@ mod tests {
 
         // A sample without a face ends the episode; the next episode takes the next token.
         let mut no_face = all_on();
-        no_face.camera_face = false;
+        no_face.detector_ready = false;
         assert!(s.observe_absent(7000, 5000, no_face));
         assert_eq!(s.stage(), LockStage::Idle);
         assert!(s.observe_absent(8000, 5000, on));
@@ -526,7 +528,7 @@ mod tests {
         );
         // The camera also loses the face once the session is inactive; the request stays.
         let mut inactive_no_face = inactive();
-        inactive_no_face.camera_face = false;
+        inactive_no_face.detector_ready = false;
         s.sync(inactive_no_face);
         assert_eq!(s.name(), "requested");
         assert!(s.result(1, true));
@@ -600,7 +602,7 @@ mod tests {
         let mut inactive = all_on();
         inactive.session_active = false;
         let mut no_face = all_on();
-        no_face.camera_face = false;
+        no_face.detector_ready = false;
 
         let mut s = locked(on);
         assert!(!s.sync(on));
@@ -612,7 +614,7 @@ mod tests {
 
         // A missing face does not end a locked episode, even with the session inactive.
         let mut inactive_no_face = inactive;
-        inactive_no_face.camera_face = false;
+        inactive_no_face.detector_ready = false;
         s.sync(inactive_no_face);
         assert_eq!(s.name(), "locked");
 
@@ -722,7 +724,7 @@ mod tests {
     fn failed_does_not_request_again_until_idle() {
         let on = all_on();
         let mut no_face = all_on();
-        no_face.camera_face = false;
+        no_face.detector_ready = false;
 
         let mut s = failed(on);
         assert!(!s.observe_absent(10_000, 5000, on));

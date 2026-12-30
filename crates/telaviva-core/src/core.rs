@@ -4,6 +4,8 @@ use crate::infrared::{self, InfraredState};
 use crate::keep_awake::KeepAwakePresence;
 use crate::lock::{AbsenceAction, LockFacts, LockStage};
 use crate::sensors::follow::FollowState;
+use crate::sensors::presence::{self, CameraPart, SensorPresence, Verdict};
+use crate::sensors::settings::PresenceSource;
 use crate::sensors::{FollowSubject, SensorRuntime};
 use crate::settings::{self, AmbientCurve, Settings};
 use serde::{
@@ -30,6 +32,8 @@ const ABSENCE_CONFIRM_CHECKS: u8 = 3;
 const ABSENCE_CONFIRM_INTERVAL_MS: f64 = 1000.0;
 // Waits before each camera retry after busy or unavailable; the last one repeats.
 const CAMERA_RETRY_MS: [f64; 3] = [30_000.0, 60_000.0, 300_000.0];
+// Tick interval, in sensor-clock milliseconds, while the armed lock stage waits for its delay.
+const ARMED_TICK_MS: u64 = 1000;
 
 #[derive(Clone, Debug, Default)]
 pub struct CoreOptions {
@@ -162,6 +166,8 @@ pub struct Core {
     misses_since_face: Option<u8>,
     // MQTT sensor state from the sensor_state commands. Runtime only, never persisted.
     sensors: SensorRuntime,
+    // Presence from the boolean sensor and the verdict it last reported. Runtime only.
+    sensor_presence: SensorPresence,
 }
 
 impl Core {
@@ -221,6 +227,7 @@ impl Core {
             last_infrared_ms: 0,
             last_accepted_ms: 0,
             sensors,
+            sensor_presence: SensorPresence::new(),
         })
     }
 
@@ -305,7 +312,10 @@ impl Core {
                 let was_on_battery = self.on_battery == Some(true);
                 self.on_battery = value.get("on_battery").and_then(Value::as_bool);
                 self.bump_camera_generation();
-                if self.settings.suspend_presence_on_battery && self.on_battery != Some(false) {
+                if self.settings.suspend_presence_on_battery
+                    && self.on_battery != Some(false)
+                    && !self.sensor_decides()
+                {
                     for m in self.monitors.values_mut() {
                         m.presence_dimmed = false;
                     }
@@ -358,11 +368,14 @@ impl Core {
                 if ["unavailable", "busy", "permission", "error"]
                     .contains(&self.camera_status.as_str())
                 {
-                    self.keep_awake_presence.invalidate();
-                    for monitor in self.monitors.values_mut() {
-                        monitor.presence_dimmed = false;
+                    // A camera failure does not end the sensor's verdict, so the sensor keeps its dims.
+                    if !self.sensor_decides() {
+                        self.keep_awake_presence.invalidate();
+                        for monitor in self.monitors.values_mut() {
+                            monitor.presence_dimmed = false;
+                        }
+                        self.builtin.clear_presence();
                     }
-                    self.builtin.clear_presence();
                     self.reconcile_all()?;
                 }
             }
@@ -375,7 +388,12 @@ impl Core {
                 if !["unknown", "inactive", "active", "unavailable"].contains(&state.as_str()) {
                     return Err("invalid screensaver state".into());
                 }
+                // The end of a screensaver is proof of presence: the sensor needs a new present first.
+                let leaving_active = self.saver_state == "active" && state != "active";
                 self.saver_state = state;
+                if leaving_active {
+                    self.sensor_presence.note_someone_here();
+                }
                 self.reconcile_all()?;
             }
             "set_brightness" | "set_volume" => {
@@ -410,7 +428,11 @@ impl Core {
             "shutdown" => self.shutdown_policy()?,
             _ => return Err(format!("unknown command type: {kind}")),
         }
+        // The sensor state comes first, since the camera mode and the threshold gate depend on it. The
+        // verdict then sets the dims, keep awake and lock progress before the lock is synced.
+        self.sync_sensor_presence();
         self.sync_brightness_gate();
+        self.apply_sensor_presence()?;
         self.sync_lock();
         self.sync_builtin_diagnostics();
         self.revision = self.revision.saturating_add(1);
@@ -981,19 +1003,25 @@ impl Core {
             .and_then(Value::as_bool)
             .ok_or("active must be boolean")?;
         // Recorded even when keep-awake is off, so the lock stage still sees the session state.
+        // Going from locked to active is an unlock: the sensor needs a new present first (FR-027a).
+        let unlocked = active && self.session_inactive_reported;
         self.session_inactive_reported = !active;
         if active == self.session_active {
             return Ok(());
         }
         self.session_active = active;
+        if unlocked {
+            self.sensor_presence.note_someone_here();
+        }
         if !self.settings.keep_awake_with_presence {
             self.reconcile_camera();
             return Ok(());
         }
         self.bump_camera_generation();
         // While a screensaver hold runs, the presence dims stay: the brightness stays reduced under
-        // the screensaver (decision D3). The other clears still end the hold.
-        if !active && !self.lock.screensaver_held() {
+        // the screensaver (decision D3). The other clears still end the hold. The sensor's verdict
+        // owns its dims, so the session change does not clear them.
+        if !active && !self.lock.screensaver_held() && !self.sensor_decides() {
             for monitor in self.monitors.values_mut() {
                 monitor.presence_dimmed = false;
             }
@@ -1072,6 +1100,7 @@ impl Core {
         }
         self.last_presence_ms = ts;
         self.last_accepted_ms = self.last_accepted_ms.max(ts);
+        let decides = self.sensor_decides();
         self.resume_pending = false;
         if status != "unavailable" {
             self.camera_status = "ready".into();
@@ -1099,11 +1128,16 @@ impl Core {
                     self.low_light = false;
                     self.usable_light_samples = 0;
                 }
-                self.apply_present_effects(ts, gen)?;
+                // With a sensor source the verdict applies the effects, so the camera adds none.
+                if !decides {
+                    self.apply_present_effects(ts, gen)?;
+                }
             }
             "absent" => {
                 if self.camera_mode() != "face" {
-                    self.keep_awake_presence.invalidate();
+                    if !decides {
+                        self.keep_awake_presence.invalidate();
+                    }
                     return Ok(());
                 }
                 // After a face, an absence needs more no-face checks. Until then everything still
@@ -1120,28 +1154,36 @@ impl Core {
                     return Ok(());
                 }
                 self.misses_since_face = None;
-                self.keep_awake_presence.invalidate();
+                if !decides {
+                    self.keep_awake_presence.invalidate();
+                }
                 self.last_presence = Some("absent");
                 self.last_presence_sensor = Some(sensor);
                 self.last_face_confidence = confidence;
-                self.apply_absent_effects(ts)?;
+                if !decides {
+                    self.apply_absent_effects(ts)?;
+                }
             }
             "insufficient_light" => {
-                self.keep_awake_presence.invalidate();
+                if !decides {
+                    self.keep_awake_presence.invalidate();
+                }
                 self.misses_since_face = None;
                 self.last_presence = None;
                 self.last_presence_sensor = None;
                 self.last_face_confidence = None;
                 self.low_light = true;
                 self.usable_light_samples = 0;
-                if self.brightness_presence_active() {
+                if !decides && self.brightness_presence_active() {
                     self.release_presence_dims();
                 }
                 self.reconcile_camera();
                 self.reconcile_all()?;
             }
             "unavailable" => {
-                self.keep_awake_presence.invalidate();
+                if !decides {
+                    self.keep_awake_presence.invalidate();
+                }
                 self.misses_since_face = None;
                 self.last_presence = None;
                 self.last_presence_sensor = None;
@@ -1154,14 +1196,16 @@ impl Core {
                 if ["unavailable", "busy"].contains(&self.camera_status.as_str()) {
                     self.note_camera_failure();
                 }
-                if self.brightness_presence_active() {
+                if !decides && self.brightness_presence_active() {
                     self.release_presence_dims();
                 }
                 self.reconcile_camera();
                 self.reconcile_all()?;
             }
             "usable_light" => {
-                self.keep_awake_presence.invalidate();
+                if !decides {
+                    self.keep_awake_presence.invalidate();
+                }
                 self.usable_light_samples = self.usable_light_samples.saturating_add(1);
                 if self.usable_light_samples >= 2 {
                     self.low_light = false;
@@ -1188,13 +1232,7 @@ impl Core {
             self.keep_awake_presence.invalidate();
         }
         if self.brightness_presence_active() {
-            for m in self.monitors.values_mut() {
-                clear_presence_dim(&mut self.diagnostics, m);
-                if !m.saver_dimmed {
-                    m.manual_override = false;
-                }
-            }
-            self.builtin.clear_presence();
+            self.clear_presence_dims_for_present();
         }
         self.reconcile_all()
     }
@@ -1205,6 +1243,27 @@ impl Core {
         if !self.brightness_presence_active() {
             return Ok(());
         }
+        self.set_absence_dims();
+        // Queues the dim writes of this sample first, so presence_dims_settled() sees them
+        // when the lock facts are built in observe_lock_absence().
+        self.reconcile_all()?;
+        self.observe_lock_absence(ts);
+        Ok(())
+    }
+
+    // The dims and lock progress of a sensor verdict of absence, at the sensor clock value.
+    fn apply_sensor_absence(&mut self, at_ms: u64) -> Result<(), String> {
+        if !self.sensor_protection_active() {
+            return Ok(());
+        }
+        self.set_absence_dims();
+        self.reconcile_all()?;
+        self.observe_lock_absence(at_ms);
+        Ok(())
+    }
+
+    // Marks the protected monitors and the built-in display as presence-dimmed for an absence.
+    fn set_absence_dims(&mut self) {
         let protection_disabled = &self.settings.protection_disabled;
         for m in self.monitors.values_mut() {
             if m.display_state == "asleep" || protection_disabled.contains(&m.id) {
@@ -1224,11 +1283,11 @@ impl Core {
             }
             self.builtin.presence_dimmed = true;
         }
-        // Queues the dim writes of this sample first, so presence_dims_settled() sees them
-        // when the lock facts are built below.
-        self.reconcile_all()?;
-        // The stage arms on the absent sample that produced the dim, then requests after
-        // the configured delay.
+    }
+
+    // Arms or requests the lock on an absence at this clock value. The stage arms on the absent
+    // sample that produced the dim, then requests after the configured delay.
+    fn observe_lock_absence(&mut self, ts: u64) {
         let before = self.lock.stage();
         let delay_ms = (self.settings.lock_delay_s * 1000.0) as u64;
         let facts = self.lock_facts();
@@ -1245,7 +1304,6 @@ impl Core {
             let fields = format!("action={}", action.as_str());
             self.diagnostics.push("lock_requested", None, &fields);
         }
-        Ok(())
     }
 
     // Clears the presence dim on every monitor and on the built-in display.
@@ -1254,6 +1312,235 @@ impl Core {
             clear_presence_dim(&mut self.diagnostics, m);
         }
         self.builtin.clear_presence();
+    }
+
+    // Clears the presence dims after a present sample or verdict. A manual change is kept only while
+    // the screensaver holds the display.
+    fn clear_presence_dims_for_present(&mut self) {
+        for m in self.monitors.values_mut() {
+            clear_presence_dim(&mut self.diagnostics, m);
+            if !m.saver_dimmed {
+                m.manual_override = false;
+            }
+        }
+        self.builtin.clear_presence();
+    }
+
+    // The sensor decides presence while a sensor is chosen and the source uses it. The camera source
+    // never does.
+    fn sensor_decides(&self) -> bool {
+        presence::Binding::of(&self.settings.sensors).is_some()
+    }
+
+    // The sensor's effects need protection on and some display awake. Battery power, the brightness
+    // threshold and the camera do not stop them.
+    fn sensor_protection_active(&self) -> bool {
+        self.settings.presence_protection_enabled && !self.all_eligible_displays_asleep()
+    }
+
+    // In the combined source, the sensor holds the camera off while it says someone is here.
+    fn sensor_holds_camera(&self) -> bool {
+        self.settings.sensors.presence_source == PresenceSource::CameraAndSensor
+            && self.sensor_presence.state() == presence::State::Present
+    }
+
+    // What the camera says for the combined verdict. Any mode but face is unknown. A face with no
+    // result yet, or with an absence still being confirmed, is checking.
+    fn camera_part(&self) -> CameraPart {
+        if self.camera_mode() != "face" {
+            return CameraPart::Unknown;
+        }
+        if self.confirming_absence() {
+            return CameraPart::Checking;
+        }
+        match self.last_presence {
+            Some("present") => CameraPart::Present,
+            Some("absent") => CameraPart::Absent,
+            _ => CameraPart::Checking,
+        }
+    }
+
+    // The lock's detector: the sensor's confirmed absence with a sensor source, else the camera's face.
+    fn detector_ready(&self) -> bool {
+        if self.sensor_decides() {
+            self.sensor_presence.confirmed_absent()
+        } else {
+            self.camera_mode() == "face"
+        }
+    }
+
+    // Reads the sensor into the presence state on the sensor clock. When the sensor moves the camera
+    // mode, the camera restarts: its old samples are tagged with a generation that no longer counts.
+    fn sync_sensor_presence(&mut self) {
+        let binding = presence::Binding::of(&self.settings.sensors);
+        let reading = match (
+            &binding,
+            self.settings.sensors.presence_sensor_id.as_deref(),
+        ) {
+            (Some(_), Some(id)) => self.sensors.presence_reading(id),
+            _ => None,
+        };
+        let wait_ms = u64::from(self.settings.sensors.absence_wait_s) * 1000;
+        let mode_before = self.camera_mode();
+        let now = self.sensors.clock_ms();
+        self.sensor_presence
+            .update(binding.as_ref(), reading, now, wait_ms);
+        if binding.is_none() {
+            return;
+        }
+        let mode_after = self.camera_mode();
+        if mode_after != mode_before {
+            self.bump_camera_generation();
+            if mode_after == "face" {
+                self.begin_camera_resume();
+            }
+            self.reconcile_camera();
+        }
+    }
+
+    // Applies the sensor verdict to the dims, the keep-awake evidence and the lock progress, then logs
+    // a change of the reported state or problem.
+    fn apply_sensor_presence(&mut self) -> Result<(), String> {
+        if !self.sensor_decides() {
+            return Ok(());
+        }
+        let verdict = presence::verdict(
+            self.settings.sensors.presence_source,
+            self.sensor_presence.state(),
+            self.camera_part(),
+        );
+        let previous = self.sensor_presence.shown();
+        let shown = self.sensor_presence.settle(verdict);
+        let at_ms = self.sensors.clock_ms();
+        match verdict {
+            Verdict::Present => {
+                if previous != "present" || self.any_presence_dimmed() {
+                    self.clear_presence_dims_for_present();
+                    self.reconcile_all()?;
+                }
+            }
+            Verdict::Absent => self.apply_sensor_absence(at_ms)?,
+            Verdict::Unknown => {
+                if self.any_presence_dimmed() {
+                    self.release_presence_dims();
+                    self.reconcile_all()?;
+                }
+            }
+            // A kept absence keeps its dims and lock progress, for example while the camera restarts.
+            Verdict::Keep if shown == "absent" => self.apply_sensor_absence(at_ms)?,
+            Verdict::Keep | Verdict::Waiting => {}
+        }
+        self.sensor_keep_awake(at_ms);
+        let state = self.presence_state_word();
+        let problem = self.sensor_problem().unwrap_or("none");
+        if self.sensor_presence.log_change(state, problem) {
+            let fields = format!("state={state} problem={problem}");
+            self.diagnostics.push("sensor_presence", None, &fields);
+        }
+        Ok(())
+    }
+
+    // Keep-awake evidence while the sensor holds presence. It is renewed when the lease has lapsed or
+    // is due on the sensor clock, and dropped otherwise.
+    fn sensor_keep_awake(&mut self, at_ms: u64) {
+        if !self.keep_awake_held_by_sensor() {
+            self.keep_awake_presence.invalidate();
+            return;
+        }
+        let now = Instant::now();
+        let lease_gone = self
+            .keep_awake_presence
+            .valid_for_ms(self.camera_generation, now)
+            == 0;
+        if lease_gone || self.sensor_presence.renewal_due(at_ms) {
+            self.keep_awake_presence.observe_present(
+                wall_clock_ms(),
+                self.camera_generation,
+                presence::KEEP_AWAKE_INTERVAL_S,
+                now,
+            );
+            self.sensor_presence.note_renewal(at_ms);
+        }
+    }
+
+    // True while keep awake is on and the sensor reports presence, or waits for an absence after one.
+    fn keep_awake_held_by_sensor(&self) -> bool {
+        let shown = self.sensor_presence.shown();
+        self.keep_awake_monitoring_active()
+            && (shown == "present" || (shown == "waiting" && self.sensor_presence.held_present()))
+    }
+
+    fn presence_off(&self) -> bool {
+        !self.settings.presence_protection_enabled && !self.settings.keep_awake_with_presence
+    }
+
+    // The state the presence block reports: off when neither protection nor keep awake is on.
+    fn presence_state_word(&self) -> &'static str {
+        if self.presence_off() {
+            return "off";
+        }
+        match self.settings.sensors.presence_source {
+            PresenceSource::Camera => match self.camera_part() {
+                CameraPart::Present => "present",
+                CameraPart::Absent => "absent",
+                CameraPart::Checking if self.confirming_absence() => "waiting",
+                _ => "unknown",
+            },
+            _ => self.sensor_presence.shown(),
+        }
+    }
+
+    // The problem the presence block names for a sensor source that is on.
+    fn sensor_problem(&self) -> Option<&'static str> {
+        if self.presence_off() || self.settings.sensors.presence_source == PresenceSource::Camera {
+            return None;
+        }
+        let sensor_set = presence::Binding::of(&self.settings.sensors).is_some();
+        let status = self
+            .settings
+            .sensors
+            .presence_sensor_id
+            .as_deref()
+            .map_or("waiting", |id| self.sensors.sensor_status(id));
+        presence::problem(sensor_set, self.sensors.connection(), status)
+    }
+
+    // The top-level presence block of the snapshot.
+    fn presence_snapshot(&self) -> Value {
+        let source = self.settings.sensors.presence_source;
+        let state = self.presence_state_word();
+        let by = if self.presence_off() {
+            None
+        } else {
+            presence::by(
+                source,
+                state,
+                self.sensor_presence.state(),
+                self.camera_part(),
+            )
+        };
+        json!({
+            "source": presence::source_name(source),
+            "state": state,
+            "by": by,
+            "problem": self.sensor_problem(),
+        })
+    }
+
+    // Milliseconds until the sensor needs a tick: the absence wait, the armed lock stage and the
+    // keep-awake renewal. None for the camera source.
+    fn presence_tick_ms(&self) -> Option<u64> {
+        if !self.sensor_decides() {
+            return None;
+        }
+        let now = self.sensors.clock_ms();
+        let wait_ms = u64::from(self.settings.sensors.absence_wait_s) * 1000;
+        let wait = self.sensor_presence.wait_remaining_ms(now, wait_ms);
+        let armed = matches!(self.lock.stage(), LockStage::Armed { .. }).then_some(ARMED_TICK_MS);
+        let renewal = self
+            .keep_awake_held_by_sensor()
+            .then(|| self.sensor_presence.renewal_remaining_ms(now));
+        [wait, armed, renewal].into_iter().flatten().min()
     }
 
     // Applies the shell's report of the infrared sensor for the selected camera. It never changes
@@ -1331,7 +1618,7 @@ impl Core {
             enabled: self.settings.lock_on_absence,
             dimmed: self.any_presence_dimmed(),
             session_active: !self.session_inactive_reported,
-            camera_face: self.camera_mode() == "face",
+            detector_ready: self.detector_ready(),
             action: AbsenceAction::from_setting(&self.settings.absence_action),
             saver_active: self.saver_state == "active",
             dim_settled: self.presence_dims_settled(),
@@ -1382,8 +1669,12 @@ impl Core {
 
     fn reconcile_camera(&mut self) {
         let keep_awake_monitoring = self.keep_awake_monitoring_active();
+        // Battery power and the camera's own state stop the camera, not a sensor's verdict.
+        let decides = self.sensor_decides();
+        let battery_suspends =
+            self.settings.suspend_presence_on_battery && self.on_battery != Some(false);
         let brightness_suspended = !self.settings.presence_protection_enabled
-            || (self.settings.suspend_presence_on_battery && self.on_battery != Some(false))
+            || (battery_suspends && !decides)
             || self.all_eligible_displays_asleep();
         if brightness_suspended {
             for monitor in self.monitors.values_mut() {
@@ -1398,16 +1689,14 @@ impl Core {
         // above, so this guard does not change them.
         let keep_dims = keep_awake_session_inactive && self.lock.screensaver_held();
         if (!self.settings.presence_protection_enabled && !self.settings.keep_awake_with_presence)
-            || (!keep_awake_monitoring
-                && self.settings.suspend_presence_on_battery
-                && self.on_battery != Some(false))
+            || (!keep_awake_monitoring && battery_suspends && !decides)
             || keep_awake_session_inactive
         {
             self.camera_status = "unknown".into();
             self.last_presence = None;
             self.last_presence_sensor = None;
             self.last_face_confidence = None;
-            if !keep_dims {
+            if !keep_dims && !decides {
                 for monitor in self.monitors.values_mut() {
                     monitor.presence_dimmed = false;
                 }
@@ -1503,8 +1792,12 @@ impl Core {
             || self.lock.holds_camera(
                 !self.session_inactive_reported,
                 self.saver_state == "active",
-            );
+            )
+            // The combined source suspends the camera while the sensor says someone is here.
+            || self.sensor_holds_camera();
+        // The sensor source never opens the camera.
         if self.closed
+            || self.settings.sensors.presence_source == PresenceSource::Sensor
             || (!self.settings.presence_protection_enabled
                 && !self.settings.keep_awake_with_presence)
         {
@@ -1580,6 +1873,19 @@ impl Core {
     // camera running through camera_gate_active. An unknown level is not below, so protection
     // stays on.
     fn monitored_below_threshold(&self) -> bool {
+        // The sensor source never runs the camera. In the combined source, an absence the sensor reports
+        // or is still confirming is not stopped by the threshold, so the camera can confirm it.
+        let threshold_ignored = match self.settings.sensors.presence_source {
+            PresenceSource::Camera => false,
+            PresenceSource::Sensor => true,
+            PresenceSource::CameraAndSensor => matches!(
+                self.sensor_presence.state(),
+                presence::State::Absent | presence::State::Waiting { .. }
+            ),
+        };
+        if threshold_ignored {
+            return false;
+        }
         let Some(gate) = self.gate_display() else {
             return false;
         };
@@ -1722,6 +2028,7 @@ impl Core {
     fn camera_display_status(&self, mode: &str) -> &'static str {
         match mode {
             "disabled" => "disabled",
+            "suspended" if self.sensor_holds_camera() => "suspended_sensor_present",
             "suspended" => match self.camera_status.as_str() {
                 "unavailable" => "unavailable",
                 "busy" => "busy",
@@ -2527,10 +2834,11 @@ impl Core {
         let mut settings_value = serde_json::to_value(&self.settings).map_err(|e| e.to_string())?;
         settings_value["sensors"] =
             serde_json::to_value(&self.settings.sensors).map_err(|e| e.to_string())?;
-        let sensors = self
-            .sensors
-            .snapshot(self.settings.sensors.brightness_enabled);
-        let value = json!({"revision":self.revision,"settings":settings_value,"sensors":sensors,"monitors":monitors,"pending_actions":actions,
+        let sensors = self.sensors.snapshot(
+            self.settings.sensors.brightness_enabled,
+            self.presence_tick_ms(),
+        );
+        let value = json!({"revision":self.revision,"settings":settings_value,"sensors":sensors,"presence":self.presence_snapshot(),"monitors":monitors,"pending_actions":actions,
             "ambient":{"enabled":self.settings.ambient_follow_enabled,"available":self.builtin_available,"active":self.settings.ambient_follow_enabled&&self.builtin_available,"calibrating":self.calibrating,"builtin_percent":self.builtin_percent},
             "builtin_protection":{"protectable":self.builtin.protectable,"protected":self.builtin.protectable&&!self.settings.protection_disabled.contains(builtin::BUILTIN_ID),"available":self.builtin_available,"reasons":builtin_reasons,"target_percent":self.builtin_target_percent(),"hold_auto_brightness":self.settings.builtin_auto_brightness_off_on_protection&&!builtin_reasons.is_empty(),"holding":self.builtin.holding},
             "monitored_display":{"id":monitored_id,"automatic":self.settings.monitored_display_history.is_empty()},
@@ -2762,6 +3070,13 @@ fn record_brightness_write(
         ring.push("restore_enqueued", Some(m.id.as_str()), &fields);
     }
 }
+// The wall clock in milliseconds, which tags keep-awake evidence the way a camera sample does.
+fn wall_clock_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 // Ends a presence dim for one monitor and logs the clear when a dim was active.
 fn clear_presence_dim(ring: &mut Diagnostics, m: &mut Monitor) {
     if m.presence_dimmed {

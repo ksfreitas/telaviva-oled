@@ -2,6 +2,7 @@
 //! object and the runtime state that the `sensor_state` and `sensor_tick` commands update.
 
 pub(crate) mod follow;
+pub(crate) mod presence;
 pub(crate) mod settings;
 
 use self::follow::{FollowState, Follower};
@@ -173,6 +174,40 @@ impl SensorRuntime {
         Ok(())
     }
 
+    /// The sensor clock: the latest accepted `at_ms`.
+    pub(crate) fn clock_ms(&self) -> u64 {
+        self.clock_ms
+    }
+
+    /// The MQTT connection state.
+    pub(crate) fn connection(&self) -> &'static str {
+        self.connection
+    }
+
+    /// The reading of a boolean sensor as (present, live), when the connection is up and the sensor's
+    /// value is usable (status ok). None otherwise.
+    pub(crate) fn presence_reading(&self, sensor_id: &str) -> Option<(bool, bool)> {
+        if self.connection != "connected" {
+            return None;
+        }
+        let slot = self.slots.iter().find(|slot| slot.item.id == sensor_id)?;
+        if slot.reading.status != "ok" {
+            return None;
+        }
+        match slot.reading.value {
+            Some(SensorValue::Boolean(present)) => Some((present, slot.reading.live)),
+            _ => None,
+        }
+    }
+
+    /// The status of a configured sensor: a sensor that was not reported is waiting.
+    pub(crate) fn sensor_status(&self, sensor_id: &str) -> &'static str {
+        self.slots
+            .iter()
+            .find(|slot| slot.item.id == sensor_id)
+            .map_or("waiting", |slot| slot.reading.status)
+    }
+
     /// Brings the followers up to date with the settings and the monitors, then advances them to
     /// the sensor clock. With the sensor source off, every follower and calibration is dropped.
     pub(crate) fn advance_followers(
@@ -289,9 +324,9 @@ impl SensorRuntime {
             .min()
     }
 
-    /// The `sensors` object of the snapshot. `next_tick_in_ms` is null while the sensor source is
-    /// off or no follower needs a tick.
-    pub(crate) fn snapshot(&self, enabled: bool) -> Value {
+    /// The `sensors` object of the snapshot. `next_tick_in_ms` is the earliest of the follow tick and
+    /// `presence_tick_ms`, the presence tick the core asks for; null when neither needs one.
+    pub(crate) fn snapshot(&self, enabled: bool, presence_tick_ms: Option<u64>) -> Value {
         let values: Vec<Value> = self
             .slots
             .iter()
@@ -305,10 +340,14 @@ impl SensorRuntime {
                 })
             })
             .collect();
+        let next_tick = [self.next_tick_in_ms(enabled), presence_tick_ms]
+            .into_iter()
+            .flatten()
+            .min();
         json!({
             "connection": self.connection,
             "error": self.error,
-            "next_tick_in_ms": self.next_tick_in_ms(enabled),
+            "next_tick_in_ms": next_tick,
             "values": values,
         })
     }
