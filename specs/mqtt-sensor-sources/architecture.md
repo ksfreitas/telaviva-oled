@@ -174,7 +174,7 @@ Shared
 ### Component Relationships
 
 - The driver owns the handle, the transport and the timers, on one serial queue (macOS) or `ThreadExecutor` (Windows). It takes no core lock while calling the handle.
-- The core never sees topics' contents or the password, only values by sensor id. The settings object does hold topics and the server address, so diagnostics must not print it.
+- The core receives the password only in `configure` and `browse_start`, keeps it in memory to build `CONNECT`, and never writes it to the settings, the snapshot or the log. The settings object does hold topics and the server address, so diagnostics must not print it.
 - The shells reconfigure the driver when `settings.sensors.server`, `items` or the password changes.
 
 ### Data Flow

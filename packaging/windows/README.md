@@ -107,7 +107,7 @@ icons, then turn on TelaViva OLED. Windows hides new tray icons by default.
 
 ## Privacy
 
-TelaViva OLED does not send telemetry. Its only network request is an anonymous HTTPS
+TelaViva OLED does not send telemetry. It has two network uses. The update check is an anonymous HTTPS
 GET to the GitHub releases API, which looks for a newer version of the app. On Windows
 it is made when the About page is open, when **Check now** is pressed and, automatically,
 at launch if a check is due and then at most once every 6 hours while the app runs. The
@@ -115,4 +115,11 @@ automatic check is on by default and can be turned off with **Check for updates
 automatically** in Settings > About. As with any request, GitHub sees your IP address.
 Apart from the standard HTTPS headers, it sends nothing but the app version in the
 `User-Agent` header, and it downloads nothing.
+
+The MQTT sensor connection is optional and off by default. When you turn it on, the app
+connects only to the one MQTT server you configure, optionally over TLS. It only reads from
+that server and never publishes. Without TLS, the user name, the password and the sensor
+values cross the network unencrypted. The password is kept in the Windows Credential
+Manager, never in `settings.json`.
+
 Camera frames never leave the device; they are processed locally.

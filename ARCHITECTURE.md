@@ -285,7 +285,7 @@ The platform HTTP stacks perform the single GET (`URLSession` on macOS, WinHTTP 
 
 The automatic check on macOS ([ADR 0048](adr/0048-automatic-update-check.md)) is a small scheduler in `native/macos/TelaViva/AutoUpdateScheduler.swift`. `AutoUpdatePolicy` is the pure rule: a check is due when the switch is on and either no attempt is recorded, the last attempt was 6 hours or more ago, or the clock moved backwards. `AutoUpdateScheduler` arms one one-shot timer for the due time, which the system may fire up to 60 s later, so the app never polls. When the timer fires it records the attempt time first, so a restart does not repeat the request, then calls `UpdateChecker.checkNow()` on the shared checker, so a due attempt never reuses a settled result, and it arms the next timer for 6 hours later whatever the result; a failure is silent and waits the same 6 hours. `UpdatePreferences` holds the switch (`autoUpdateCheck`, default on) and the attempt time (`lastUpdateAttempt`) in the macOS app preferences (`UserDefaults`), not in `settings.json`: the core's settings reject unknown keys, so an older build that finds a new key renames the whole file to `settings.json.corrupt` and resets every setting. The request, the Rust core, the C ABI and `settings.json` do not change. On Windows the same rule is implemented by `AutoUpdateScheduler` in `native/windows/Platform`, which reads and writes `RegistryUpdatePreferences` (the switch `AutoUpdateCheck`, default on, and the attempt time `LastUpdateAttempt`). A UI-thread timer in `AppController` drives it, with the same 6 hour interval, launch check, one-shot timer and attempt time stored before the request. The archived spec is at [specs/archived/automatic-update-check/spec.md](specs/archived/automatic-update-check/spec.md).
 
-The version has a single source, `crates/telaviva-core/Cargo.toml`. The other copies are checked by `crates/telaviva-core/tests/version_consistency.rs`, and the release rules are listed in [AGENTS.md](AGENTS.md#release-version). The update check is the first outbound request the app makes; the privacy wording in [README.md](README.md#privacy) describes it.
+The version has a single source, `crates/telaviva-core/Cargo.toml`. The other copies are checked by `crates/telaviva-core/tests/version_consistency.rs`, and the release rules are listed in [AGENTS.md](AGENTS.md#release-version). The update check is the first outbound request the app makes, and the optional MQTT sensor connection ([ADR 0060](adr/0060-mqtt-sensor-sources.md), off by default) is the second; the privacy wording in [README.md](README.md#privacy) describes both.
 
 
 ## Inference device selection — 2026-10-18
@@ -586,3 +586,13 @@ What changed in the architecture:
 - **Interface.** The C ABI, the event schema and the settings schema are unchanged. `ABI_VERSION` stays 1.
 
 Status: the transition is implemented on macOS and Windows, and the camera order fix is Windows only. The macOS build and tests passed in CI on 2026-12-27; the hands-on checks on both platforms have not run. The version stays 0.1.9. The Windows zip of the v0.1.9 release was replaced on 2026-12-27 with a build of commit 6aac95d; the macOS zip and the tag are unchanged.
+
+## mqtt-sensor-sources — 2026-12-30
+
+[ADR 0060](adr/0060-mqtt-sensor-sources.md) records the decision; the working specification is in [specs/mqtt-sensor-sources/](specs/mqtt-sensor-sources/).
+
+What changed in the architecture:
+
+- **Shared logic.** The MQTT protocol subset, the sensor mapping and the presence rules are pure Rust in `crates/telaviva-core/src/mqtt/` and `crates/telaviva-core/src/sensors/`.
+- **Shell-owned I/O.** Each shell owns only the socket (`NWConnection` on macOS, `StreamSocket` on Windows), the timers and the password store.
+- **Network and dependencies.** This is the second network use: off by default and read only, never a publish. No new third-party dependency.

@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- MQTT sensor sources, on macOS and Windows, off by default. When the user turns it on, the app connects to the one MQTT server the user configures, optionally over TLS, and only reads from it; it never publishes. A numeric sensor, such as a light sensor, can drive monitor brightness, with its own mapping for each monitor, and a boolean sensor can give presence, alone or together with the camera. The password is kept in the macOS Keychain or the Windows Credential Manager, never in `settings.json`. Without TLS, the user, the password and the values cross the network unencrypted. See ADR 0060.
+
 ### Changed
 
 - macOS: the popup's transition is turned off while Reduce Motion is on.
+- Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `sensors`, which is written only after the MQTT feature is configured. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
 
 ## 0.1.9 - 2026-12-26
 

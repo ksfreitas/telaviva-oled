@@ -462,6 +462,34 @@ Expected:
 
 ---
 
+## Windows only: TLS certificate trust
+
+These checks run on Windows only. Each one has its own checkbox.
+
+### W-1. TLS with an untrusted certificate, then trusted
+
+Preconditions: an MQTT server with TLS, whose certificate names the host you enter and is signed by a CA that Windows does not trust. You need the server's CA certificate file and permission to import certificates into the Windows certificate store.
+
+Steps:
+
+1. On the **Sensors** page, enter the server's host, port and user name. Turn encryption on.
+2. Run the connection test. Check that it shows the certificate error, and that it does not connect.
+3. Turn the connection on. Check that the connection does not show connected.
+4. Open the Windows certificate manager (`certmgr.msc`). Import the server's CA certificate into **Trusted Root Certification Authorities**.
+5. Run the connection test again. Check that it reports success. Turn the connection on, and check that it shows connected.
+6. Remove the test CA certificate from **Trusted Root Certification Authorities**.
+
+Expected:
+
+- With the certificate untrusted, the connection test shows the certificate error, and the app does not connect.
+- After the certificate is trusted by the system, the test succeeds and the connection works.
+
+**Done**
+
+- [ ] Windows
+
+---
+
 ## Sleep and wake (FR-005, SC-006, SC-007)
 
 Preconditions: the connection is on, a monitor follows a numeric sensor, and the presence source uses the boolean sensor (**Sensor** or **Camera and sensor**). Note the monitor's "now" value.
@@ -560,6 +588,7 @@ Write Pass, Fail or Not run in the Result column. Write measured times and notic
 | M-2 Local network permission: refuse | macOS | | |
 | M-3 Keychain prompt after rebuild or update | macOS | | |
 | M-4 TLS with a certificate in the system keychain | macOS | | |
+| W-1 TLS with an untrusted certificate, then trusted | Windows | | |
 | Sleep and wake | macOS | | |
 | Sleep and wake | Windows | | |
 | Flicker while the light changes slowly | macOS | | |
