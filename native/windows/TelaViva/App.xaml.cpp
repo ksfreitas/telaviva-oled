@@ -185,6 +185,8 @@ namespace winrt::TelaViva::implementation
             strings.tooltipDetected = ::telaviva::host::Str("tray.tooltip.detected");
             strings.tooltipAbsent = ::telaviva::host::Str("tray.tooltip.absent");
             strings.tooltipLowLight = ::telaviva::host::Str("tray.tooltip.lowlight");
+            strings.tooltipSensorDetected = ::telaviva::host::Str("tray.tooltip.sensorDetected");
+            strings.tooltipSensorAbsent = ::telaviva::host::Str("tray.tooltip.sensorAbsent");
             return strings;
         });
         trayHost_->setState(TrayState::Absent);
@@ -195,6 +197,11 @@ namespace winrt::TelaViva::implementation
             *platformWindow_,
             [this, dispatcher = dispatcher_](FlyoutState state) {
                 dispatcher.TryEnqueue([this, state = std::move(state)] {
+                    // The tooltip wording follows the presence source, which can change without a change of presence.
+                    if (trayHost_ && state.presenceFromSensor != flyoutState_.presenceFromSensor)
+                    {
+                        trayHost_->setPresenceSource(state.presenceFromSensor);
+                    }
                     // Set only when presence changes, since each set repaints the tray icon.
                     if (trayHost_ && state.presence != flyoutState_.presence)
                     {

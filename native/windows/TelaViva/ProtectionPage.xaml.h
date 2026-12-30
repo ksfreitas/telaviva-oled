@@ -6,6 +6,7 @@
 #include "pch.h"
 #include "Host/SettingsHost.h"
 #include "Platform/MonitoredDisplayRules.h"
+#include "Platform/SensorSettings.h"
 #include "Platform/SettingsModel.h"
 
 #include <cstdint>
@@ -21,12 +22,16 @@ namespace winrt::TelaViva::implementation
 
         // Implementation-only: not part of the IDL, reached through get_self.
         void SetHost(telaviva::host::ISettingsHost* host);
+        // Implementation-only: the "Open the Sensors page" link calls it to show the Sensors page.
+        void SetOnOpenSensors(std::function<void()> callback);
         // Rebuilds the rows from Str() and keeps the current selections.
         void RefreshStrings();
 
     private:
         // Loads the rows once, when the host is set and the page is shown.
         void tryLoad();
+        // The child rows under the presence switch: the presence source and, for a sensor source, the sensor and the absence wait.
+        std::vector<winrt::Microsoft::UI::Xaml::FrameworkElement> buildPresenceChildRows(const telaviva::Snapshot& snapshot);
         // Applies one change to a fresh draft of the current settings and submits the full payload.
         void edit(const std::function<void(telaviva::SettingsDraft&)>& change);
         // Starts the one-second poll that keeps the monitor rows and the monitored display current.
@@ -61,6 +66,12 @@ namespace winrt::TelaViva::implementation
         std::string monitoredPickerSignature_;
         // Display whose presence threshold the box shows; empty for the global value.
         std::string thresholdTarget_;
+        // Whether the camera drives presence. The camera-only options are disabled when it does not. Set when the rows are built.
+        bool cameraPresence_ = true;
+        // Presence source and boolean sensors the rows were built for. A change rebuilds the page.
+        std::string presenceSignature_;
+        // Runs the "Open the Sensors page" link, which shows the Sensors page.
+        std::function<void()> onOpenSensors_;
 
         // The presence switch is the first control of the page, which takes programmatic focus when the page is shown.
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch presenceSwitch_{ nullptr };

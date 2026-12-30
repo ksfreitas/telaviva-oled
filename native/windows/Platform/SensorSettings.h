@@ -3,6 +3,7 @@
 // list read back in the snapshot, the output of the MQTT step, and the pure editing rules the
 // Settings UI applies before it saves. The limits mirror specs/mqtt-sensor-sources/contracts.md
 // and crates/telaviva-core/src/sensors/settings.rs. Parsing lives in JsonCodec.cpp.
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -183,5 +184,71 @@ std::optional<std::string> normalizeSensorName(std::string_view name);
 bool isValidMqttHost(std::string_view host);
 bool isValidMqttPort(int port);
 bool isValidMqttUsername(std::string_view username);
+
+// Sensor checks for the Add sensor dialog, as the core applies them. A topic is 1 to 256 bytes with no "#", "+" or
+// NUL. An availability topic is empty or a valid topic. A field is empty (the whole message) or a JSON Pointer that
+// starts with "/", up to 256 bytes. A boolean pair is two texts of 1 to 64 characters that differ ignoring ASCII case.
+bool isValidSensorTopic(std::string_view topic);
+bool isValidSensorField(std::string_view field);
+bool isValidBooleanPair(std::string_view present, std::string_view absent);
+
+// Limits of the automatic brightness curves, as the core accepts them: points per curve, curves per monitor, and the
+// brightness range of a point. The Settings UI applies them before it saves.
+inline constexpr std::size_t kMaxCurvePoints = 32;
+inline constexpr std::size_t kMaxCurvesPerMonitor = 16;
+inline constexpr double kMinCurveBrightness = 1.0;
+inline constexpr double kMaxCurveBrightness = 100.0;
+
+// The Automatic brightness source the Settings page offers. The three choices map to two switches (contracts.md):
+// ambient_follow_enabled (the Laptop screen) and sensors.brightness_enabled (the sensor).
+enum class BrightnessSource { Off, LaptopScreen, Sensor };
+
+// The source the two switches describe. The sensor switch wins; without it, the Laptop following switch decides.
+BrightnessSource brightnessSourceFor(bool ambientFollowEnabled, bool sensorBrightnessEnabled);
+
+// The switch values of a chosen source. Sensor keeps the Laptop following switch as it is, so switching back to the
+// Laptop screen needs no new calibration.
+struct BrightnessSwitches {
+    bool ambientFollowEnabled = false;
+    bool sensorBrightnessEnabled = false;
+};
+
+BrightnessSwitches brightnessSwitchesFor(BrightnessSource source, bool ambientFollowEnabled);
+
+// The Laptop screen choice is offered when a Laptop screen is available, or when it is the current choice.
+bool laptopScreenOffered(bool laptopAvailable, BrightnessSource current);
+
+// A presence source uses the camera for camera and camera_and_sensor, and the sensor for sensor and camera_and_sensor.
+bool presenceUsesCamera(PresenceSource source);
+bool presenceUsesSensor(PresenceSource source);
+
+// Sets the presence source. When the sensor takes part and the chosen boolean sensor is missing or gone, the only
+// boolean sensor is chosen. With no boolean sensor, or with several, none is chosen for the user.
+void choosePresenceSource(SensorSettings& settings, PresenceSource source);
+
+// Chooses the numeric sensor of one monitor, or none. An unknown or boolean id changes nothing. The monitor keeps its
+// curves, because each sensor keeps its own points. A monitor left with neither a sensor nor curves is dropped.
+void setMonitorSensor(SensorSettings& settings, const std::string& monitorId, const std::optional<std::string>& sensorId);
+
+// The points of one monitor's curve for one numeric sensor, sorted by value. Empty when there are none.
+std::vector<SensorCurvePoint> sensorCurveFor(const SensorSettings& settings, const std::string& monitorId,
+                                             const std::string& sensorId);
+
+// Adds a point to one sensor's curve of a monitor, sorted by value. A point with the same value gets the new brightness.
+// Returns false, and changes nothing, when the sensor is not a numeric item, the value is not finite, the brightness is
+// outside 1 to 100, the curve already holds 32 points, or the monitor would hold more than 16 curves.
+bool addSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double value,
+                         double brightness);
+
+// Whether addSensorCurvePoint would accept the same point. Changes nothing.
+bool canAddSensorCurvePoint(const SensorSettings& settings, const std::string& monitorId, const std::string& sensorId,
+                            double value, double brightness);
+
+// Removes the point with this value from one sensor's curve. An emptied curve is dropped, and so is a monitor entry left
+// with neither a sensor nor curves. Returns false when there is no such point.
+bool removeSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double value);
+
+// The sensors of one kind, in list order.
+std::vector<SensorItem> sensorsOfKind(const SensorSettings& settings, SensorKind kind);
 
 }  // namespace telaviva

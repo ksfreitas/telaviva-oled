@@ -9,6 +9,8 @@
 #include "Platform/MonitoredDisplayRules.h"
 #include "Platform/ProtectionRules.h"
 #include "Platform/SettingsLayoutRules.h"
+#include "Platform/SensorSettings.h"
+#include "Platform/SensorStatusText.h"
 #include "Platform/SettingsModel.h"
 
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -19,6 +21,7 @@
 #include <winrt/Windows.System.UserProfile.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -43,6 +46,9 @@ using telaviva::host::kLocales;
 using telaviva::host::loc;
 using telaviva::host::makeSwitch;
 using telaviva::host::utf8;
+
+// Largest absence wait the core accepts, in whole seconds.
+constexpr double kAbsenceWaitMax = 600.0;
 
 // Mirrors the core limits in crates/telaviva-core/src/settings.rs validate().
 constexpr double kPresenceIntervalMin = 5.0;
@@ -196,6 +202,38 @@ void setThresholdCaption(const winrt::Microsoft::UI::Xaml::FrameworkElement& cap
     caption.Visibility(xaml::Visibility::Visible);
 }
 
+// The presence source choices, in the order of the picker.
+std::array<telaviva::PresenceSource, 3> presenceSourceChoices()
+{
+    return { telaviva::PresenceSource::Camera, telaviva::PresenceSource::Sensor, telaviva::PresenceSource::CameraAndSensor };
+}
+
+winrt::hstring presenceSourceLabel(telaviva::PresenceSource source)
+{
+    switch (source) {
+    case telaviva::PresenceSource::Camera:
+        return loc("presenceSource.camera");
+    case telaviva::PresenceSource::Sensor:
+        return loc("presenceSource.sensor");
+    case telaviva::PresenceSource::CameraAndSensor:
+        break;
+    }
+    return loc("presenceSource.both");
+}
+
+// Identity of the presence source, the presence sensor and the boolean sensors it can use. A change rebuilds the page.
+std::string presenceSignature(const telaviva::Snapshot& snapshot)
+{
+    const telaviva::SensorSettings& sensors = snapshot.settings.sensors;
+    std::string signature = std::to_string(static_cast<int>(sensors.presenceSource)) + '\n';
+    signature += sensors.presenceSensorId ? *sensors.presenceSensorId : std::string{ "-" };
+    signature.push_back('\n');
+    for (const auto& item : telaviva::sensorsOfKind(sensors, telaviva::SensorKind::Boolean)) {
+        signature += item.id + '\n' + item.name + '\n';
+    }
+    return signature;
+}
+
 // Keep-awake state: active is positive; blocked by policy or unavailable warns; off, waiting and paused are neutral.
 telaviva::host::StatusKind keepAwakeKind(const std::string& state)
 {
@@ -206,6 +244,14 @@ telaviva::host::StatusKind keepAwakeKind(const std::string& state)
         return telaviva::host::StatusKind::Warning;
     }
     return telaviva::host::StatusKind::Neutral;
+}
+
+// The keep-awake wait text, named for the presence source the settings choose: a sensor source does not wait for a face.
+std::string keepAwakeWaitKey(telaviva::host::ISettingsHost* host)
+{
+    const telaviva::PresenceSource source =
+        host != nullptr ? host->currentSettings().sensors.presenceSource : telaviva::PresenceSource::Camera;
+    return telaviva::keepAwakeAwaitingKey(source);
 }
 
 }  // namespace
@@ -235,6 +281,11 @@ namespace winrt::TelaViva::implementation
         RefreshStrings();
     }
 
+    void ProtectionPage::SetOnOpenSensors(std::function<void()> callback)
+    {
+        onOpenSensors_ = std::move(callback);
+    }
+
     void ProtectionPage::SetHost(telaviva::host::ISettingsHost* host)
     {
         host_ = host;
@@ -262,6 +313,9 @@ namespace winrt::TelaViva::implementation
         const telaviva::SettingsSnapshot& settings = snapshot.settings;
         builtRevision_ = snapshot.revision;
         monitorSignature_.clear();
+        // The source decides which camera-only options are usable, and the presence rows are rebuilt when it changes.
+        presenceSignature_ = presenceSignature(snapshot);
+        cameraPresence_ = telaviva::presenceUsesCamera(snapshot.settings.sensors.presenceSource);
         // The return interval's number format follows the stored language, as the General page's picker does.
         localeIndex_ = indexOfLocale(settings.locale);
 
@@ -269,13 +323,16 @@ namespace winrt::TelaViva::implementation
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("protection.title"), true));
 
         const bool presenceOn = settings.presence_protection_enabled;
-        const winrt::hstring presenceHeader = loc("presence");
+        // The Camera source keeps the face and camera wording. Any other source (Sensor, or both) uses the any-source texts.
+        const bool anySourceTexts = settings.sensors.presenceSource != telaviva::PresenceSource::Camera;
+        const winrt::hstring presenceHeader = anySourceTexts ? loc("presenceAnySource") : loc("presence");
+        const winrt::hstring presenceHelp = anySourceTexts ? loc("presenceHelpAnySource") : loc("presenceHelp");
         xc::ToggleSwitch presenceSwitch = makeSwitch(presenceOn, presenceHeader);
         presenceSwitch_ = presenceSwitch;
         presenceSwitch.Toggled([this](auto const& sender, auto const&) {
             const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
             if (thresholdBox_) {
-                thresholdBox_.IsEnabled(enabled);
+                thresholdBox_.IsEnabled(enabled && cameraPresence_);
             }
             // The absence switch needs presence protection; its action and wait also need the absence switch on.
             const bool absenceOn = lockSwitch_ && lockSwitch_.IsOn();
@@ -291,7 +348,9 @@ namespace winrt::TelaViva::implementation
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.presenceProtectionEnabled = enabled; });
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"face", presenceHeader, loc("presenceHelp"), presenceSwitch));
+        // The presence source and, for a sensor source, the sensor and the absence wait hang under the presence switch.
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(
+            telaviva::host::MakeSettingRow(L"face", presenceHeader, presenceHelp, presenceSwitch), buildPresenceChildRows(snapshot)));
 
         const winrt::hstring saverHeader = loc("saver");
         xc::ToggleSwitch saverSwitch = makeSwitch(settings.screensaver_protection_enabled, saverHeader);
@@ -303,6 +362,10 @@ namespace winrt::TelaViva::implementation
 
         // Presence check: the threshold, the monitored display, and the camera timing.
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("presenceCheck.title")));
+        // The options below use the camera only, so with the sensor as the source the section says so.
+        if (!cameraPresence_) {
+            RowsPanel().Children().Append(telaviva::host::MakeCaption(loc("presenceSensor.cameraOnly")));
+        }
 
         // Brightness at or below which the camera stays off. Editable only while presence protection is on.
         // It edits the monitored display's own value, or the global value when no display resolves.
@@ -311,7 +374,7 @@ namespace winrt::TelaViva::implementation
             presenceThresholdFor(settings, thresholdTarget_), 1.0, L"%");
         thresholdBox_ = threshold.box;
         thresholdBox_.LargeChange(10.0);
-        thresholdBox_.IsEnabled(presenceOn);
+        thresholdBox_.IsEnabled(presenceOn && cameraPresence_);
         xaml::Automation::AutomationProperties::SetName(thresholdBox_, loc("presenceMinBrightness"));
         thresholdBox_.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
             // suppress_ keeps the programmatic refresh for another display from being saved.
@@ -341,6 +404,7 @@ namespace winrt::TelaViva::implementation
         // Monitored display: the display whose brightness decides when the camera runs. Directly below the threshold.
         monitoredBox_ = xc::ComboBox{};
         xaml::Automation::AutomationProperties::SetName(monitoredBox_, loc("monitoredDisplay"));
+        monitoredBox_.IsEnabled(cameraPresence_);
         monitoredBox_.SelectionChanged([this](auto const& sender, auto const&) {
             if (suppress_ || !host_) {
                 return;
@@ -357,6 +421,7 @@ namespace winrt::TelaViva::implementation
 
         const winrt::hstring batteryHeader = loc("battery");
         xc::ToggleSwitch batterySwitch = makeSwitch(settings.suspend_presence_on_battery, batteryHeader);
+        batterySwitch.IsEnabled(cameraPresence_);
         batterySwitch.Toggled([this](auto const& sender, auto const&) {
             const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
             edit([enabled](telaviva::SettingsDraft& draft) { draft.suspendPresenceOnBattery = enabled; });
@@ -367,6 +432,7 @@ namespace winrt::TelaViva::implementation
             settings.presence_sampling_interval_s, 1.0, L"s");
         checkInterval.box.LargeChange(10.0);
         xaml::Automation::AutomationProperties::SetName(checkInterval.box, loc("check"));
+        checkInterval.box.IsEnabled(cameraPresence_);
         checkInterval.box.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
             const double value = args.NewValue();
             if (std::isnan(value)) {
@@ -383,6 +449,7 @@ namespace winrt::TelaViva::implementation
             returnInterval.box.NumberFormatter(formatter);
         }
         xaml::Automation::AutomationProperties::SetName(returnInterval.box, loc("return"));
+        returnInterval.box.IsEnabled(cameraPresence_);
         returnInterval.box.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
             const double value = args.NewValue();
             if (std::isnan(value)) {
@@ -397,21 +464,22 @@ namespace winrt::TelaViva::implementation
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("keepAwake.title")));
         const bool keepAwakeOn = settings.keep_awake_with_presence;
         keepAwakeStatus_ = telaviva::host::MakeStatusLine(telaviva::host::StatusKind::Neutral, winrt::hstring{}, true);
-        const winrt::hstring keepAwakeHeader = loc("keepAwake.toggle");
+        // Also the switch's accessibility name, since makeSwitch uses the header for it.
+        const winrt::hstring keepAwakeHeader = anySourceTexts ? loc("keepAwake.toggleAnySource") : loc("keepAwake.toggle");
         xc::ToggleSwitch keepAwakeSwitch = makeSwitch(keepAwakeOn, keepAwakeHeader);
         keepAwakeSwitch.Toggled([this](auto const& sender, auto const&) {
             const bool enabled = sender.as<xc::ToggleSwitch>().IsOn();
             edit([enabled](telaviva::SettingsDraft& draft) { draft.keepAwakeWithPresence = enabled; });
             // Shown at once, without waiting for the host; the timer takes over from the host state while on.
             if (keepAwakeStatus_) {
-                const std::string_view key = enabled ? std::string_view{ "keepAwake.status.awaiting" }
-                                                     : std::string_view{ "keepAwake.status.disabled" };
+                const std::string key = enabled ? keepAwakeWaitKey(host_) : std::string("keepAwake.status.disabled");
                 // Waiting and off are both neutral.
                 telaviva::host::UpdateStatusLine(keepAwakeStatus_, telaviva::host::StatusKind::Neutral, loc(key));
             }
             setKeepAwakeTimerRunning(enabled);
         });
-        const auto keepAwakeRow = telaviva::host::MakeSettingRow(L"coffee", keepAwakeHeader, loc("keepAwake.help"), keepAwakeSwitch, keepAwakeStatus_);
+        const winrt::hstring keepAwakeHelp = anySourceTexts ? loc("keepAwake.helpAnySource") : loc("keepAwake.help");
+        const auto keepAwakeRow = telaviva::host::MakeSettingRow(L"coffee", keepAwakeHeader, keepAwakeHelp, keepAwakeSwitch, keepAwakeStatus_);
         const auto keepAwakeMonitoring = telaviva::host::MakeChildRow(loc("keepAwake.monitoringTitle"), loc("keepAwake.monitoring"), nullptr);
         RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(keepAwakeRow, { keepAwakeMonitoring }));
         // updateKeepAwakeStatus sets its kind and text from the host state.
@@ -440,7 +508,8 @@ namespace winrt::TelaViva::implementation
             }
             edit([enabled](telaviva::SettingsDraft& draft) { draft.lockOnAbsence = enabled; });
         });
-        const auto lockRow = telaviva::host::MakeSettingRow(L"lock", lockHeader, loc("absence.help"), lockSwitch);
+        const winrt::hstring absenceHelp = anySourceTexts ? loc("absence.helpAnySource") : loc("absence.help");
+        const auto lockRow = telaviva::host::MakeSettingRow(L"lock", lockHeader, absenceHelp, lockSwitch);
 
         // The action is lock (index 0) or screensaver (index 1), in the order of the items added below.
         const winrt::hstring absenceActionHeader = loc("absence.action");
@@ -497,6 +566,107 @@ namespace winrt::TelaViva::implementation
         buildMonitorRows(snapshot);
     }
 
+    std::vector<xaml::FrameworkElement> ProtectionPage::buildPresenceChildRows(const telaviva::Snapshot& snapshot)
+    {
+        const telaviva::SensorSettings& sensors = snapshot.settings.sensors;
+        std::vector<xaml::FrameworkElement> rows;
+
+        // The presence source. The handler is attached after the selection is set, so building the rows writes nothing.
+        const auto choices = presenceSourceChoices();
+        xc::ComboBox sourceBox;
+        for (const telaviva::PresenceSource choice : choices) {
+            sourceBox.Items().Append(winrt::box_value(presenceSourceLabel(choice)));
+        }
+        const auto selected = std::find(choices.begin(), choices.end(), sensors.presenceSource);
+        sourceBox.SelectedIndex(static_cast<int>(selected - choices.begin()));
+        xaml::Automation::AutomationProperties::SetName(sourceBox, loc("presenceSource.title"));
+        sourceBox.SelectionChanged([this](auto const& sender, auto const&) {
+            if (!host_) {
+                return;
+            }
+            const int index = sender.as<xc::ComboBox>().SelectedIndex();
+            const auto options = presenceSourceChoices();
+            if (index < 0 || index >= static_cast<int>(options.size())) {
+                return;
+            }
+            telaviva::SensorSettings next = host_->latestSnapshot().settings.sensors;
+            const telaviva::PresenceSource chosen = options[static_cast<std::size_t>(index)];
+            if (chosen == next.presenceSource) {
+                return;
+            }
+            // Keeps the chosen sensor, or picks the only boolean sensor when the source needs one; the page rebuilds on the next snapshot.
+            telaviva::choosePresenceSource(next, chosen);
+            host_->submit(telaviva::buildSensorsPayload(next));
+        });
+        rows.push_back(telaviva::host::MakeChildRow(loc("presenceSource.title"), loc("presenceSource.help"), sourceBox));
+
+        if (!telaviva::presenceUsesSensor(sensors.presenceSource)) {
+            return rows;
+        }
+
+        // The presence sensor: None, or one of the boolean sensors by name. Without a boolean sensor, a link opens the Sensors page.
+        const std::vector<telaviva::SensorItem> booleans = telaviva::sensorsOfKind(sensors, telaviva::SensorKind::Boolean);
+        if (booleans.empty()) {
+            xc::HyperlinkButton link;
+            link.Content(winrt::box_value(loc("sensors.openPage")));
+            link.Click([this](auto const&, auto const&) {
+                if (onOpenSensors_) {
+                    onOpenSensors_();
+                }
+            });
+            rows.push_back(telaviva::host::MakeChildRow(loc("presenceSensor.title"), loc("presenceSensor.noSensor"), link));
+        } else {
+            xc::ComboBox picker;
+            picker.Items().Append(winrt::box_value(loc("sensors.none")));
+            int chosenIndex = 0;
+            for (std::size_t i = 0; i < booleans.size(); ++i) {
+                picker.Items().Append(winrt::box_value(utf8(booleans[i].name)));
+                if (sensors.presenceSensorId && *sensors.presenceSensorId == booleans[i].id) {
+                    chosenIndex = static_cast<int>(i) + 1;
+                }
+            }
+            picker.SelectedIndex(chosenIndex);
+            xaml::Automation::AutomationProperties::SetName(picker, loc("presenceSensor.title"));
+            picker.SelectionChanged([this, booleans](auto const& sender, auto const&) {
+                if (!host_) {
+                    return;
+                }
+                const int index = sender.as<xc::ComboBox>().SelectedIndex();
+                if (index < 0 || index > static_cast<int>(booleans.size())) {
+                    return;
+                }
+                telaviva::SensorSettings next = host_->latestSnapshot().settings.sensors;
+                if (index == 0) {
+                    next.presenceSensorId = std::nullopt;
+                } else {
+                    next.presenceSensorId = booleans[static_cast<std::size_t>(index) - 1].id;
+                }
+                host_->submit(telaviva::buildSensorsPayload(next));
+            });
+            rows.push_back(telaviva::host::MakeChildRow(loc("presenceSensor.title"), loc("presenceSensor.help"), picker));
+        }
+
+        // The absence wait: whole seconds the sensor must report absence before the absence action runs.
+        auto wait = telaviva::host::MakeNumberBox(0.0, kAbsenceWaitMax, static_cast<double>(sensors.absenceWaitS), 1.0, L"s");
+        wait.box.LargeChange(10.0);
+        xaml::Automation::AutomationProperties::SetName(wait.box, loc("presenceSensor.wait"));
+        wait.box.ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const& args) {
+            const double value = args.NewValue();
+            if (std::isnan(value) || !host_) {
+                return;
+            }
+            const auto seconds = static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0, kAbsenceWaitMax)));
+            telaviva::SensorSettings next = host_->latestSnapshot().settings.sensors;
+            if (next.absenceWaitS == seconds) {
+                return;
+            }
+            next.absenceWaitS = seconds;
+            host_->submit(telaviva::buildSensorsPayload(next));
+        });
+        rows.push_back(telaviva::host::MakeChildRow(loc("presenceSensor.wait"), loc("presenceSensor.waitHelp"), wait.element));
+        return rows;
+    }
+
     void ProtectionPage::edit(const std::function<void(telaviva::SettingsDraft&)>& change)
     {
         telaviva::host::editSettings(host_, change);
@@ -520,6 +690,11 @@ namespace winrt::TelaViva::implementation
         const telaviva::Snapshot snapshot = host_->latestSnapshot();
         if (builtRevision_ == 0 && snapshot.revision != 0) {
             // Built before the first snapshot arrived, so the controls hold placeholder values.
+            RefreshStrings();
+            return;
+        }
+        // The presence rows depend on the source and on the boolean sensors, so a change of either rebuilds the page.
+        if (presenceSignature(snapshot) != presenceSignature_) {
             RefreshStrings();
             return;
         }
@@ -682,7 +857,8 @@ namespace winrt::TelaViva::implementation
         }
         // Off always reads as the disabled text; on shows the host's state, or the disabled text with no host.
         const std::string state = (on && host_ != nullptr) ? host_->keepAwakeStatus() : std::string("disabled");
-        telaviva::host::UpdateStatusLine(keepAwakeStatus_, keepAwakeKind(state), loc("keepAwake.status." + state));
+        const std::string key = state == "awaiting" ? keepAwakeWaitKey(host_) : "keepAwake.status." + state;
+        telaviva::host::UpdateStatusLine(keepAwakeStatus_, keepAwakeKind(state), loc(key));
     }
 
     void ProtectionPage::setKeepAwakeTimerRunning(bool running)

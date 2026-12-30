@@ -81,6 +81,11 @@ struct MonitorPopup: View {
                     .font(.system(size: 13, weight: .semibold))
                 StatusLabel(kind: cameraStatusKind, text: cameraStatus)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                // With the camera and a sensor, the sensor's problem shows under the camera line.
+                if let problem = AppText.presenceProblem(core.snapshot, locale: core.snapshot.settings?.locale) {
+                    Text(problem)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             Button { core.refresh(); refreshDisplays() } label: {
@@ -106,8 +111,12 @@ struct MonitorPopup: View {
         }
     }
 
+    /// The header line: the camera state, or, with a sensor source, the presence text that replaces it.
     private var cameraStatus: String {
-        "\(AppText.string("camera", locale: core.snapshot.settings?.locale)): \(AppText.cameraStatus(core.snapshot, locale: core.snapshot.settings?.locale))"
+        if core.snapshot.presence.source == .sensor {
+            return AppText.presenceStatus(core.snapshot, locale: core.snapshot.settings?.locale)
+        }
+        return "\(AppText.string("camera", locale: core.snapshot.settings?.locale)): \(AppText.cameraStatus(core.snapshot, locale: core.snapshot.settings?.locale))"
     }
 
     /// The status dot's kind. The rule lives in `AppText.cameraStatusKind`, shared with tests.
@@ -117,6 +126,8 @@ struct MonitorPopup: View {
 
     /// The camera states the user can act on; the notice shows only for these.
     private var cameraProblemStatus: String? {
+        // A sensor source has no camera notice: its problems show in the header.
+        guard core.snapshot.presence.source != .sensor else { return nil }
         guard let status = core.snapshot.camera?.display_status ?? core.snapshot.camera?.status else { return nil }
         return ["permission", "busy", "unavailable", "error"].contains(status) ? status : nil
     }
@@ -189,20 +200,22 @@ private struct MonitorControls: View {
         .popupCardSurface()
     }
 
-    /// Followed monitors are driven by the ambient sensor, so the card hides the manual brightness control.
+    /// Followed monitors are driven by the MacBook screen, so the card hides the manual brightness control. A monitor that a
+    /// sensor drives keeps its control.
     private var isFollowed: Bool {
-        core.snapshot.ambient?.active == true && monitor.follow == "eligible"
+        monitor.followActive == "laptop"
     }
 
-    /// The line under the name: the follow notice while the monitor follows the built-in screen, otherwise its card status.
+    /// The line under the name: how the MacBook screen or a sensor sets the brightness, or else the card's status.
     private var statusCaption: String? {
         let locale = core.snapshot.settings?.locale
-        if isFollowed { return AppText.string("popup.followsBuiltIn", locale: locale) }
-        guard let key = MonitorCardStatus.key(identityStatus: monitor.identity_status, displayState: monitor.display_state,
+        let statusKey = MonitorCardStatus.key(identityStatus: monitor.identity_status, displayState: monitor.display_state,
                                               brightnessSupported: monitor.brightness?.supported ?? false,
                                               brightnessStatus: monitor.brightness?.status,
                                               volumeSupported: monitor.volume?.supported ?? false,
-                                              volumeStatus: monitor.volume?.status) else { return nil }
+                                              volumeStatus: monitor.volume?.status)
+        guard let key = MonitorCardStatus.subtitleKey(followActive: monitor.followActive, sensorFollow: monitor.sensorFollow,
+                                                      statusKey: statusKey) else { return nil }
         return AppText.string(key, locale: locale)
     }
 

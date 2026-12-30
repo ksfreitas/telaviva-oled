@@ -40,21 +40,49 @@ enum SensorPasswordStore {
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    /// Reads the entry of this address without blocking the caller. `completion` runs on the main queue with the
-    /// password, or nil when there is no entry, the Keychain refuses or fails, or the stored value is not valid text
-    /// of at most 512 bytes.
-    static func load(host: String, port: Int, completion: @escaping (String?) -> Void) {
+    /// Reads the entry of this address without blocking the caller. `completion` runs on the main queue with what the
+    /// Keychain holds: no entry, the password, or an entry that cannot be read (the Keychain refuses or fails, or the
+    /// stored value is not valid text of at most 512 bytes).
+    static func read(host: String, port: Int, completion: @escaping (SensorPasswordRead) -> Void) {
         var request = query(host: host, port: port)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         DispatchQueue.global(qos: .userInitiated).async {
             var item: CFTypeRef?
             let status = SecItemCopyMatching(request as CFDictionary, &item)
-            var password: String?
-            if status == errSecSuccess, let data = item as? Data, data.count <= SensorPasswordStore.maximumBytes {
-                password = String(data: data, encoding: .utf8)
+            let result: SensorPasswordRead
+            if status == errSecItemNotFound {
+                result = .absent
+            } else if status == errSecSuccess, let data = item as? Data,
+                      data.count <= SensorPasswordStore.maximumBytes,
+                      let password = String(data: data, encoding: .utf8) {
+                result = .password(password)
+            } else {
+                result = .unreadable
             }
-            DispatchQueue.main.async { completion(password) }
+            DispatchQueue.main.async { completion(result) }
         }
     }
+
+    /// Reads the entry of this address without blocking the caller. `completion` runs on the main queue with the
+    /// password, or nil when there is no entry or it cannot be read. See `read` for the difference.
+    static func load(host: String, port: Int, completion: @escaping (String?) -> Void) {
+        read(host: host, port: port) { result in
+            if case .password(let password) = result {
+                completion(password)
+            } else {
+                completion(nil)
+            }
+        }
+    }
+}
+
+/// What the Keychain holds for one server address.
+enum SensorPasswordRead: Equatable {
+    /// No entry for the address.
+    case absent
+    /// The stored password.
+    case password(String)
+    /// An entry exists but cannot be read, so the user has to enter the password again.
+    case unreadable
 }

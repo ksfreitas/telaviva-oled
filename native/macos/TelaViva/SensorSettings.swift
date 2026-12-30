@@ -277,6 +277,68 @@ struct SensorsSnapshot: Decodable, Equatable {
     }
 }
 
+// MARK: - Presence (`presence` key)
+
+/// The `presence` object of a snapshot: which source decides presence, and what it says now. A snapshot without it reads as
+/// `CorePresence.camera`, the camera with nothing known.
+struct CorePresence: Equatable {
+    var source: SensorPresenceSource
+    /// present, absent, waiting (absence not confirmed yet), unknown or off.
+    var state: String
+    /// camera, sensor or both; nil when the core sends null.
+    var by: String?
+    /// nil, or no_sensor, server_disconnected, sensor_offline, sensor_waiting or sensor_invalid.
+    var problem: String?
+
+    static let camera = CorePresence(source: .camera, state: "unknown", by: nil, problem: nil)
+}
+
+extension CorePresence: Decodable {
+    enum CodingKeys: String, CodingKey { case source, state, by, problem }
+
+    /// Every key is optional on decode and takes its default when absent. An unknown source reads as the camera, as the
+    /// sensor settings read it.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let source = try container.decodeIfPresent(String.self, forKey: .source) ?? ""
+        self.source = SensorPresenceSource(rawValue: source) ?? .camera
+        state = try container.decodeIfPresent(String.self, forKey: .state) ?? "unknown"
+        by = try container.decodeIfPresent(String.self, forKey: .by)
+        problem = try container.decodeIfPresent(String.self, forKey: .problem)
+    }
+}
+
+extension CorePresence {
+    /// Whether the sensor counts someone as present now: a present state, or a waiting one that has not confirmed absence yet.
+    var detected: Bool { state == "present" || state == "waiting" }
+
+    /// The localization key of the presence text. An unknown state reads as the named problem when there is one.
+    var stateKey: String {
+        switch state {
+        case "present": return "flyout.presence.detected"
+        case "absent": return "flyout.presence.absent"
+        case "waiting": return "flyout.presence.waiting"
+        case "off": return "flyout.presence.off"
+        default: return problemKey ?? "flyout.presence.unknown"
+        }
+    }
+
+    /// The localization key of the problem text, or nil when there is no problem or this build does not name it.
+    var problemKey: String? {
+        switch problem ?? "" {
+        case "no_sensor": return "flyout.presence.noSensor"
+        case "server_disconnected": return "flyout.presence.serverDisconnected"
+        case "sensor_offline": return "flyout.presence.sensorOffline"
+        case "sensor_waiting": return "flyout.presence.sensorWaiting"
+        case "sensor_invalid": return "flyout.presence.sensorInvalid"
+        default: return nil
+        }
+    }
+
+    /// Whether the attention dot shows: a named problem other than sensor_waiting, which is only a wait.
+    var needsAttention: Bool { problemKey != nil && problem != "sensor_waiting" }
+}
+
 // MARK: - Browse (topic list)
 
 /// One field of a topic that the browse session saw. `kinds` lists the sensor kinds the text suits, and `pair` is set
@@ -331,6 +393,36 @@ extension SensorSettings {
     /// The name as stored: surrounding whitespace removed.
     static func trimmedName(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A topic as the core accepts it: 1 to 256 UTF-8 bytes, with no "#", "+" or NUL.
+    static func isValidTopic(_ topic: String) -> Bool {
+        let hasWildcard = topic.unicodeScalars.contains(where: { $0 == "#" || $0 == "+" })
+        return !topic.isEmpty && topic.utf8.count <= 256 && !hasWildcard && !topic.utf8.contains(0)
+    }
+
+    /// An availability topic: empty when the sensor has none, otherwise a valid topic.
+    static func isValidAvailabilityTopic(_ topic: String) -> Bool {
+        topic.isEmpty || isValidTopic(topic)
+    }
+
+    /// A field as the core accepts it: empty for the whole message, otherwise a JSON Pointer that starts with "/",
+    /// up to 256 UTF-8 bytes, with no NUL.
+    static func isValidField(_ field: String) -> Bool {
+        if field.isEmpty { return true }
+        return field.utf8.count <= 256 && field.hasPrefix("/") && !field.utf8.contains(0)
+    }
+
+    /// The two texts of a boolean sensor: 1 to 64 characters each, counted in Unicode scalars as the core counts them,
+    /// and not the same text when ASCII letters are folded to lower case.
+    static func isValidBooleanPair(_ present: String, _ absent: String) -> Bool {
+        guard (1...64).contains(present.unicodeScalars.count), (1...64).contains(absent.unicodeScalars.count) else {
+            return false
+        }
+        let left = Array(present.utf8)
+        let right = Array(absent.utf8)
+        guard left.count == right.count else { return true }
+        return !zip(left, right).allSatisfy { pair in foldedASCII(pair.0) == foldedASCII(pair.1) }
     }
 
     /// A new sensor id: "s-" and 8 random lowercase hex digits.
@@ -396,10 +488,222 @@ extension SensorSettings {
         let presence = presenceSource != .camera && presenceSensorID == sensorID
         return SensorUsage(monitorIDs: monitorIDs, presence: presence)
     }
+
+    /// The limits of a curve point's brightness and of the curves, as the core accepts them.
+    static let minBrightness = 1
+    static let maxBrightness = 100
+    static let maxPointsPerCurve = 32
+    static let maxCurvesPerMonitor = 16
+
+    /// Whether the id names a numeric sensor of the list.
+    func isNumericSensor(_ sensorID: String) -> Bool {
+        items.contains { $0.id == sensorID && $0.kind == .numeric }
+    }
+
+    /// The sensors of one kind, in list order.
+    func sensorsOfKind(_ kind: SensorKind) -> [SensorItem] {
+        items.filter { $0.kind == kind }
+    }
+
+    /// Sets the presence source. When the sensor takes part and the chosen yes-or-no sensor is missing or is no longer one,
+    /// the only yes-or-no sensor is chosen. With none, or with several, none is chosen for the user.
+    mutating func choosePresenceSource(_ source: SensorPresenceSource) {
+        presenceSource = source
+        guard source.usesSensor else { return }
+        let booleans = sensorsOfKind(.boolean)
+        if let chosen = presenceSensorID, booleans.contains(where: { $0.id == chosen }) {
+            return
+        }
+        presenceSensorID = booleans.count == 1 ? booleans[0].id : nil
+    }
+
+    /// Chooses the numeric sensor of one monitor, or none. An unknown or yes-or-no id changes nothing. The monitor keeps
+    /// its curves, because each sensor keeps its own points. A monitor left with neither a sensor nor curves is dropped.
+    mutating func setMonitorSensor(monitorID: String, sensorID: String?) {
+        if let sensorID, !isNumericSensor(sensorID) {
+            return
+        }
+        guard var monitor = monitors[monitorID] else {
+            if let sensorID {
+                monitors[monitorID] = SensorMonitor(sensorID: sensorID, curves: [:])
+            }
+            return
+        }
+        monitor.sensorID = sensorID
+        if monitor.sensorID == nil && monitor.curves.isEmpty {
+            monitors[monitorID] = nil
+        } else {
+            monitors[monitorID] = monitor
+        }
+    }
+
+    /// The points of one monitor's curve for one numeric sensor, sorted by value. Empty when there are none.
+    func curve(monitorID: String, sensorID: String) -> [SensorCurvePoint] {
+        (monitors[monitorID]?.curves[sensorID] ?? []).sorted { $0.value < $1.value }
+    }
+
+    /// Adds a point to one numeric sensor's curve of a monitor, sorted by value. A value already on the curve takes the new
+    /// brightness. Returns false, and changes nothing, when the sensor is not a numeric item, the value is not finite, the
+    /// brightness is outside 1 to 100, the curve already holds 32 points, or the monitor would hold more than 16 curves.
+    @discardableResult
+    mutating func addCurvePoint(monitorID: String, sensorID: String, value: Double, brightness: Int) -> Bool {
+        guard isNumericSensor(sensorID), value.isFinite,
+              (SensorSettings.minBrightness...SensorSettings.maxBrightness).contains(brightness) else {
+            return false
+        }
+        if let existing = monitors[monitorID]?.curves[sensorID] {
+            let replaces = existing.contains { $0.value == value }
+            guard replaces || existing.count < SensorSettings.maxPointsPerCurve else { return false }
+        } else {
+            guard (monitors[monitorID]?.curves.count ?? 0) < SensorSettings.maxCurvesPerMonitor else { return false }
+        }
+        var monitor = monitors[monitorID] ?? SensorMonitor(sensorID: nil, curves: [:])
+        var points = monitor.curves[sensorID] ?? []
+        if let index = points.firstIndex(where: { $0.value == value }) {
+            points[index].brightness = brightness
+        } else {
+            let position = points.firstIndex { $0.value > value } ?? points.count
+            points.insert(SensorCurvePoint(value: value, brightness: brightness), at: position)
+        }
+        monitor.curves[sensorID] = points
+        monitors[monitorID] = monitor
+        return true
+    }
+
+    /// Whether addCurvePoint would accept the same point. Changes nothing.
+    func canAddCurvePoint(monitorID: String, sensorID: String, value: Double, brightness: Int) -> Bool {
+        var copy = self
+        return copy.addCurvePoint(monitorID: monitorID, sensorID: sensorID, value: value, brightness: brightness)
+    }
+
+    /// Removes the point with this value from one numeric sensor's curve. An emptied curve is dropped, and so is a monitor
+    /// entry left with neither a sensor nor curves. Returns false when there is no such point.
+    @discardableResult
+    mutating func removeCurvePoint(monitorID: String, sensorID: String, value: Double) -> Bool {
+        guard var monitor = monitors[monitorID], var points = monitor.curves[sensorID],
+              let index = points.firstIndex(where: { $0.value == value }) else {
+            return false
+        }
+        points.remove(at: index)
+        if points.isEmpty {
+            monitor.curves[sensorID] = nil
+        } else {
+            monitor.curves[sensorID] = points
+        }
+        if monitor.sensorID == nil && monitor.curves.isEmpty {
+            monitors[monitorID] = nil
+        } else {
+            monitors[monitorID] = monitor
+        }
+        return true
+    }
+
+    /// A sensor number as text: three decimals with the trailing zeros and the point removed ("12", "0.5"). A non-finite
+    /// number reads as "", and a negative zero as "0".
+    static func numberText(_ value: Double) -> String {
+        guard value.isFinite else { return "" }
+        var text = String(format: "%.3f", value)
+        while text.hasSuffix("0") && text.contains(".") {
+            text.removeLast()
+        }
+        if text.hasSuffix(".") {
+            text.removeLast()
+        }
+        return text == "-0" ? "0" : text
+    }
+
+    /// A number typed in a field, with a decimal point or a decimal comma. Nil for text that is not a finite number.
+    static func parseNumber(_ text: String) -> Double? {
+        let normalized = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(normalized), value.isFinite else { return nil }
+        return value
+    }
+}
+
+extension SensorsSnapshot {
+    /// The current number of a numeric sensor, or nil when it has no usable number (not ok, or not a number).
+    func numericValue(of sensorID: String) -> Double? {
+        guard let entry = values.first(where: { $0.id == sensorID }), entry.status == "ok",
+              case .number(let number)? = entry.value, number.isFinite else {
+            return nil
+        }
+        return number
+    }
+}
+
+extension SensorPresenceSource {
+    /// Whether the camera takes part in presence: every source but the sensor.
+    var usesCamera: Bool { self != .sensor }
+
+    /// Whether the sensor takes part in presence: every source but the camera.
+    var usesSensor: Bool { self != .camera }
+}
+
+// MARK: - Automatic brightness source
+
+/// The two switch values that a brightness source writes: `ambient_follow_enabled` (the MacBook screen) and
+/// `sensors.brightness_enabled` (a sensor).
+struct BrightnessSwitches: Equatable {
+    var ambientFollow: Bool
+    var sensorBrightness: Bool
+}
+
+/// The source of the external monitors' brightness that the Automatic brightness page offers.
+enum AmbientBrightnessSource: Hashable {
+    case off
+    case macBookScreen
+    case sensor
+
+    /// The source the two switches describe. The sensor switch wins; without it, the MacBook-screen switch decides.
+    static func describing(ambientFollow: Bool, sensorBrightness: Bool) -> AmbientBrightnessSource {
+        if sensorBrightness {
+            return .sensor
+        }
+        return ambientFollow ? .macBookScreen : .off
+    }
+
+    /// The switch values of this source. Sensor keeps the MacBook-screen switch as it is, so going back to the MacBook
+    /// screen needs no new calibration.
+    func switches(ambientFollow: Bool) -> BrightnessSwitches {
+        switch self {
+        case .off:
+            return BrightnessSwitches(ambientFollow: false, sensorBrightness: false)
+        case .macBookScreen:
+            return BrightnessSwitches(ambientFollow: true, sensorBrightness: false)
+        case .sensor:
+            return BrightnessSwitches(ambientFollow: ambientFollow, sensorBrightness: true)
+        }
+    }
+
+    /// The MacBook screen choice is offered when a built-in screen can be followed, or when it is the current choice.
+    static func macBookScreenOffered(available: Bool, current: AmbientBrightnessSource) -> Bool {
+        available || current == .macBookScreen
+    }
+}
+
+/// The status text under a monitor's brightness when a sensor sets it. Nil when there is nothing to say.
+enum SensorBrightnessText {
+    static func statusKey(sensorFollow: String?, followActive: String?) -> String? {
+        switch sensorFollow ?? "" {
+        case "not_configured": return "ambient.sensorStatus.notConfigured"
+        case "following": return "ambient.sensorStatus.following"
+        case "held": return "flyout.sensorHeld"
+        case "calibrating": return "ambient.sensorStatus.calibrating"
+        case "waiting": return "flyout.sensorWaiting"
+        case "fallback": return followActive == "laptop" ? "flyout.sensorFallbackLaptop" : "flyout.sensorFallbackManual"
+        default: return nil
+        }
+    }
 }
 
 /// Null for a missing text, so the payload carries an explicit null.
 private func nullableText(_ value: String?) -> Any {
     guard let value else { return NSNull() }
     return value
+}
+
+/// The byte with ASCII capital letters folded to lower case; other bytes, including UTF-8 lead and continuation bytes,
+/// are returned as they are.
+private func foldedASCII(_ byte: UInt8) -> UInt8 {
+    (65...90).contains(byte) ? byte + 32 : byte
 }

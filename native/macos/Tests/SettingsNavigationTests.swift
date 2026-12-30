@@ -19,7 +19,7 @@ private struct SettingsNavigationTests {
     }
 
     private static func tabsFollowToolbarOrder() {
-        expect(SettingsTab.allCases == [.general, .protection, .keyboard, .ambient, .advanced, .about],
+        expect(SettingsTab.allCases == [.general, .protection, .keyboard, .ambient, .sensors, .advanced, .about],
                "settings tabs follow toolbar order")
     }
 
@@ -41,6 +41,8 @@ private struct SettingsNavigationTests {
         let symbols = Set(SettingsTab.allCases.map { $0.symbolName })
         expect(symbols.count == SettingsTab.allCases.count,
                "settings tab symbol names are unique")
+        expect(SettingsTab.sensors.symbolName == "antenna.radiowaves.left.and.right",
+               "the sensors page uses the antenna symbol")
     }
 
     private static func tileColorsMatchThePages() {
@@ -50,6 +52,7 @@ private struct SettingsNavigationTests {
             .protection: 0xFF4D6A,
             .keyboard: 0x8E8E93,
             .ambient: 0xFFB224,
+            .sensors: 0x8E8E93,
             .advanced: 0x7B3FF2,
             .about: 0x636366,
         ]

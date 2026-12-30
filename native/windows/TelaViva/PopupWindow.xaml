@@ -34,6 +34,10 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextTrimming="CharacterEllipsis" MaxLines="1" />
                 </Grid>
+                <!-- The sensor's problem under the camera line, shown only with camera and sensor as the presence source. -->
+                <TextBlock x:Name="PresenceProblemText" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>
             <Button x:Name="RefreshButton" Grid.Column="2" Width="32" Height="32" Padding="0"
                     CornerRadius="4" Background="Transparent" BorderBrush="Transparent"

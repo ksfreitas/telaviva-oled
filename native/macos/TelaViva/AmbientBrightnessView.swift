@@ -6,17 +6,25 @@ final class AmbientAvailability: ObservableObject {
     @Published var reason: BuiltInUnavailableReason?
 }
 
-/// Automatic brightness tab: the follow switch, why it is unavailable, and the external monitors with their follow state.
+/// Automatic brightness tab: the brightness source (off, the MacBook screen or a sensor), why the MacBook screen is
+/// unavailable, and the external monitors. The MacBook screen has its calibration; the sensor has its points.
 struct AmbientBrightnessView: View {
     @ObservedObject var core: CoreBridge
     @ObservedObject var availability: AmbientAvailability
     /// Nil hides the calibration controls. Each panel observes it directly.
     var calibration: AmbientCalibrationController? = nil
+    /// The sensor point session. Nil leaves "Use the current light" disabled.
+    var sensorPoint: SensorPointController? = nil
+    /// Opens the Sensors page, from the sensor section when no number sensor exists yet.
+    var openSensors: () -> Void = {}
 
-    init(core: CoreBridge, availability: AmbientAvailability, calibration: AmbientCalibrationController? = nil) {
+    init(core: CoreBridge, availability: AmbientAvailability, calibration: AmbientCalibrationController? = nil,
+         sensorPoint: SensorPointController? = nil, openSensors: @escaping () -> Void = {}) {
         _core = ObservedObject(wrappedValue: core)
         _availability = ObservedObject(wrappedValue: availability)
         self.calibration = calibration
+        self.sensorPoint = sensorPoint
+        self.openSensors = openSensors
     }
 
     /// The same value SettingsView loads into its locale draft.
@@ -25,49 +33,87 @@ struct AmbientBrightnessView: View {
     private var isAvailable: Bool { core.snapshot.ambient?.available == true }
     private var monitors: [CoreMonitor] { core.snapshot.monitors ?? [] }
 
+    /// The source the two switches describe: the sensor switch wins, then the MacBook-screen switch.
+    private var source: AmbientBrightnessSource {
+        AmbientBrightnessSource.describing(ambientFollow: core.snapshot.settings?.ambientFollowEnabled ?? false,
+                                           sensorBrightness: core.snapshot.settings?.sensors?.brightnessEnabled ?? false)
+    }
+    /// The MacBook screen is offered when it can be followed, or when it is the current choice.
+    private var macBookScreenOffered: Bool {
+        AmbientBrightnessSource.macBookScreenOffered(available: isAvailable, current: source)
+    }
+
     var body: some View {
         Form {
             Section {
-                Toggle(AppText.string("ambient.toggle", locale: locale), isOn: Binding(
-                    get: { core.snapshot.settings?.ambientFollowEnabled ?? false },
-                    set: { newValue in
-                        // Direct write, like the protection toggles: only the follow field changes.
-                        guard var next = core.snapshot.settings else { return }
-                        next.ambientFollowEnabled = newValue
-                        core.updateSettings(next)
+                Picker(AppText.string("ambient.source.title", locale: locale), selection: sourceBinding) {
+                    Text(AppText.string("ambient.source.off", locale: locale)).tag(AmbientBrightnessSource.off)
+                    if macBookScreenOffered {
+                        Text(AppText.string("ambient.source.laptop", locale: locale)).tag(AmbientBrightnessSource.macBookScreen)
                     }
-                ))
-                // Stays usable to switch off when the setting is already on.
-                .disabled(!isAvailable && !(core.snapshot.settings?.ambientFollowEnabled ?? false))
-                Text(AppText.string("ambient.help", locale: locale))
+                    Text(AppText.string("ambient.source.sensor", locale: locale)).tag(AmbientBrightnessSource.sensor)
+                }
+                Text(AppText.string("ambient.source.help", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
-                if !isAvailable {
+                if source == .macBookScreen && !isAvailable {
                     Text(AppText.string("ambient.unavailable." + (availability.reason?.rawValue ?? "unknown"), locale: locale))
                         .foregroundStyle(.secondary)
                 }
             }
-            Section(AppText.string("ambient.monitors.title", locale: locale)) {
-                if monitors.isEmpty {
-                    Text(AppText.string("ambient.monitors.none", locale: locale))
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(monitors) { monitor in
-                    HStack {
-                        Text(monitor.name)
-                        Spacer()
-                        StatusLabel(kind: statusKind(monitor.follow), text: AppText.string(statusKey(monitor.follow), locale: locale))
+            if source == .sensor {
+                SensorMappingView(core: core, sensorPoint: sensorPoint, locale: locale, openSensors: openSensors)
+            } else {
+                Section(AppText.string("ambient.monitors.title", locale: locale)) {
+                    if monitors.isEmpty {
+                        Text(AppText.string("ambient.monitors.none", locale: locale))
+                            .foregroundStyle(.secondary)
                     }
-                    if let calibration, isAvailable, monitor.follow != "unsupported", monitor.follow != "unstable" {
-                        CalibrationPanel(calibration: calibration, core: core, monitor: monitor, locale: locale)
+                    ForEach(monitors) { monitor in
+                        HStack {
+                            Text(monitor.name)
+                            Spacer()
+                            // Off shows the monitors as plain rows: no source follows them, so no status applies.
+                            if source == .macBookScreen {
+                                StatusLabel(kind: statusKind(monitor.follow), text: AppText.string(statusKey(monitor.follow), locale: locale))
+                            }
+                        }
+                        // The calibration panels belong to the MacBook screen only.
+                        if source == .macBookScreen, let calibration, isAvailable, monitor.follow != "unsupported", monitor.follow != "unstable" {
+                            CalibrationPanel(calibration: calibration, core: core, monitor: monitor, locale: locale)
+                        }
                     }
-                }
-                if let calibration {
-                    CalibrationNoticeView(calibration: calibration, locale: locale)
+                    if source == .macBookScreen, let calibration {
+                        CalibrationNoticeView(calibration: calibration, locale: locale)
+                    }
                 }
             }
         }
         .formStyle(.grouped)
-        .onDisappear { calibration?.end(.leftTab) }
+        .onDisappear {
+            calibration?.end(.leftTab)
+            sensorPoint?.end(restoreBrightness: true)
+        }
+    }
+
+    /// The picker's binding. Choosing a source writes both switches and the sensor object in one command.
+    private var sourceBinding: Binding<AmbientBrightnessSource> {
+        Binding(get: { source }, set: { choose($0) })
+    }
+
+    /// Writes the chosen source. Leaving the MacBook screen ends its calibration, and leaving the sensor ends an open
+    /// point, so the monitor gets its brightness back before the source changes.
+    private func choose(_ next: AmbientBrightnessSource) {
+        guard let settings = core.snapshot.settings else { return }
+        let switches = next.switches(ambientFollow: settings.ambientFollowEnabled)
+        var sensors = settings.sensors ?? SensorSettings.defaults
+        sensors.brightnessEnabled = switches.sensorBrightness
+        if source == .macBookScreen && next != .macBookScreen {
+            calibration?.end(.cancelled)
+        }
+        if source == .sensor && next != .sensor {
+            sensorPoint?.end(restoreBrightness: true)
+        }
+        core.updateBrightnessSource(ambientFollow: switches.ambientFollow, sensors: sensors)
     }
 
     /// A missing or unknown value reads as not calibrated.

@@ -43,7 +43,57 @@ private struct SensorSettingsTests {
         renameSensorTrimsAndRejects()
         removeSensorRemovesEveryReference()
         usageCountsMonitorsAndPresence()
+        topicFieldAndPairRules()
+        presenceKeysFollowTheWindowsRules()
+        curvePointsSortAndReplaceTheSameValue()
+        curvePointRulesRefuseOutOfRangeInput()
+        curvePointLimitsHold()
+        removingAPointKeepsTheSensorChoice()
+        switchingTheSensorKeepsEachCurve()
+        monitorsChooseOnlyNumericSensors()
+        sensorsOfKindKeepListOrder()
+        brightnessSourceMapsToTheTwoSwitches()
+        macBookScreenIsOfferedWhenUsableOrCurrent()
+        presenceSourceUsesCameraAndSensorAsNamed()
+        presenceSensorIsChosenWhenThereIsOneBooleanSensor()
+        sensorBrightnessStatusKeysFollowTheCore()
+        numberTextAndTypedNumbers()
+        sensorsSnapshotReadsOnlyOKNumbers()
         print("Sensor settings tests passed")
+    }
+
+    /// The presence keys and the attention rule of the Windows flyout: a state names its text; an unknown state names the
+    /// problem when there is one; only a named problem other than sensor_waiting asks for attention.
+    private static func presenceKeysFollowTheWindowsRules() {
+        func presence(_ state: String, _ problem: String? = nil) -> CorePresence {
+            CorePresence(source: .sensor, state: state, by: nil, problem: problem)
+        }
+        let states: [(String, String)] = [
+            ("present", "flyout.presence.detected"), ("absent", "flyout.presence.absent"),
+            ("waiting", "flyout.presence.waiting"), ("off", "flyout.presence.off"), ("unknown", "flyout.presence.unknown"),
+        ]
+        for (state, key) in states {
+            expect(presence(state).stateKey == key, "state \(state) names \(key)")
+        }
+        let problems: [(String, String)] = [
+            ("no_sensor", "flyout.presence.noSensor"), ("server_disconnected", "flyout.presence.serverDisconnected"),
+            ("sensor_offline", "flyout.presence.sensorOffline"), ("sensor_waiting", "flyout.presence.sensorWaiting"),
+            ("sensor_invalid", "flyout.presence.sensorInvalid"),
+        ]
+        for (problem, key) in problems {
+            expect(presence("unknown", problem).stateKey == key, "an unknown state reads as problem \(problem)")
+            expect(presence("unknown", problem).problemKey == key, "problem \(problem) has its text")
+            expect(presence("present", problem).stateKey == "flyout.presence.detected", "a present state keeps its own text")
+        }
+        expect(presence("unknown", "made_up").stateKey == "flyout.presence.unknown"
+               && presence("unknown", "made_up").problemKey == nil, "an unnamed problem reads as unknown with no text")
+        expect(presence("unknown").problemKey == nil, "no problem has no problem text")
+        expect(presence("absent", "sensor_offline").needsAttention, "a named problem asks for attention")
+        expect(!presence("present", "sensor_waiting").needsAttention, "sensor_waiting does not ask for attention")
+        expect(!presence("present").needsAttention, "no problem asks for nothing")
+        expect(presence("present").detected && presence("waiting").detected, "present and waiting count as detected")
+        expect(!presence("absent").detected && !presence("off").detected && !presence("unknown").detected,
+               "absent, off and unknown do not count as detected")
     }
 
     private static func decodeSettings(_ text: String) -> SensorSettings {
@@ -328,5 +378,228 @@ private struct SensorSettingsTests {
                "a presence sensor in sensor mode counts as used")
         settings.presenceSource = .camera
         expect(settings.usage(of: "s-p").presence == false, "the camera mode ignores the presence sensor")
+    }
+
+    /// The Add sensor rules: topics, fields, availability topics and boolean texts, as the core checks them.
+    private static func topicFieldAndPairRules() {
+        expect(SensorSettings.isValidTopic("zigbee2mqtt/office"), "a plain topic is valid")
+        expect(!SensorSettings.isValidTopic(""), "an empty topic is refused")
+        expect(!SensorSettings.isValidTopic("zigbee2mqtt/#"), "a topic with a multi-level wildcard is refused")
+        expect(!SensorSettings.isValidTopic("zigbee2mqtt/+/state"), "a topic with a single-level wildcard is refused")
+        expect(!SensorSettings.isValidTopic(String(repeating: "t", count: 257)), "a topic longer than 256 bytes is refused")
+        expect(SensorSettings.isValidField(""), "an empty field means the whole message")
+        expect(SensorSettings.isValidField("/illuminance"), "a JSON Pointer field is valid")
+        expect(!SensorSettings.isValidField("illuminance"), "a field that is not a JSON Pointer is refused")
+        expect(SensorSettings.isValidAvailabilityTopic(""), "an empty availability topic is allowed")
+        expect(!SensorSettings.isValidAvailabilityTopic("zigbee2mqtt/+"), "an availability topic must be a valid topic")
+        expect(SensorSettings.isValidBooleanPair("true", "false"), "two different texts are a valid pair")
+        expect(!SensorSettings.isValidBooleanPair("ON", "on"), "texts that differ only in ASCII case are refused")
+        expect(!SensorSettings.isValidBooleanPair("", "off"), "an empty text is refused")
+        expect(!SensorSettings.isValidBooleanPair(String(repeating: "x", count: 65), "off"),
+               "a text longer than 64 characters is refused")
+    }
+
+    /// Points keep a curve sorted by value, and a value already on the curve takes the new brightness.
+    private static func curvePointsSortAndReplaceTheSameValue() {
+        var settings = SensorSettings.defaults
+        settings.items = [sensor("s-1"), sensor("s-2"), sensor("b-1", kind: .boolean)]
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 800, brightness: 85), "a first point is added")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5, brightness: 12), "a point below is added")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 300, brightness: 40), "a point between is added")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1").map(\.value) == [5, 300, 800], "the curve is sorted by value")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 300, brightness: 60), "a repeated value is accepted")
+        let replaced = settings.curve(monitorID: "m1", sensorID: "s-1")
+        expect(replaced.count == 3 && replaced[1].brightness == 60,
+               "a repeated value takes the new brightness instead of a second point")
+    }
+
+    /// A refused point changes nothing: a yes-or-no or unknown sensor, a NaN value, or a brightness outside 1 to 100.
+    private static func curvePointRulesRefuseOutOfRangeInput() {
+        var settings = SensorSettings.defaults
+        settings.items = [sensor("s-1"), sensor("b-1", kind: .boolean)]
+        expect(!settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5, brightness: 0), "brightness 0 is refused")
+        expect(!settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5, brightness: 101), "brightness 101 is refused")
+        expect(!settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: .nan, brightness: 50), "a NaN value is refused")
+        expect(!settings.addCurvePoint(monitorID: "m1", sensorID: "b-1", value: 1, brightness: 50),
+               "a yes-or-no sensor has no curve")
+        expect(!settings.addCurvePoint(monitorID: "m1", sensorID: "missing", value: 1, brightness: 50),
+               "an unknown sensor has no curve")
+        expect(settings.monitors.isEmpty, "a refused point leaves no monitor entry behind")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5, brightness: 1), "brightness 1 is accepted")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 6, brightness: 100), "brightness 100 is accepted")
+    }
+
+    /// A curve holds 32 points and a monitor holds 16 curves; another monitor has its own allowance.
+    private static func curvePointLimitsHold() {
+        var settings = SensorSettings.defaults
+        settings.items = (1...17).map { sensor("s-\($0)") }
+        for value in 1...32 {
+            expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: Double(value), brightness: 50),
+                   "point \(value) of a curve is accepted")
+        }
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1").count == SensorSettings.maxPointsPerCurve,
+               "a curve holds 32 points")
+        expect(!settings.canAddCurvePoint(monitorID: "m1", sensorID: "s-1", value: 33, brightness: 50), "a 33rd point is refused")
+        expect(settings.canAddCurvePoint(monitorID: "m1", sensorID: "s-1", value: 7, brightness: 10),
+               "a full curve still takes a new brightness for a value on it")
+        for index in 2...16 {
+            expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-\(index)", value: 10, brightness: 50),
+                   "curve \(index) of the monitor is accepted")
+        }
+        expect(!settings.addCurvePoint(monitorID: "m1", sensorID: "s-17", value: 10, brightness: 50), "a 17th curve is refused")
+        expect(settings.addCurvePoint(monitorID: "m2", sensorID: "s-17", value: 10, brightness: 50),
+               "another monitor has its own curves")
+    }
+
+    /// Removing one point keeps the sensor choice; an emptied curve goes, and the monitor keeps its sensor.
+    private static func removingAPointKeepsTheSensorChoice() {
+        var settings = SensorSettings.defaults
+        settings.items = [sensor("s-1"), sensor("s-2"), sensor("b-1", kind: .boolean)]
+        settings.setMonitorSensor(monitorID: "m1", sensorID: "s-1")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5, brightness: 12), "a point is added")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 800, brightness: 85), "a second point is added")
+        expect(settings.removeCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5), "a point is removed")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1").count == 1, "one point is left")
+        expect(!settings.removeCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5), "a removed point cannot be removed again")
+        expect(settings.removeCurvePoint(monitorID: "m1", sensorID: "s-1", value: 800), "the last point is removed")
+        expect(settings.monitors["m1"]?.sensorID == "s-1", "the monitor keeps its sensor when its curve is emptied")
+        expect(settings.monitors["m1"]?.curves.isEmpty == true, "the emptied curve is dropped")
+    }
+
+    /// Switching the monitor's sensor keeps each sensor's own points.
+    private static func switchingTheSensorKeepsEachCurve() {
+        var settings = SensorSettings.defaults
+        settings.items = [sensor("s-1"), sensor("s-2")]
+        settings.setMonitorSensor(monitorID: "m1", sensorID: "s-1")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 5, brightness: 12), "a point is added")
+        settings.setMonitorSensor(monitorID: "m1", sensorID: "s-2")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1").count == 1, "the first sensor keeps its curve")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-2").isEmpty, "the second sensor starts empty")
+        expect(settings.monitors["m1"]?.sensorID == "s-2", "the monitor now uses the second sensor")
+    }
+
+    /// A monitor takes only numeric sensors; choosing none drops an entry that has no curves.
+    private static func monitorsChooseOnlyNumericSensors() {
+        var settings = SensorSettings.defaults
+        settings.items = [sensor("s-1"), sensor("b-1", kind: .boolean)]
+        settings.setMonitorSensor(monitorID: "m1", sensorID: "b-1")
+        expect(settings.monitors["m1"] == nil, "a yes-or-no sensor cannot be a brightness source")
+        settings.setMonitorSensor(monitorID: "m1", sensorID: "missing")
+        expect(settings.monitors["m1"] == nil, "an unknown sensor cannot be a brightness source")
+        settings.setMonitorSensor(monitorID: "m1", sensorID: "s-1")
+        expect(settings.monitors["m1"] != nil, "a numeric sensor is chosen")
+        settings.setMonitorSensor(monitorID: "m1", sensorID: nil)
+        expect(settings.monitors["m1"] == nil, "choosing none drops the entry when it has no curves")
+    }
+
+    private static func sensorsOfKindKeepListOrder() {
+        var settings = SensorSettings.defaults
+        settings.items = [sensor("s-2"), sensor("b-1", kind: .boolean), sensor("s-1")]
+        expect(settings.sensorsOfKind(.numeric).map(\.id) == ["s-2", "s-1"], "numeric sensors keep the list order")
+        expect(settings.sensorsOfKind(.boolean).map(\.id) == ["b-1"], "yes-or-no sensors are listed on their own")
+    }
+
+    /// The Automatic brightness choices map to the two switches; the sensor switch wins, and the MacBook-screen switch is kept.
+    private static func brightnessSourceMapsToTheTwoSwitches() {
+        expect(AmbientBrightnessSource.describing(ambientFollow: false, sensorBrightness: false) == .off,
+               "both switches off is Off")
+        expect(AmbientBrightnessSource.describing(ambientFollow: true, sensorBrightness: false) == .macBookScreen,
+               "only the MacBook-screen switch is the MacBook screen")
+        expect(AmbientBrightnessSource.describing(ambientFollow: false, sensorBrightness: true) == .sensor,
+               "only the sensor switch is the sensor")
+        expect(AmbientBrightnessSource.describing(ambientFollow: true, sensorBrightness: true) == .sensor,
+               "the sensor switch wins when both are on")
+        expect(AmbientBrightnessSource.off.switches(ambientFollow: true)
+               == BrightnessSwitches(ambientFollow: false, sensorBrightness: false), "Off clears both switches")
+        expect(AmbientBrightnessSource.macBookScreen.switches(ambientFollow: false)
+               == BrightnessSwitches(ambientFollow: true, sensorBrightness: false), "the MacBook screen clears the sensor")
+        expect(AmbientBrightnessSource.sensor.switches(ambientFollow: true)
+               == BrightnessSwitches(ambientFollow: true, sensorBrightness: true), "Sensor keeps the MacBook-screen switch")
+        expect(AmbientBrightnessSource.sensor.switches(ambientFollow: false)
+               == BrightnessSwitches(ambientFollow: false, sensorBrightness: true), "Sensor with the MacBook-screen switch off")
+    }
+
+    private static func macBookScreenIsOfferedWhenUsableOrCurrent() {
+        expect(AmbientBrightnessSource.macBookScreenOffered(available: true, current: .off), "an available MacBook screen is offered")
+        expect(!AmbientBrightnessSource.macBookScreenOffered(available: false, current: .off),
+               "an unavailable MacBook screen is not offered")
+        expect(!AmbientBrightnessSource.macBookScreenOffered(available: false, current: .sensor),
+               "not offered while the sensor is the choice")
+        expect(AmbientBrightnessSource.macBookScreenOffered(available: false, current: .macBookScreen),
+               "kept while it is the current choice")
+    }
+
+    private static func presenceSourceUsesCameraAndSensorAsNamed() {
+        expect(SensorPresenceSource.camera.usesCamera && !SensorPresenceSource.camera.usesSensor, "the camera uses only the camera")
+        expect(!SensorPresenceSource.sensor.usesCamera && SensorPresenceSource.sensor.usesSensor, "the sensor uses only the sensor")
+        expect(SensorPresenceSource.cameraAndSensor.usesCamera && SensorPresenceSource.cameraAndSensor.usesSensor,
+               "camera and sensor use both")
+    }
+
+    /// The presence sensor is picked for the user only when there is exactly one yes-or-no sensor.
+    private static func presenceSensorIsChosenWhenThereIsOneBooleanSensor() {
+        var one = SensorSettings.defaults
+        one.items = [sensor("s-1"), sensor("b-1", kind: .boolean)]
+        one.choosePresenceSource(.sensor)
+        expect(one.presenceSource == .sensor && one.presenceSensorID == "b-1", "the only yes-or-no sensor is chosen")
+
+        var stale = one
+        stale.presenceSensorID = "gone"
+        stale.choosePresenceSource(.cameraAndSensor)
+        expect(stale.presenceSensorID == "b-1", "a missing choice is replaced by the only yes-or-no sensor")
+
+        var several = SensorSettings.defaults
+        several.items = [sensor("b-1", kind: .boolean), sensor("b-2", kind: .boolean)]
+        several.choosePresenceSource(.sensor)
+        expect(several.presenceSensorID == nil, "with several yes-or-no sensors none is chosen")
+
+        var camera = one
+        camera.choosePresenceSource(.camera)
+        expect(camera.presenceSource == .camera && camera.presenceSensorID == "b-1", "the camera source keeps the choice")
+    }
+
+    /// The status under a monitor's brightness, per the core's sensor states.
+    private static func sensorBrightnessStatusKeysFollowTheCore() {
+        expect(SensorBrightnessText.statusKey(sensorFollow: "following", followActive: "sensor") == "ambient.sensorStatus.following",
+               "following")
+        expect(SensorBrightnessText.statusKey(sensorFollow: "calibrating", followActive: "none") == "ambient.sensorStatus.calibrating",
+               "calibrating")
+        expect(SensorBrightnessText.statusKey(sensorFollow: "not_configured", followActive: "none")
+               == "ambient.sensorStatus.notConfigured", "not configured")
+        expect(SensorBrightnessText.statusKey(sensorFollow: "held", followActive: "sensor") == "flyout.sensorHeld", "held")
+        expect(SensorBrightnessText.statusKey(sensorFollow: "waiting", followActive: "sensor") == "flyout.sensorWaiting", "waiting")
+        expect(SensorBrightnessText.statusKey(sensorFollow: "fallback", followActive: "laptop")
+               == "flyout.sensorFallbackLaptop", "fallback to the MacBook screen")
+        expect(SensorBrightnessText.statusKey(sensorFollow: "fallback", followActive: "none")
+               == "flyout.sensorFallbackManual", "fallback to manual control")
+        expect(SensorBrightnessText.statusKey(sensorFollow: "off", followActive: "none") == nil, "off has no status")
+        expect(SensorBrightnessText.statusKey(sensorFollow: nil, followActive: nil) == nil, "a missing state has no status")
+    }
+
+    /// Numbers are written with three decimals and the zeros dropped; typed numbers take a point or a comma.
+    private static func numberTextAndTypedNumbers() {
+        expect(SensorSettings.numberText(12) == "12", "a whole number has no point")
+        expect(SensorSettings.numberText(0.5) == "0.5", "trailing zeros are dropped")
+        expect(SensorSettings.numberText(1.23456) == "1.235", "three decimals at most")
+        expect(SensorSettings.numberText(-0.0001) == "0", "a negative zero reads as zero")
+        expect(SensorSettings.numberText(.nan) == "", "a non-finite number reads as empty")
+        expect(SensorSettings.parseNumber("12,5") == 12.5, "a decimal comma is accepted")
+        expect(SensorSettings.parseNumber(" 7 ") == 7, "spaces around a number are ignored")
+        expect(SensorSettings.parseNumber("abc") == nil, "text is refused")
+        expect(SensorSettings.parseNumber("nan") == nil, "NaN is refused")
+        expect(SensorSettings.parseNumber("inf") == nil, "infinity is refused")
+    }
+
+    /// A numeric sensor's value is read only when it is ok and a number.
+    private static func sensorsSnapshotReadsOnlyOKNumbers() {
+        let snapshot = SensorsSnapshot(connection: "connected", error: nil, nextTickInMs: nil, values: [
+            SensorValue(id: "s-1", status: "ok", value: .number(412.5), live: true, receivedAtMs: nil),
+            SensorValue(id: "s-2", status: "waiting", value: nil, live: false, receivedAtMs: nil),
+            SensorValue(id: "b-1", status: "ok", value: .bool(true), live: true, receivedAtMs: nil),
+        ])
+        expect(snapshot.numericValue(of: "s-1") == 412.5, "an ok number is read")
+        expect(snapshot.numericValue(of: "s-2") == nil, "a waiting sensor has no value")
+        expect(snapshot.numericValue(of: "b-1") == nil, "a yes-or-no value is not a number")
+        expect(snapshot.numericValue(of: "missing") == nil, "an unknown sensor has no value")
     }
 }

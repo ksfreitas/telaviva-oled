@@ -80,6 +80,12 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     lazy var builtInControls = BuiltInControls(protection: protection,
                                                        readLevel: { [weak self] in self?.builtInBackend.readLevel() },
                                                        writeLevel: { [weak self] in self?.builtInBackend.writeLevel($0) ?? false })
+    /// The MQTT sensor service: its driver and sensor passwords. The snapshot sink feeds it, the sleep and wake observers
+    /// pause and resume it, and quit stops it. Internal: the Settings scene in App.swift and the Settings window read it.
+    lazy var sensorService = SensorService(submit: { [weak core = self.core] json in _ = core?.submitJSON(json) })
+    /// The sensor point session of the Automatic brightness page. Internal: the Settings scene and the Settings window read it.
+    /// Quit and the Settings window's close end an open point, which restores the monitor's brightness first.
+    lazy var sensorPoint = SensorPointController(core: core, controls: manualControls)
     private lazy var calibration: AmbientCalibrationController = {
         let hooks = CalibrationHooks(
             monitorBrightness: { [weak self] id in
@@ -177,8 +183,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         report: { [weak self] in self?.screensaverEnded() }
     )
     private var settingsCloseObserver: NSObjectProtocol?
-    /// Last state and locale applied to the status item; the icon is only reset when one of them changes.
+    /// Last state, source and locale applied to the status item; the icon is only reset when one of them changes.
     private var appliedIconState: PresenceIconState?
+    /// Whether the applied label speaks of a sensor rather than the camera.
+    private var appliedIconSensor = false
     private var appliedIconLocale: String?
     /// Evaluates the update response in the Rust core; without the core no result is available.
     private static let updateEvaluator: (String, Int, Data) -> UpdateOutcome? = { installed, status, body in
@@ -192,22 +200,14 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        updateStatusItemIcon(presence: nil, locale: nil)
+        updateStatusItemIcon(presence: .camera, cameraPresence: nil, locale: nil)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover(_:))
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         keepAwakeController.onStatusChange = { [weak core = self.core] status in
             DispatchQueue.main.async {
-                let key: String
-                switch status {
-                case .disabled: key = "keepAwake.status.disabled"
-                case .awaitingPresence: key = "keepAwake.status.awaiting"
-                case .active: key = "keepAwake.status.active"
-                case .permissionRequired: key = "keepAwake.status.permission"
-                case .unavailable: key = "keepAwake.status.unavailable"
-                case .suspended: key = "keepAwake.status.suspended"
-                }
-                core?.keepAwakeStatusKey = key
+                core?.keepAwakeStatusKey = status.statusKey(
+                    presenceSource: core?.snapshot.presence.source.rawValue ?? SensorPresenceSource.camera.rawValue)
             }
         }
         keepAwakeBackend.setLidClosed(DisplayServicesBackend.lidClosed())
@@ -226,7 +226,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         popover.contentViewController = host
         snapshotSubscription = core.$snapshot.receive(on: DispatchQueue.main).sink { [weak self] snapshot in
             guard let self else { return }
-            self.updateStatusItemIcon(presence: snapshot.camera?.presence, locale: snapshot.settings?.locale)
+            self.updateStatusItemIcon(presence: snapshot.presence, cameraPresence: snapshot.camera?.presence,
+                                      locale: snapshot.settings?.locale)
             let inferenceDevice = snapshot.settings?.inference_device ?? "auto"
             if inferenceDevice != self.lastInferenceDevice {
                 self.lastInferenceDevice = inferenceDevice
@@ -234,7 +235,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             }
             self.camera.apply(snapshot, core: self.core)
             if snapshot.settings?.keep_awake_with_presence == true,
-               snapshot.camera?.mode == "suspended", snapshot.camera?.display_status == "suspended" {
+               snapshot.camera?.mode == "suspended",
+               snapshot.camera?.display_status == "suspended" || snapshot.camera?.display_status == "suspended_sensor_present" {
                 let localSafety = self.keepAwakeBackend.safetyState()
                 let localMonitoringAllowed = KeepAwakeSafety.cameraMonitoringAllowed(for: localSafety)
                 if let active = KeepAwakeSessionReconciliation.sessionValueToResubmit(
@@ -250,6 +252,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.keepAwakeController.update(enabled: keepAwake.enabled, requested: keepAwake.requested,
                                             generation: keepAwake.generation, observationID: keepAwake.observationID,
                                             validForMilliseconds: snapshot.keepAwakeRemainingMilliseconds())
+            // A change of presence source while Keep awake waits for a face changes its waiting text.
+            self.syncKeepAwakeStatusKey(presenceSource: snapshot.presence.source.rawValue)
             // When either option turns on, report the current session state at once. The core records it in both cases.
             let sessionWanted = CoreBridge.shouldReportSession(keepAwake: snapshot.settings?.keep_awake_with_presence ?? false,
                                                                lockOnAbsence: snapshot.settings?.lock_on_absence ?? false)
@@ -260,6 +264,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.osd.snapshotChanged()
             self.ddc.process(snapshot)
             guard !self.terminating else { return }
+            // Sensor settings and the core's next tick. Pauses and resumes come from the sleep and wake observers.
+            self.sensorService.publish(sensors: snapshot.settings?.sensors, nextTickMs: snapshot.sensors?.nextTickInMs)
             self.lockCoordinator.observe(requested: snapshot.lock?.requested ?? false, token: snapshot.lock?.token,
                                          action: snapshot.lock?.action)
             let lockedByScreensaver = snapshot.lock?.stage == "locked" && snapshot.lock?.action == "screensaver"
@@ -269,9 +275,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self.hardwareKeyRouter.apply(enabled: snapshot.settings?.hardware_keys_enabled ?? false,
                                          displays: self.hardwareKeyDisplays)
             self.syncControlsConfiguration()
-            let followedIDs: Set<String> = snapshot.ambient?.active == true
-                ? Set((snapshot.monitors ?? []).filter { $0.follow == "eligible" }.map(\.id))
-                : []
+            // Followed means the MacBook screen sets the brightness now. A monitor that a sensor drives keeps its keys.
+            let followedIDs: Set<String> = Set((snapshot.monitors ?? []).filter { $0.followActive == "laptop" }.map(\.id))
             if followedIDs != self.lastFollowedIDs {
                 self.lastFollowedIDs = followedIDs
                 self.hardwareKeyRouter.setFollowedBrightnessDisplays(followedIDs)
@@ -345,6 +350,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.builtInMonitor.refreshAvailability()
             self?.keepAwakeBackend.setSystemSleeping(false)
+            self?.sensorService.resume()
             self?.keepAwakeBackend.setDisplayAsleep(Self.currentDisplaysAreAsleep())
             self?.reportKeepAwakeSession()
             // A lid change can be missed around sleep, so the state is read again on wake.
@@ -367,6 +373,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         systemSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             self?.keepAwakeBackend.setSystemSleeping(true)
             self?.reportKeepAwakeSession()
+            self?.sensorService.suspend()
         }
         sessionResignObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.keepAwakeBackend.setSessionActive(false)
@@ -523,17 +530,26 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                                 displays: hardwareKeyDisplays)
     }
 
-    /// Applies the presence icon and its accessibility label; does nothing unless the state or locale changed.
-    private func updateStatusItemIcon(presence: String?, locale: String?) {
-        let state = PresenceIconState(presence: presence)
-        guard state != appliedIconState || locale != appliedIconLocale else { return }
+    /// Applies the presence icon and its accessibility label; does nothing unless the state, the source or the locale changed.
+    private func updateStatusItemIcon(presence: CorePresence, cameraPresence: String?, locale: String?) {
+        let state = PresenceIconState(presence: presence, cameraPresence: cameraPresence)
+        let sensor = presence.source != .camera
+        guard state != appliedIconState || sensor != appliedIconSensor || locale != appliedIconLocale else { return }
         appliedIconState = state
+        appliedIconSensor = sensor
         appliedIconLocale = locale
-        let description = StatusItemIcon.accessibilityDescription(for: state, locale: locale)
+        let description = StatusItemIcon.accessibilityDescription(for: state, sensor: sensor, locale: locale)
         let image = StatusItemIcon.image(for: state)
         image.accessibilityDescription = description
         statusItem.button?.image = image
         statusItem.button?.setAccessibilityLabel(description)
+    }
+
+    /// Sets the Keep awake status line for the controller's status and the presence source. Writes only when it changes,
+    /// so a snapshot that changes nothing here does not publish again.
+    private func syncKeepAwakeStatusKey(presenceSource: String) {
+        let key = keepAwakeController.status.statusKey(presenceSource: presenceSource)
+        if core.keepAwakeStatusKey != key { core.keepAwakeStatusKey = key }
     }
 
     @objc private func togglePopover(_ sender: Any?) {
@@ -573,7 +589,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                                             installedVersion: installedVersion, requestHardwareKeyPermission: { [weak self] in
                 self?.requestHardwareKeyPermission()
             }, ambientAvailability: ambientAvailability, inferenceReport: camera.inferenceReport, calibration: calibration,
-                                            builtIn: builtInControls)
+                                            builtIn: builtInControls,
+                                            sensorService: sensorService, sensorPoint: sensorPoint)
                 .settingsWindowFrame()
             let created = NSWindow(contentRect: NSRect(origin: .zero, size: openingSize),
                                    styleMask: SettingsWindowLayout.styleMask,
@@ -595,6 +612,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             created.isReleasedWhenClosed = false
             settingsCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: created, queue: .main) { [weak self] _ in
                 self?.calibration.end(.windowClosed)
+                self?.sensorPoint.end(restoreBrightness: true)
             }
             settingsWindow = created
             window = created
@@ -658,6 +676,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         keepAwakeBackend.setSessionActive(false)
         reportKeepAwakeSession()
         keepAwakeController.shutdown()
+        sensorService.stop()
         terminationReply = { [weak self] allow in
             guard let self else { return }
             self.terminationPoll?.cancel(); self.terminationDeadline?.cancel()
@@ -675,6 +694,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         hardwareKeyRouter.shutdown()
         removePermissionObservers()
         removeKeepAwakeObservers()
+        sensorPoint.end(restoreBrightness: true)
         calibration.end(.appQuit)
         protection.restoreNow()
         stopBuiltInMonitor()
@@ -735,6 +755,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        sensorPoint.end(restoreBrightness: true)
         calibration.end(.appQuit)
         // Idempotent: a restore that already completed at quit is a no-op here.
         protection.restoreNow()
@@ -748,6 +769,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         // The driver serves the core's shutdown restoration until the DDC controller stops.
         controls.shutdown()
         ddc.shutdown()
+        sensorService.stop()
     }
 }
 

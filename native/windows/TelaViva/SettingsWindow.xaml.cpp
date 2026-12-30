@@ -9,6 +9,7 @@
 #include "GeneralPage.xaml.h"
 #include "KeyboardPage.xaml.h"
 #include "ProtectionPage.xaml.h"
+#include "SensorsPage.xaml.h"
 #include "Host/LineIcon.h"
 #include "Host/Strings.h"
 #include "Platform/SettingsLayoutRules.h"
@@ -164,8 +165,14 @@ namespace winrt::TelaViva::implementation
         protection_ = winrt::make<winrt::TelaViva::implementation::ProtectionPage>();
         keyboard_ = winrt::make<winrt::TelaViva::implementation::KeyboardPage>();
         ambient_ = winrt::make<winrt::TelaViva::implementation::AutomaticBrightnessPage>();
+        sensors_ = winrt::make<winrt::TelaViva::implementation::SensorsPage>();
         advanced_ = winrt::make<winrt::TelaViva::implementation::AdvancedPage>();
         about_ =winrt::make<winrt::TelaViva::implementation::AboutPage>();
+
+        // The "Open the Sensors page" links of the Protection and Automatic brightness pages show the Sensors page.
+        const auto openSensors = [this] { SelectPage(SettingsPage::Sensors); };
+        winrt::get_self<implementation::ProtectionPage>(protection_)->SetOnOpenSensors(openSensors);
+        winrt::get_self<implementation::AutomaticBrightnessPage>(ambient_)->SetOnOpenSensors(openSensors);
 
         Nav().SelectionChanged([this](auto const&, auto const& args)
             {
@@ -190,6 +197,10 @@ namespace winrt::TelaViva::implementation
                 {
                     Nav().Content(ambient_);
                 }
+                else if (item == SensorsItem())
+                {
+                    Nav().Content(sensors_);
+                }
                 else if (item == AdvancedItem())
                 {
                     Nav().Content(advanced_);
@@ -200,9 +211,10 @@ namespace winrt::TelaViva::implementation
                 }
             });
 
-        // Closing the window ends an active calibration, which restores the Laptop and monitor levels.
+        // Closing the window ends an open sensor point session and an active calibration, which restore the monitor levels.
         Closed([this](auto const&, auto const&)
             {
+                winrt::get_self<implementation::AutomaticBrightnessPage>(ambient_)->EndSensorPoint();
                 winrt::get_self<implementation::AutomaticBrightnessPage>(ambient_)->EndCalibration(telaviva::CalibrationEndReason::WindowClosed);
             });
 
@@ -216,6 +228,7 @@ namespace winrt::TelaViva::implementation
         winrt::get_self<implementation::ProtectionPage>(protection_)->SetHost(host);
         winrt::get_self<implementation::KeyboardPage>(keyboard_)->SetHost(host);
         winrt::get_self<implementation::AutomaticBrightnessPage>(ambient_)->SetHost(host);
+        winrt::get_self<implementation::SensorsPage>(sensors_)->SetHost(host);
         winrt::get_self<implementation::AdvancedPage>(advanced_)->SetHost(host);
         winrt::get_self<implementation::AboutPage>(about_)->SetHost(host);
     }
@@ -236,6 +249,7 @@ namespace winrt::TelaViva::implementation
         setNavigationItem(ProtectionItem(), L"shield", "settings.tab.protection");
         setNavigationItem(KeyboardItem(), L"keyboard", "settings.tab.keyboard");
         setNavigationItem(AmbientItem(), L"sun", "settings.tab.ambient");
+        setNavigationItem(SensorsItem(), L"antenna", "settings.tab.sensors");
         setNavigationItem(AdvancedItem(), L"chip", "settings.tab.advanced");
         setNavigationItem(AboutItem(), L"info", "settings.tab.about");
 
@@ -243,6 +257,7 @@ namespace winrt::TelaViva::implementation
         winrt::get_self<implementation::ProtectionPage>(protection_)->RefreshStrings();
         winrt::get_self<implementation::KeyboardPage>(keyboard_)->RefreshStrings();
         winrt::get_self<implementation::AutomaticBrightnessPage>(ambient_)->RefreshStrings();
+        winrt::get_self<implementation::SensorsPage>(sensors_)->RefreshStrings();
         winrt::get_self<implementation::AdvancedPage>(advanced_)->RefreshStrings();
         winrt::get_self<implementation::AboutPage>(about_)->RefreshStrings();
     }
@@ -256,6 +271,7 @@ namespace winrt::TelaViva::implementation
         case SettingsPage::Protection: target = ProtectionItem(); break;
         case SettingsPage::Keyboard: target = KeyboardItem(); break;
         case SettingsPage::Ambient: target = AmbientItem(); break;
+        case SettingsPage::Sensors: target = SensorsItem(); break;
         case SettingsPage::Advanced: target = AdvancedItem(); break;
         case SettingsPage::About: target = AboutItem(); break;
         }

@@ -326,4 +326,233 @@ bool isValidMqttUsername(std::string_view username)
     return username.size() <= kMaxUsernameBytes && username.find('\0') == std::string_view::npos;
 }
 
+bool isValidSensorTopic(std::string_view topic)
+{
+    return !topic.empty() && topic.size() <= 256 && topic.find_first_of("#+") == std::string_view::npos &&
+           topic.find('\0') == std::string_view::npos;
+}
+
+bool isValidSensorField(std::string_view field)
+{
+    if (field.empty()) {
+        return true;
+    }
+    return field.size() <= 256 && field.front() == '/' && field.find('\0') == std::string_view::npos;
+}
+
+bool isValidBooleanPair(std::string_view present, std::string_view absent)
+{
+    const std::size_t presentLength = codePointCount(present);
+    const std::size_t absentLength = codePointCount(absent);
+    if (presentLength == 0 || presentLength > 64 || absentLength == 0 || absentLength > 64) {
+        return false;
+    }
+    // Compared byte by byte with ASCII letters folded; non-ASCII bytes are compared as they are.
+    const auto fold = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+    if (present.size() != absent.size()) {
+        return true;
+    }
+    for (std::size_t i = 0; i < present.size(); ++i) {
+        if (fold(present[i]) != fold(absent[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+// True when the id names an item of the given kind.
+bool isSensorOfKind(const SensorSettings& settings, const std::string& id, SensorKind kind)
+{
+    return std::any_of(settings.items.begin(), settings.items.end(),
+                       [&id, kind](const SensorItem& item) { return item.id == id && item.kind == kind; });
+}
+
+// Points keep their value as the key: a value that is already on the curve only takes the new brightness.
+std::vector<SensorCurvePoint>::iterator findPointWithValue(std::vector<SensorCurvePoint>& points, double value)
+{
+    return std::find_if(points.begin(), points.end(),
+                        [value](const SensorCurvePoint& point) { return point.value == value; });
+}
+
+bool isCurveBrightness(double brightness)
+{
+    return std::isfinite(brightness) && brightness >= kMinCurveBrightness && brightness <= kMaxCurveBrightness;
+}
+
+}  // namespace
+
+BrightnessSource brightnessSourceFor(bool ambientFollowEnabled, bool sensorBrightnessEnabled)
+{
+    if (sensorBrightnessEnabled) {
+        return BrightnessSource::Sensor;
+    }
+    return ambientFollowEnabled ? BrightnessSource::LaptopScreen : BrightnessSource::Off;
+}
+
+BrightnessSwitches brightnessSwitchesFor(BrightnessSource source, bool ambientFollowEnabled)
+{
+    switch (source) {
+    case BrightnessSource::Off:
+        return BrightnessSwitches{ false, false };
+    case BrightnessSource::LaptopScreen:
+        return BrightnessSwitches{ true, false };
+    case BrightnessSource::Sensor:
+        // The Laptop following switch is not changed, so it remembers the previous source.
+        return BrightnessSwitches{ ambientFollowEnabled, true };
+    }
+    return BrightnessSwitches{ ambientFollowEnabled, false };
+}
+
+bool laptopScreenOffered(bool laptopAvailable, BrightnessSource current)
+{
+    return laptopAvailable || current == BrightnessSource::LaptopScreen;
+}
+
+bool presenceUsesCamera(PresenceSource source)
+{
+    return source != PresenceSource::Sensor;
+}
+
+bool presenceUsesSensor(PresenceSource source)
+{
+    return source != PresenceSource::Camera;
+}
+
+void choosePresenceSource(SensorSettings& settings, PresenceSource source)
+{
+    settings.presenceSource = source;
+    if (!presenceUsesSensor(source)) {
+        return;
+    }
+    if (settings.presenceSensorId && isSensorOfKind(settings, *settings.presenceSensorId, SensorKind::Boolean)) {
+        return;
+    }
+    const std::vector<SensorItem> booleans = sensorsOfKind(settings, SensorKind::Boolean);
+    settings.presenceSensorId = booleans.size() == 1 ? std::optional<std::string>(booleans.front().id) : std::nullopt;
+}
+
+void setMonitorSensor(SensorSettings& settings, const std::string& monitorId, const std::optional<std::string>& sensorId)
+{
+    if (sensorId && !isSensorOfKind(settings, *sensorId, SensorKind::Numeric)) {
+        return;
+    }
+    const auto found = settings.monitors.find(monitorId);
+    if (found == settings.monitors.end()) {
+        if (sensorId) {
+            settings.monitors[monitorId].sensorId = sensorId;
+        }
+        return;
+    }
+    found->second.sensorId = sensorId;
+    if (!found->second.sensorId && found->second.curves.empty()) {
+        settings.monitors.erase(found);
+    }
+}
+
+std::vector<SensorCurvePoint> sensorCurveFor(const SensorSettings& settings, const std::string& monitorId,
+                                             const std::string& sensorId)
+{
+    const auto monitor = settings.monitors.find(monitorId);
+    if (monitor == settings.monitors.end()) {
+        return {};
+    }
+    const auto curve = monitor->second.curves.find(sensorId);
+    if (curve == monitor->second.curves.end()) {
+        return {};
+    }
+    std::vector<SensorCurvePoint> points = curve->second;
+    std::sort(points.begin(), points.end(),
+              [](const SensorCurvePoint& a, const SensorCurvePoint& b) { return a.value < b.value; });
+    return points;
+}
+
+bool addSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double value,
+                         double brightness)
+{
+    // Every check runs before anything changes, so a refused point leaves no empty entry behind.
+    if (!isSensorOfKind(settings, sensorId, SensorKind::Numeric) || !std::isfinite(value) || !isCurveBrightness(brightness)) {
+        return false;
+    }
+    const auto found = settings.monitors.find(monitorId);
+    const std::vector<SensorCurvePoint>* curve = nullptr;
+    std::size_t curveCount = 0;
+    if (found != settings.monitors.end()) {
+        curveCount = found->second.curves.size();
+        const auto existingCurve = found->second.curves.find(sensorId);
+        if (existingCurve != found->second.curves.end()) {
+            curve = &existingCurve->second;
+        }
+    }
+    if (curve == nullptr) {
+        // A new curve for this sensor counts against the monitor's curve limit.
+        if (curveCount >= kMaxCurvesPerMonitor) {
+            return false;
+        }
+    } else {
+        // A new value counts against the point limit; a value already on the curve only changes its brightness.
+        const bool replaces = std::any_of(curve->begin(), curve->end(),
+                                          [value](const SensorCurvePoint& point) { return point.value == value; });
+        if (!replaces && curve->size() >= kMaxCurvePoints) {
+            return false;
+        }
+    }
+
+    std::vector<SensorCurvePoint>& points = settings.monitors[monitorId].curves[sensorId];
+    const auto existing = findPointWithValue(points, value);
+    if (existing != points.end()) {
+        existing->brightness = brightness;
+        return true;
+    }
+    const auto at = std::upper_bound(points.begin(), points.end(), value,
+                                     [](double v, const SensorCurvePoint& point) { return v < point.value; });
+    points.insert(at, SensorCurvePoint{ value, brightness });
+    return true;
+}
+
+bool canAddSensorCurvePoint(const SensorSettings& settings, const std::string& monitorId, const std::string& sensorId,
+                            double value, double brightness)
+{
+    SensorSettings copy = settings;
+    return addSensorCurvePoint(copy, monitorId, sensorId, value, brightness);
+}
+
+bool removeSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double value)
+{
+    const auto monitorIt = settings.monitors.find(monitorId);
+    if (monitorIt == settings.monitors.end()) {
+        return false;
+    }
+    MonitorSensorSettings& monitor = monitorIt->second;
+    const auto curveIt = monitor.curves.find(sensorId);
+    if (curveIt == monitor.curves.end()) {
+        return false;
+    }
+    std::vector<SensorCurvePoint>& points = curveIt->second;
+    const auto point = findPointWithValue(points, value);
+    if (point == points.end()) {
+        return false;
+    }
+    points.erase(point);
+    if (points.empty()) {
+        monitor.curves.erase(curveIt);
+    }
+    if (!monitor.sensorId && monitor.curves.empty()) {
+        settings.monitors.erase(monitorIt);
+    }
+    return true;
+}
+
+std::vector<SensorItem> sensorsOfKind(const SensorSettings& settings, SensorKind kind)
+{
+    std::vector<SensorItem> items;
+    for (const SensorItem& item : settings.items) {
+        if (item.kind == kind) {
+            items.push_back(item);
+        }
+    }
+    return items;
+}
+
 }  // namespace telaviva

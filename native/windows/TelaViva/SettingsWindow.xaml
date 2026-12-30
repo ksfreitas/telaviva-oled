@@ -33,6 +33,7 @@
                 <NavigationViewItem x:Name="ProtectionItem" />
                 <NavigationViewItem x:Name="KeyboardItem" />
                 <NavigationViewItem x:Name="AmbientItem" />
+                <NavigationViewItem x:Name="SensorsItem" />
                 <NavigationViewItem x:Name="AdvancedItem" />
                 <NavigationViewItem x:Name="AboutItem" />
             </NavigationView.MenuItems>

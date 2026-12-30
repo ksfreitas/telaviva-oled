@@ -17,6 +17,8 @@ private struct MonitorCardStatusTests {
         settlingStatusesAreNotFailures()
         missingFieldsCountAsStableAndReady()
         healthyMonitorHasNoStatus()
+        followCaptionsFollowTheWindowsRules()
+        subtitleGivesFollowCaptionsTheirPlace()
         print("Monitor card status tests passed")
     }
 
@@ -77,5 +79,54 @@ private struct MonitorCardStatusTests {
 
     private static func healthyMonitorHasNoStatus() {
         expect(key() == nil, "a healthy monitor has no status line")
+    }
+
+    /// Each row of the Windows followSubtitleKey: the follow state pair and the caption it gives, or none.
+    private static func followCaptionsFollowTheWindowsRules() {
+        let rows: [(String, String, String?)] = [
+            ("laptop", "following", "popup.followsBuiltIn"),
+            ("laptop", "fallback", "flyout.sensorFallbackLaptop"),
+            ("none", "fallback", "flyout.sensorFallbackManual"),
+            ("sensor", "fallback", "flyout.sensorFallbackManual"),
+            ("none", "held", "flyout.sensorHeld"),
+            ("sensor", "held", "flyout.sensorHeld"),
+            ("none", "waiting", "flyout.sensorWaiting"),
+            ("sensor", "following", "flyout.followsSensor"),
+            ("sensor", "calibrating", nil),
+            ("none", "following", nil),
+            ("none", "off", nil),
+            ("none", "not_configured", nil),
+        ]
+        for (followActive, sensorFollow, expected) in rows {
+            expect(MonitorCardStatus.followKey(followActive: followActive, sensorFollow: sensorFollow) == expected,
+                   "follow \(followActive)/\(sensorFollow) gives \(String(describing: expected))")
+        }
+    }
+
+    /// The card subtitle: the MacBook screen's follow caption wins, while an error status keeps priority over the sensor captions.
+    private static func subtitleGivesFollowCaptionsTheirPlace() {
+        expect(MonitorCardStatus.subtitleKey(followActive: "laptop", sensorFollow: "following",
+                                             statusKey: "flyout.status.unavailable") == "popup.followsBuiltIn",
+               "a card the MacBook screen follows shows its follow caption even when not ready")
+        expect(MonitorCardStatus.subtitleKey(followActive: "sensor", sensorFollow: "following",
+                                             statusKey: "flyout.status.unavailable") == "flyout.status.unavailable",
+               "an error status keeps priority over the sensor caption")
+        expect(MonitorCardStatus.subtitleKey(followActive: "none", sensorFollow: "fallback",
+                                             statusKey: "flyout.status.unsupported") == "flyout.status.unsupported",
+               "an unsupported control keeps priority over the manual fallback caption")
+        expect(MonitorCardStatus.subtitleKey(followActive: "sensor", sensorFollow: "following", statusKey: nil)
+               == "flyout.followsSensor",
+               "a ready sensor-driven card says it follows a sensor")
+        expect(MonitorCardStatus.subtitleKey(followActive: "none", sensorFollow: "held", statusKey: nil)
+               == "flyout.sensorHeld",
+               "a ready card held at a manual level says so")
+        expect(MonitorCardStatus.subtitleKey(followActive: "laptop", sensorFollow: "fallback", statusKey: "flyout.status.asleep")
+               == "flyout.sensorFallbackLaptop",
+               "a MacBook-followed card in fallback names the MacBook screen, even when asleep")
+        expect(MonitorCardStatus.subtitleKey(followActive: "none", sensorFollow: "off", statusKey: nil) == nil,
+               "a ready card with no follow caption shows none")
+        expect(MonitorCardStatus.subtitleKey(followActive: "none", sensorFollow: "off", statusKey: "flyout.status.asleep")
+               == "flyout.status.asleep",
+               "a status shows on a card with no follow caption")
     }
 }

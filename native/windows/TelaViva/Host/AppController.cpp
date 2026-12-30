@@ -4,6 +4,7 @@
 #include "Host/Dxva2PortProvider.h"
 #include "Host/OsdController.h"
 #include "Host/PlatformWindow.h"
+#include "Host/SensorService.h"
 #include "Host/Strings.h"
 #include "Host/ThreadExecutor.h"
 
@@ -47,6 +48,7 @@
 #include "Platform/ProtectionRules.h"
 #include "Platform/Scheduler.h"
 #include "Platform/ScreensaverMonitor.h"
+#include "Platform/SensorStatusText.h"
 #include "Platform/ScreensaverStarter.h"
 #include "Platform/SelftestFrame.h"
 #include "Platform/SessionEvents.h"
@@ -372,18 +374,29 @@ SliderState buildSlider(const MonitorSnapshot& monitor, const std::string& featu
     return slider;
 }
 
-// Presence as the flyout and tray show it. Protection off reads as Off; a missing or unknown
-// presence reads as absent, as the macOS status item does.
+// Presence as the flyout and tray show it. With a sensor in the source, the core's presence state decides: present or
+// waiting reads as detected, absent as absent, and off or unknown as off. The camera source keeps its own rule. Protection
+// off reads as Off; a missing or unknown camera presence reads as absent, as the macOS status item does.
 PresenceIcon presenceFor(const Snapshot& snapshot)
 {
+    const PresenceSnapshot& presence = snapshot.presence;
+    if (presence.source != PresenceSource::Camera) {
+        if (presence.state == "present" || presence.state == "waiting") {
+            return PresenceIcon::Detected;
+        }
+        if (presence.state == "absent") {
+            return PresenceIcon::Absent;
+        }
+        return PresenceIcon::Off;
+    }
     if (!snapshot.settings.presence_protection_enabled) {
         return PresenceIcon::Off;
     }
-    const auto& presence = snapshot.camera.presence;
-    if (presence && *presence == "present") {
+    const auto& cameraPresence = snapshot.camera.presence;
+    if (cameraPresence && *cameraPresence == "present") {
         return PresenceIcon::Detected;
     }
-    if (presence && *presence == "insufficient_light") {
+    if (cameraPresence && *cameraPresence == "insufficient_light") {
         return PresenceIcon::LowLight;
     }
     return PresenceIcon::Absent;
@@ -413,7 +426,8 @@ MonitorCardState buildCard(const Snapshot& snapshot, const MonitorSnapshot& moni
     card.controllable = stable && awake && anySupported;
     // Protection controls.
     const SettingsSnapshot& settings = snapshot.settings;
-    const bool followed = snapshot.ambient.active && monitor.follow == "eligible";
+    // Followed means the Laptop sets this monitor's brightness now. A sensor-driven monitor keeps its brightness slider.
+    const bool followed = monitor.followActive == "laptop";
     card.followed = followed;
     const bool monitorProtected = isMonitorProtected(settings.protection_disabled, monitor.id);
     card.protectionToggleVisible =
@@ -438,10 +452,14 @@ MonitorCardState buildCard(const Snapshot& snapshot, const MonitorSnapshot& moni
         card.status = Str("flyout.status.ready");
     }
 
-    // The subtitle explains a card that is not plain: it follows the Laptop, or its status is not ready.
-    if (followed) {
-        card.subtitle = Str("flyout.followsLaptop");
-    } else if (card.status != Str("flyout.status.ready")) {
+    // The subtitle explains a card that is not plain: how the Laptop or a sensor sets its brightness, or its status when
+    // it is not ready. A followed card shows the follow caption even when not ready; otherwise a status that is not ready
+    // keeps priority over the sensor captions.
+    const std::string followKey = telaviva::followSubtitleKey(monitor.followActive, monitor.sensorFollow);
+    const bool ready = card.status == Str("flyout.status.ready");
+    if (!followKey.empty() && (followed || ready)) {
+        card.subtitle = Str(followKey);
+    } else if (!ready) {
         card.subtitle = card.status;
     }
 
@@ -531,14 +549,31 @@ FlyoutState buildFlyoutState(const Snapshot& snapshot, const telaviva::ControlsD
     }
 
     state.presence = presenceFor(snapshot);
-    state.cameraLowLight = (state.presence == PresenceIcon::LowLight);
+    const PresenceSnapshot& presence = snapshot.presence;
+    state.presenceFromSensor = presence.source != PresenceSource::Camera;
+    // Low light is the camera's own state, so its banner stays while the camera takes part in presence. It is the same
+    // rule as the camera source: protection on and the camera reporting insufficient light.
+    const bool cameraTakesPart = presence.source != PresenceSource::Sensor;
+    state.cameraLowLight = cameraTakesPart && snapshot.settings.presence_protection_enabled && snapshot.camera.presence &&
+        *snapshot.camera.presence == "insufficient_light";
 
     // The same status key, warning and suffix as the Settings page, from the shared helper.
     const telaviva::CameraStatusText status = telaviva::cameraStatusText(snapshot.camera);
-    state.cameraText = cameraLine(status.statusKey, status.sensorSuffixKey);
-    state.cameraNotice.visible = status.attention;
-    state.cameraNotice.permission = status.statusKey == "permission";
-    state.cameraNotice.text = state.cameraText;
+    if (presence.source == PresenceSource::Sensor) {
+        // A sensor source replaces the camera line with the presence line, and the camera notice is not shown.
+        state.cameraText = Str(telaviva::sensorPresenceKey(presence));
+    } else {
+        state.cameraText = cameraLine(status.statusKey, status.sensorSuffixKey);
+        state.cameraNotice.visible = status.attention;
+        state.cameraNotice.permission = status.statusKey == "permission";
+        state.cameraNotice.text = state.cameraText;
+    }
+    // Camera and sensor keeps the camera line and adds the sensor's problem under it, when there is a known one.
+    const std::string problemKey = telaviva::presenceProblemKey(presence);
+    if (presence.source == PresenceSource::CameraAndSensor && !problemKey.empty()) {
+        state.presenceProblem = Str(problemKey);
+    }
+    state.presenceAttention = presence.source != PresenceSource::Camera && telaviva::presenceNeedsAttention(presence);
     return state;
 }
 
@@ -860,6 +895,11 @@ struct AppController::Services {
     // the keep-awake report does. It is built after the bridge and reset in shutdown(), before the bridge drains.
     telaviva::WorkStationLocker sessionLocker;
     std::unique_ptr<telaviva::LockCoordinator> lockCoordinator;
+
+    // ---- MQTT sensors (T027). Built in the constructor, before the session and power callbacks, which reach it
+    // through s.sensors. It creates no session until a snapshot carries a sensor configuration; stop() ends it in
+    // shutdown(), before the bridge drains, and it is reset after the snapshot thread has been joined. ----
+    std::unique_ptr<SensorService> sensors;
 
     // Runs work on the UI thread: at once when the caller is already there, otherwise queued. A queued call checks
     // alive first. Does nothing before setUiDispatcher.
@@ -1618,6 +1658,15 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     s.keepAwake = std::make_shared<KeepAwakeController>(*s.keepAwakeBackend, s.scheduler, s.clock);
     const std::weak_ptr<Win32KeepAwakeBackend> keepAwakeBackendWeak = s.keepAwakeBackend;
 
+    // The MQTT service submits its sensor ticks through the bridge, which outlives it: shutdown() stops it before the
+    // bridge drains. Nothing connects until a snapshot carries a sensor configuration.
+    {
+        CoreBridge* sensorBridge = s.bridge.get();
+        s.sensors = std::make_unique<SensorService>(s.scheduler, [sensorBridge](const std::string& json) {
+            static_cast<void>(sensorBridge->submit(json));
+        });
+    }
+
     // The DDC controller is the only target of these callbacks, and it outlives the session object.
     DdcController* ddc = s.ddc.get();
     SessionEventCallbacks events;
@@ -1646,13 +1695,17 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
             backend->setSystemSleeping(false);
             reportKeepAwakeSession();
         }
+        // The MQTT session reconnects at once after a wake. Session lock events are not routed to it, so a lock never stops it.
+        s.sensors->resume();
     };
     // Runs in the suspend notification with a tight time budget, so it does nothing else.
-    events.onSuspend = [this, keepAwakeBackendWeak] {
+    events.onSuspend = [this, &s, keepAwakeBackendWeak] {
         if (const auto backend = keepAwakeBackendWeak.lock()) {
             backend->setSystemSleeping(true);
             reportKeepAwakeSession();
         }
+        // Only posts work to the MQTT executor, so the budget holds.
+        s.sensors->suspend();
     };
     events.onSessionLock = [this, &s, keepAwakeBackendWeak](bool locked) {
         if (const auto backend = keepAwakeBackendWeak.lock()) {
@@ -1873,9 +1926,13 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     // thread, so no lock of publish() is held.
     s.bridge->addSink([this, &s](const Snapshot& snapshot) {
         s.publish(snapshot);
-        // A core that stays suspended re-reports the local state, as the macOS menu bar does.
+        // The MQTT session takes its server and sensor settings, and its next tick, from the same snapshot.
+        s.sensors->publish(snapshot.settings.sensors, snapshot.sensors.nextTickInMs);
+        // A core that stays suspended re-reports the local state, as the macOS menu bar does. A camera that rests
+        // because the sensor sees someone is suspended too.
         if (keepAwakeAccepting_ && snapshot.settings.keep_awake_with_presence &&
-            snapshot.camera.mode == "suspended" && snapshot.camera.displayStatus == "suspended" &&
+            snapshot.camera.mode == "suspended" &&
+            (snapshot.camera.displayStatus == "suspended" || snapshot.camera.displayStatus == "suspended_sensor_present") &&
             keepAwakeCameraMonitoringAllowed(s.keepAwakeBackend->safetyState())) {
             reportKeepAwakeSession();
         }
@@ -1920,6 +1977,8 @@ AppController::~AppController()
     // Joins the snapshot thread, which still calls ddc, controls, driver and calibration. The driver and the
     // controls must outlive this join, because publish() calls them on that thread.
     s.bridge.reset();
+    // The MQTT session was stopped in shutdown(), and the snapshot thread that used it has now been joined.
+    s.sensors.reset();
     // Keep awake goes after the join, since the snapshot thread reaches it through the sink until then. The
     // controller goes first, because it releases the request through the backend.
     s.keepAwake.reset();
@@ -2065,6 +2124,9 @@ void AppController::shutdown()
     s.screensaverOs.reset();
     // Closes the camera and cancels its timers while the core still drains.
     s.driver->shutdown();
+    // The MQTT session closes its connections and stops before the bridge drains, because its executor submits
+    // through the bridge. The snapshot thread stops using it from here on.
+    s.sensors->stop();
     // The controls stop before the protection flush and the core drain: no later draft, key or DDC
     // completion reaches them. DDC stops last, below.
     s.controls->shutdown();
@@ -2230,6 +2292,70 @@ int AppController::submit(const std::string& json)
         }
     }
     return s.bridge->submit(json);
+}
+
+std::optional<double> AppController::monitorBrightnessPercent(const std::string& monitorId)
+{
+    Services& s = *services_;
+    std::lock_guard<std::mutex> lock(s.settingsMutex);
+    for (const MonitorSnapshot& monitor : s.latestSnapshot.monitors) {
+        if (monitor.id == monitorId) {
+            const ChannelSnapshot& channel = monitor.brightness;
+            if (!channel.observed && !channel.raw) {
+                return std::nullopt;
+            }
+            return observedPercent(channel);
+        }
+    }
+    return std::nullopt;
+}
+
+void AppController::setMonitorBrightness(const std::string& monitorId, double value)
+{
+    // The same path as the flyout slider, so the write is the one the popup makes.
+    setBrightness(monitorId, value);
+}
+
+// ---- MQTT sensors, for the Sensors page and the Add sensor dialog. The service keeps the password; the pages never get it back. ----
+
+uint64_t AppController::sensorNowMs()
+{
+    return services_->sensors->nowMs();
+}
+
+bool AppController::sensorPasswordSaved(const std::string& host, uint16_t port)
+{
+    return services_->sensors->passwordSaved(host, port);
+}
+
+bool AppController::saveSensorPassword(const std::string& host, uint16_t port, const std::string& password)
+{
+    return services_->sensors->savePassword(host, port, password);
+}
+
+void AppController::forgetSensorPassword(const std::string& host, uint16_t port)
+{
+    services_->sensors->forgetPassword(host, port);
+}
+
+void AppController::startSensorBrowse(const telaviva::SensorServerSettings& server)
+{
+    services_->sensors->browseStart(server);
+}
+
+void AppController::stopSensorBrowse()
+{
+    services_->sensors->browseStop();
+}
+
+void AppController::listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)> onResult)
+{
+    Services& s = *services_;
+    // The executor delivers the result on its own thread; it is handed to the UI thread here. postToUi drops a result
+    // that arrives after the controller starts to go.
+    s.sensors->browseList([ui = s.ui, onResult = std::move(onResult)](const telaviva::MqttBrowseSnapshot& snapshot) {
+        postToUi(*ui, [onResult, snapshot] { onResult(snapshot); });
+    });
 }
 
 telaviva::LaunchResult AppController::setLaunchAtLogin(bool enable)

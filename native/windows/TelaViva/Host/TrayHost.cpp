@@ -95,6 +95,14 @@ RECT TrayHost::iconRect() const {
     return rect;
 }
 
+void TrayHost::setPresenceSource(bool fromSensor) {
+    if (fromSensor_ == fromSensor) {
+        return;
+    }
+    fromSensor_ = fromSensor;
+    modifyIcon();
+}
+
 void TrayHost::refreshStrings() {
     currentStrings_ = strings_();
     modifyIcon();
@@ -167,6 +175,10 @@ NOTIFYICONDATAW TrayHost::fullData() const {
 }
 
 const std::wstring& TrayHost::tooltipFor(TrayState state) const {
+    // A sensor reports presence only, so its wording has no face and no light: LowLight never reaches it.
+    if (fromSensor_) {
+        return state == TrayState::Detected ? currentStrings_.tooltipSensorDetected : currentStrings_.tooltipSensorAbsent;
+    }
     switch (state) {
     case TrayState::Detected: return currentStrings_.tooltipDetected;
     case TrayState::Absent: return currentStrings_.tooltipAbsent;

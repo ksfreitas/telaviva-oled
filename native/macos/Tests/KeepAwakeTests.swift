@@ -274,6 +274,35 @@ private func runSessionReconciliationTests() {
         keepAwakeEnabled: true, cameraMode: "suspended", displayStatus: "suspended_display_sleep",
         localMonitoringAllowed: true
     ) == nil, "display sleep suspension does not trigger a session reconciliation")
+    // A camera that rests because a sensor sees someone is inactive in the same way as the generic suspended state.
+    expect(KeepAwakeSessionReconciliation.sessionValueToResubmit(
+        keepAwakeEnabled: true, cameraMode: "suspended", displayStatus: "suspended_sensor_present",
+        localMonitoringAllowed: true
+    ) == true, "a camera resting for a sensor reconciles the session while unlocked")
+    expect(KeepAwakeSessionReconciliation.sessionValueToResubmit(
+        keepAwakeEnabled: true, cameraMode: "suspended", displayStatus: "suspended_sensor_present",
+        localMonitoringAllowed: false
+    ) == nil, "a locally locked session is never reopened while a sensor rests the camera")
+}
+
+/// The status line names the sensor only when a sensor takes part in presence; the other statuses ignore the source.
+private func runStatusKeyTests() {
+    expect(KeepAwakeStatus.awaitingPresence.statusKey(presenceSource: "camera") == "keepAwake.status.awaiting",
+           "the camera source keeps the face wording while awaiting")
+    expect(KeepAwakeStatus.awaitingPresence.statusKey(presenceSource: "sensor") == "keepAwake.status.awaitingSensor",
+           "the sensor source names the presence sensor while awaiting")
+    expect(KeepAwakeStatus.awaitingPresence.statusKey(presenceSource: "camera_and_sensor") == "keepAwake.status.awaitingBoth",
+           "camera and sensor name a presence detection while awaiting")
+    expect(KeepAwakeStatus.active.statusKey(presenceSource: "sensor") == "keepAwake.status.active",
+           "an active status does not depend on the source")
+    expect(KeepAwakeStatus.disabled.statusKey(presenceSource: "camera_and_sensor") == "keepAwake.status.disabled",
+           "a disabled status does not depend on the source")
+    expect(KeepAwakeStatus.permissionRequired.statusKey(presenceSource: "sensor") == "keepAwake.status.permission",
+           "a permission status does not depend on the source")
+    expect(KeepAwakeStatus.unavailable.statusKey(presenceSource: "camera") == "keepAwake.status.unavailable",
+           "an unavailable status does not depend on the source")
+    expect(KeepAwakeStatus.suspended.statusKey(presenceSource: "sensor") == "keepAwake.status.suspended",
+           "a suspended status does not depend on the source")
 }
 
 @main
@@ -286,6 +315,7 @@ private struct KeepAwakeTestMain {
         runCameraEligibilityTests()
         runGuardResumeFenceTests()
         runSessionReconciliationTests()
+        runStatusKeyTests()
         print("KeepAwakeTests: all checks passed")
     }
 }

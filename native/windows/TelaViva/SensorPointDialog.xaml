@@ -1,0 +1,41 @@
+<!-- Copyright (c) Microsoft Corporation.
+     Licensed under the MIT License. -->
+<ContentDialog
+    x:Class="TelaViva.SensorPointDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    MinWidth="420"
+    MaxWidth="560"
+    DefaultButton="Primary">
+
+    <!-- Text, labels and button labels are set in code from Str(key) (ADR 0015). -->
+    <StackPanel Spacing="12">
+        <TextBlock x:Name="HelpText" TextWrapping="Wrap" />
+
+        <!-- Use the current light: the live value of the sensor, and the monitor brightness that goes with it. -->
+        <StackPanel x:Name="LightPanel" Spacing="12">
+            <TextBlock x:Name="SensorValueText" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <TextBlock x:Name="NoValueText" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" />
+            <TextBlock x:Name="BrightnessLabel" Style="{StaticResource CaptionTextBlockStyle}" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Slider x:Name="BrightnessSlider" Grid.Column="0" StepFrequency="1" />
+                <TextBlock x:Name="BrightnessText" Grid.Column="1" VerticalAlignment="Center" MinWidth="48" Margin="12,0,0,0" />
+            </Grid>
+        </StackPanel>
+
+        <!-- Add a value: the sensor value and the brightness, typed. Their headers are set in code. -->
+        <StackPanel x:Name="TypedPanel" Spacing="12" Visibility="Collapsed">
+            <NumberBox x:Name="ValueBox" Width="200" SpinButtonPlacementMode="Compact" />
+            <NumberBox x:Name="TypedBrightnessBox" Width="200" SpinButtonPlacementMode="Compact" />
+        </StackPanel>
+
+        <TextBlock x:Name="FullText" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed" />
+    </StackPanel>
+</ContentDialog>

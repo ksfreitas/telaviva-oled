@@ -8,12 +8,28 @@ enum PresenceIconState: Equatable, Hashable {
     case absent
     /// The camera cannot see well enough to decide.
     case dark
+    /// Protection is off, or a sensor source has no known state. Drawn like absent, as the Windows tray does.
+    case off
 
     init(presence: String?) {
         switch presence {
         case "present": self = .detected
         case "insufficient_light": self = .dark
         default: self = .absent
+        }
+    }
+
+    /// The state of a snapshot's presence object. The camera source keeps `init(presence:)` on the camera's own value.
+    /// A sensor source reads the core's state: present or waiting is detected, absent is absent, and off or unknown is off.
+    init(presence: CorePresence, cameraPresence: String?) {
+        if presence.source == .camera {
+            self = PresenceIconState(presence: cameraPresence)
+        } else if presence.detected {
+            self = .detected
+        } else if presence.state == "absent" {
+            self = .absent
+        } else {
+            self = .off
         }
     }
 }
@@ -35,11 +51,12 @@ enum StatusItemIcon {
         return image
     }
 
-    static func accessibilityDescription(for state: PresenceIconState, locale: String?) -> String {
+    /// The status item's label. A sensor source (`sensor` true) speaks of presence and never of a face; the camera keeps its own.
+    static func accessibilityDescription(for state: PresenceIconState, sensor: Bool = false, locale: String?) -> String {
         let key: String
         switch state {
-        case .detected: key = "statusItem.presence.detected"
-        case .absent: key = "statusItem.presence.absent"
+        case .detected: key = sensor ? "statusItem.presence.sensorDetected" : "statusItem.presence.detected"
+        case .absent, .off: key = sensor ? "statusItem.presence.sensorAbsent" : "statusItem.presence.absent"
         case .dark: key = "statusItem.presence.dark"
         }
         return AppText.string(key, locale: locale)
@@ -73,7 +90,7 @@ enum StatusItemIcon {
             let ring = NSBezierPath(ovalIn: NSRect(x: 7, y: 5.5, width: 4, height: 4))
             ring.lineWidth = 1.1
             ring.stroke()
-        case .absent:
+        case .absent, .off:
             break
         }
     }

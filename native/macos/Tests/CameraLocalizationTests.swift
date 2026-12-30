@@ -63,6 +63,45 @@ enum CameraLocalizationTests {
         expectAbsenceStrings()
         expectOsdKeys()
         expectFaceConfidenceKeys()
+        expectSensorPresenceLines()
+        expectSuspendedSensorPresentText()
+    }
+
+    /// The header and the warning under a sensor source: the presence text replaces the camera line, the camera's low light
+    /// never shows, and the problem text appears under the camera line only with camera and sensor together.
+    private static func expectSensorPresenceLines() {
+        let sensorPresent = decodeSnapshot(#"{"camera": {"status": "ready", "presence": "insufficient_light"}, "presence": {"source": "sensor", "state": "present", "by": "sensor", "problem": null}}"#)
+        expect(AppText.cameraInLowLight(sensorPresent), equals: false)
+        expect(AppText.cameraStatusKind(sensorPresent), equals: .ok)
+        expect(AppText.presenceStatus(sensorPresent, locale: "en-US"), equals: "Presence: detected")
+        expect(AppText.presenceStatus(sensorPresent, locale: "pt-BR"), equals: "Presença: detectada")
+        expect(AppText.presenceProblem(sensorPresent, locale: "en-US") == nil, equals: true)
+
+        let sensorOffline = decodeSnapshot(#"{"presence": {"source": "sensor", "state": "unknown", "by": null, "problem": "sensor_offline"}}"#)
+        expect(AppText.cameraStatusKind(sensorOffline), equals: .warning)
+        expect(AppText.presenceStatus(sensorOffline, locale: "en-US"), equals: "Presence sensor offline")
+
+        let sensorWaiting = decodeSnapshot(#"{"presence": {"source": "sensor", "state": "unknown", "by": null, "problem": "sensor_waiting"}}"#)
+        expect(AppText.cameraStatusKind(sensorWaiting), equals: .neutral)
+        expect(AppText.presenceStatus(sensorWaiting, locale: "en-US"), equals: "Waiting for the presence sensor")
+
+        let cameraAndSensor = decodeSnapshot(#"{"camera": {"status": "ready", "presence": "absent"}, "presence": {"source": "camera_and_sensor", "state": "absent", "by": "camera", "problem": "server_disconnected"}}"#)
+        expect(AppText.presenceProblem(cameraAndSensor, locale: "en-US") ?? "", equals: "Sensor server disconnected")
+        expect(AppText.cameraStatusKind(cameraAndSensor), equals: .warning)
+
+        let cameraOnly = decodeSnapshot(#"{"camera": {"status": "ready", "presence": "absent"}, "presence": {"source": "camera", "state": "absent", "by": "camera", "problem": "server_disconnected"}}"#)
+        expect(AppText.presenceProblem(cameraOnly, locale: "en-US") == nil, equals: true)
+        expect(AppText.cameraStatusKind(cameraOnly), equals: .neutral)
+    }
+
+    /// The camera status "suspended_sensor_present" has its own text and no attention style.
+    private static func expectSuspendedSensorPresentText() {
+        expect(AppText.cameraInlineStatus(status: "suspended_sensor_present", locale: "en-US"),
+               equals: "Camera: Resting while the sensor detects someone")
+        expect(AppText.cameraInlineStatus(status: "suspended_sensor_present", locale: "pt-BR"),
+               equals: "Câmera: Em repouso enquanto o sensor detecta alguém")
+        let resting = decodeSnapshot(#"{"camera": {"mode": "suspended", "status": "ready", "display_status": "suspended_sensor_present"}}"#)
+        expect(AppText.cameraStatusKind(resting), equals: .neutral)
     }
 
     private static func expectMonitorControlHelpKeys() {
@@ -211,6 +250,11 @@ enum CameraLocalizationTests {
             json = "{\"camera\": {\"status\": \"ready\"\(field)}}"
         }
         return try! JSONDecoder().decode(CoreSnapshot.self, from: Data(json.utf8))
+    }
+
+    /// Decodes a core snapshot from its JSON text.
+    private static func decodeSnapshot(_ json: String) -> CoreSnapshot {
+        try! JSONDecoder().decode(CoreSnapshot.self, from: Data(json.utf8))
     }
 
     private static func expect(_ actual: Bool, equals expected: Bool) {

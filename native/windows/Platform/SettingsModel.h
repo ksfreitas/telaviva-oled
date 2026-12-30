@@ -76,4 +76,8 @@ std::string buildSelectMonitoredDisplayPayload(const std::optional<std::string>&
 // so an unrelated save never re-sends the MQTT configuration.
 std::string buildSensorsPayload(const SensorSettings& sensors);
 
+// Returns the one update_settings message that sets the Laptop following switch and the whole sensors object together, so
+// the Automatic brightness source changes in a single command.
+std::string buildBrightnessSourcePayload(bool ambientFollowEnabled, const SensorSettings& sensors);
+
 }  // namespace telaviva

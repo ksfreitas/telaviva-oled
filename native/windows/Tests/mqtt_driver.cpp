@@ -565,23 +565,70 @@ TEST(mqtt_driver_sensor_tick_fires_after_the_delay_with_the_current_time)
     CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{0});
 }
 
-TEST(mqtt_driver_sensor_tick_call_replaces_the_pending_one_and_nullopt_cancels_it)
+// The clock starts at 1000 in these tests, so setSensorTick(500) is due at 1500.
+TEST(mqtt_driver_sensor_tick_later_request_keeps_the_earlier_pending_tick)
 {
     Rig rig;
     rig.driver.setSensorTick(500);
+    // Snapshots keep asking for a later tick; the earlier one must not be postponed.
+    rig.driver.setSensorTick(2000);
     rig.driver.setSensorTick(2000);
     CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{1});
 
-    advanceBoth(rig, 1000);
+    advanceBoth(rig, 499);
     CHECK_EQ(rig.commands.size(), std::size_t{0});
-    advanceBoth(rig, 1000);
+    advanceBoth(rig, 1);
     CHECK_EQ(rig.commands.size(), std::size_t{1});
+    if (!rig.commands.empty()) {
+        CHECK(rig.commands[0] == R"json({"type":"sensor_tick","at_ms":1500})json");
+    }
+    CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{0});
+}
 
+TEST(mqtt_driver_sensor_tick_earlier_request_replaces_the_pending_one)
+{
+    Rig rig;
+    rig.driver.setSensorTick(2000);
+    rig.driver.setSensorTick(500);
+    CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{1});
+
+    advanceBoth(rig, 500);
+    CHECK_EQ(rig.commands.size(), std::size_t{1});
+    if (!rig.commands.empty()) {
+        CHECK(rig.commands[0] == R"json({"type":"sensor_tick","at_ms":1500})json");
+    }
+
+    // The replaced timer does not fire later.
+    advanceBoth(rig, 5000);
+    CHECK_EQ(rig.commands.size(), std::size_t{1});
+    CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{0});
+}
+
+TEST(mqtt_driver_sensor_tick_next_request_schedules_normally_after_a_tick_fires)
+{
+    Rig rig;
+    rig.driver.setSensorTick(500);
+    advanceBoth(rig, 500);
+    CHECK_EQ(rig.commands.size(), std::size_t{1});
+    CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{0});
+
+    // Requested at clock 1500, so due at 3500.
+    rig.driver.setSensorTick(2000);
+    CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{1});
+    advanceBoth(rig, 1999);
+    CHECK_EQ(rig.commands.size(), std::size_t{1});
+    advanceBoth(rig, 1);
+    CHECK_EQ(rig.commands.size(), std::size_t{2});
+}
+
+TEST(mqtt_driver_sensor_tick_nullopt_cancels_the_pending_one)
+{
+    Rig rig;
     rig.driver.setSensorTick(1000);
     rig.driver.setSensorTick(std::nullopt);
     CHECK_EQ(rig.scheduler.pendingCount(), std::size_t{0});
     advanceBoth(rig, 5000);
-    CHECK_EQ(rig.commands.size(), std::size_t{1});
+    CHECK_EQ(rig.commands.size(), std::size_t{0});
 }
 
 TEST(mqtt_driver_shutdown_closes_everything_and_delivers_nothing_afterwards)

@@ -228,6 +228,29 @@ final class CoreBridge: ObservableObject {
         ["type": "update_settings", "settings": ["sensors": sensors.json]]
     }
 
+    /// Writes the Automatic brightness source: both switches and the whole `sensors` object in one `update_settings`,
+    /// so the core never sees one switch without the other.
+    @discardableResult
+    func updateBrightnessSource(ambientFollow: Bool, sensors: SensorSettings) -> Bool {
+        submit(CoreBridge.brightnessSourceCommand(ambientFollow: ambientFollow, sensors: sensors))
+    }
+
+    /// The `update_settings` body of the Automatic brightness source. Pure, so the payload can be checked without a running core.
+    static func brightnessSourceCommand(ambientFollow: Bool, sensors: SensorSettings) -> [String: Any] {
+        ["type": "update_settings", "settings": ["ambient_follow_enabled": ambientFollow, "sensors": sensors.json]]
+    }
+
+    /// Starts (`active` true) or ends the sensor calibration of one monitor: the point sheet's session with the sensor.
+    @discardableResult
+    func submitSensorCalibration(monitorID: String, active: Bool) -> Bool {
+        submit(CoreBridge.sensorCalibrationCommand(monitorID: monitorID, active: active))
+    }
+
+    /// The `sensor_calibration` body. Pure, so the payload can be checked without a running core.
+    static func sensorCalibrationCommand(monitorID: String, active: Bool) -> [String: Any] {
+        ["type": "sensor_calibration", "monitor_id": monitorID, "active": active]
+    }
+
     /// Reports the built-in display's level for brightness follow. Callable from any thread and fire-and-forget:
     /// a rejected report leaves the core's previous state in place. `protectable` and `holding` default to false,
     /// so a report without them is the legacy report.
@@ -346,9 +369,11 @@ struct CoreSnapshot: Decodable {
     var lock: CoreLock?
     /// The MQTT sensor state. Nil on snapshots from cores without sensors, which still decode.
     var sensors: SensorsSnapshot?
+    /// What decides presence now: the camera, a sensor, or both. Snapshots without it read as the camera.
+    var presence: CorePresence = .camera
     enum CodingKeys: String, CodingKey {
         case revision, settings, monitors, pending_actions, camera, ambient, builtinProtection = "builtin_protection",
-             monitoredDisplay = "monitored_display", keepAwake = "keep_awake", lock, sensors
+             monitoredDisplay = "monitored_display", keepAwake = "keep_awake", lock, sensors, presence
     }
     static let unavailable = CoreSnapshot(revision: nil, settings: nil, monitors: [], pending_actions: [], camera: nil)
     private init(revision: UInt64?, settings: CoreSettings?, monitors: [CoreMonitor]?, pending_actions: [PendingAction]?, camera: CameraSnapshot?) {
@@ -373,6 +398,8 @@ struct CoreSnapshot: Decodable {
         lock = try container.decodeIfPresent(CoreLock.self, forKey: .lock)
         // A malformed sensors object must not cost the rest of the snapshot, so it reads as absent.
         sensors = try? container.decodeIfPresent(SensorsSnapshot.self, forKey: .sensors)
+        // A malformed presence object reads as the camera default, so it cannot cost the rest of the snapshot.
+        presence = (try? container.decodeIfPresent(CorePresence.self, forKey: .presence)) ?? .camera
     }
 
     func keepAwakeRemainingMilliseconds(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> UInt64 {
@@ -429,6 +456,16 @@ struct CoreMonitor: Decodable, Identifiable {
     var follow: String?
     /// False when the monitor ID is in `protection_disabled`.
     var protected: Bool?
+    /// What sets this monitor's brightness now: "none", "laptop" or "sensor". Optional so older snapshots still decode.
+    var follow_active: String?
+    /// The sensor follow state: "off", "not_configured", "following", "held", "calibrating", "waiting" or "fallback".
+    /// Optional so older snapshots still decode.
+    var sensor_follow: String?
+
+    /// "none" when the snapshot omits follow_active.
+    var followActive: String { follow_active ?? "none" }
+    /// "off" when the snapshot omits sensor_follow.
+    var sensorFollow: String { sensor_follow ?? "off" }
 }
 struct VcpValue: Decodable {
     var supported: Bool

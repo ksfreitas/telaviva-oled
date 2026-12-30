@@ -417,6 +417,8 @@ MonitorSnapshot parseMonitor(const Object& object)
     monitor.generation = unsignedOr(object, "generation");
     monitor.displayState = stringOr(object, "display_state", "");
     monitor.follow = stringOr(object, "follow", "");
+    monitor.followActive = stringOr(object, "follow_active", "none");
+    monitor.sensorFollow = stringOr(object, "sensor_follow", "off");
     monitor.protected_ = boolOr(object, "protected", false);
     if (const auto brightness = objectField(object, "brightness")) {
         monitor.brightness = parseChannel(*brightness);
@@ -808,6 +810,17 @@ SensorStateSnapshot parseSensorState(const Object& object)
     return state;
 }
 
+// The presence block. A missing or null field reads as its default; the source reads as the sensor settings read it.
+PresenceSnapshot parsePresence(const Object& object)
+{
+    PresenceSnapshot presence;
+    presence.source = presenceSourceOr(object, "source");
+    presence.state = stringOr(object, "state", "unknown");
+    presence.by = stringOr(object, "by", "");
+    presence.problem = stringOr(object, "problem", "");
+    return presence;
+}
+
 MqttBrowseField parseBrowseField(const Object& object)
 {
     MqttBrowseField field;
@@ -1004,6 +1017,13 @@ std::string buildBuiltinDisplay(bool available, std::optional<double> brightness
         .addBool("calibrating", calibrating)
         .addBool("protectable", protectable)
         .addBool("holding", holding);
+    return message.finish();
+}
+
+std::string buildSensorCalibration(const std::string& monitorId, bool active)
+{
+    ObjectWriter message;
+    message.addString("type", "sensor_calibration").addString("monitor_id", monitorId).addBool("active", active);
     return message.finish();
 }
 
@@ -1349,6 +1369,11 @@ Snapshot parseSnapshot(const std::string& text)
 
     if (const auto sensors = objectField(root, "sensors")) {
         snapshot.sensors = parseSensorState(*sensors);
+    }
+
+    // Absent in a snapshot from before the sensor sources: the camera then decides presence, as before.
+    if (const auto presence = objectField(root, "presence")) {
+        snapshot.presence = parsePresence(*presence);
     }
 
     return snapshot;

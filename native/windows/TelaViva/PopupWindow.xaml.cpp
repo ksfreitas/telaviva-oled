@@ -62,14 +62,15 @@ namespace winrt::TelaViva::implementation
                 .Lookup(winrt::box_value(winrt::hstring{ key })).as<Microsoft::UI::Xaml::Media::Brush>();
         }
 
-        // Detected and low light use the styleguide colors; the other states follow the theme.
-        Microsoft::UI::Xaml::Media::Brush cameraDotBrush(telaviva::host::PresenceIcon presence)
+        // Detected and low light use the styleguide colors, and so does an attention problem from the presence sensor
+        // (the warning amber). The other states follow the theme.
+        Microsoft::UI::Xaml::Media::Brush cameraDotBrush(telaviva::host::PresenceIcon presence, bool attention)
         {
+            if (attention || presence == telaviva::host::PresenceIcon::LowLight) {
+                return Microsoft::UI::Xaml::Media::SolidColorBrush{ winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0xF0, 0xB4, 0x29) };
+            }
             if (presence == telaviva::host::PresenceIcon::Detected) {
                 return Microsoft::UI::Xaml::Media::SolidColorBrush{ winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0x5E, 0xC8, 0xF2) };
-            }
-            if (presence == telaviva::host::PresenceIcon::LowLight) {
-                return Microsoft::UI::Xaml::Media::SolidColorBrush{ winrt::Windows::UI::ColorHelper::FromArgb(0xFF, 0xF0, 0xB4, 0x29) };
             }
             return themeBrush(L"TextFillColorSecondaryBrush");
         }
@@ -387,7 +388,10 @@ namespace winrt::TelaViva::implementation
     {
         // The header camera line is always shown; the banner above the cards only while the core is up.
         CameraStatusText().Text(winrt::hstring{ state.cameraText });
-        CameraDot().Fill(cameraDotBrush(state.presence));
+        CameraDot().Fill(cameraDotBrush(state.presence, state.presenceAttention));
+        PresenceProblemText().Text(winrt::hstring{ state.presenceProblem });
+        PresenceProblemText().Visibility(state.presenceProblem.empty() ? Microsoft::UI::Xaml::Visibility::Collapsed
+            : Microsoft::UI::Xaml::Visibility::Visible);
 
         // The banner is one labelled region for screen readers: the title, then the message. The title line
         // collapses while empty, and the name is then the message alone.
@@ -491,6 +495,7 @@ namespace winrt::TelaViva::implementation
         flag(CameraBanner().Visibility() == Microsoft::UI::Xaml::Visibility::Visible);
         flag(state.cameraLowLight);
         layoutKey.push_back(hash(state.cameraText));
+        layoutKey.push_back(hash(state.presenceProblem));
         layoutKey.push_back(hash(state.cameraNotice.text));
         for (const auto& entry : ordered) {
             auto card = entry.as<winrt::TelaViva::MonitorCard>();

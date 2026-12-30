@@ -14,7 +14,7 @@
 namespace winrt::TelaViva::implementation
 {
     // Pages that SelectPage can show; App uses it to open Settings on a given page.
-    enum class SettingsPage { General, Protection, Keyboard, Ambient, Advanced, About };
+    enum class SettingsPage { General, Protection, Keyboard, Ambient, Sensors, Advanced, About };
 
     struct SettingsWindow : SettingsWindowT<SettingsWindow>
     {
@@ -43,6 +43,7 @@ namespace winrt::TelaViva::implementation
         winrt::TelaViva::ProtectionPage protection_{ nullptr };
         winrt::TelaViva::KeyboardPage keyboard_{ nullptr };
         winrt::TelaViva::AutomaticBrightnessPage ambient_{ nullptr };
+        winrt::TelaViva::SensorsPage sensors_{ nullptr };
         winrt::TelaViva::AdvancedPage advanced_{ nullptr };
         winrt::TelaViva::AboutPage about_{ nullptr };
         // The minimum last set on the presenter, so it is set again only when the DPI or work area changes.

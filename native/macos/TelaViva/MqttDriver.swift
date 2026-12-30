@@ -46,6 +46,8 @@ final class MqttDriver {
     /// Advanced whenever a timer is armed or cancelled, so a fire from an older arming is ignored.
     private var timerEpoch: UInt64 = 0
     private var cancelSensorTick: (() -> Void)?
+    /// Deadline of the pending sensor tick, in milliseconds of `clock`. Nil when no tick is pending.
+    private var sensorTickDue: Double?
     private var sensorTickEpoch: UInt64 = 0
 
     init(bridge: MqttStepping, transport: MqttTransport, submit: @escaping (String) -> Void,
@@ -118,7 +120,8 @@ final class MqttDriver {
         queue.async { [weak self] in self?.dispatch("resume") }
     }
 
-    /// Submits `{"type":"sensor_tick","at_ms":...}` after `afterMs`. Nil cancels the pending tick. A new call replaces it.
+    /// Submits `{"type":"sensor_tick","at_ms":...}` after `afterMs`. A pending tick that is due earlier than the new
+    /// request stays armed, so frequent calls cannot delay it; a request due earlier replaces it. Nil cancels it.
     func setSensorTick(afterMs: Int?) {
         queue.async { [weak self] in self?.setSensorTickNow(afterMs) }
     }
@@ -149,20 +152,36 @@ final class MqttDriver {
     }
 
     private func setSensorTickNow(_ afterMs: Int?) {
-        cancelSensorTick?()
-        cancelSensorTick = nil
-        sensorTickEpoch += 1
-        guard !stopped, let afterMs else { return }
+        guard !stopped else { return }
+        guard let afterMs else {
+            cancelPendingSensorTick()
+            return
+        }
+        let delay = max(0, afterMs)
+        let due = clock() + Double(delay)
+        // The pending tick is due earlier, so the snapshots that keep asking for a later tick do not push it back.
+        if let pending = sensorTickDue, pending <= due { return }
+        cancelPendingSensorTick()
+        sensorTickDue = due
         let epoch = sensorTickEpoch
-        cancelSensorTick = scheduler(TimeInterval(max(0, afterMs)) / 1000) { [weak self] in
+        cancelSensorTick = scheduler(TimeInterval(delay) / 1000) { [weak self] in
             self?.queue.async { self?.fireSensorTick(epoch) }
         }
+    }
+
+    /// Cancels the pending sensor tick, if any. A fire from the cancelled timer is ignored, because the epoch moves on.
+    private func cancelPendingSensorTick() {
+        cancelSensorTick?()
+        cancelSensorTick = nil
+        sensorTickDue = nil
+        sensorTickEpoch += 1
     }
 
     /// Runs when the sensor tick is due. A fire from a cancelled or replaced tick does nothing.
     private func fireSensorTick(_ epoch: UInt64) {
         guard !stopped, epoch == sensorTickEpoch else { return }
         cancelSensorTick = nil
+        sensorTickDue = nil
         guard let text = MqttDriver.jsonText(["type": "sensor_tick", "at_ms": nowMs()]) else { return }
         submit(text)
     }
@@ -179,9 +198,7 @@ final class MqttDriver {
         cancelTimer = nil
         armedDeadline = nil
         timerEpoch += 1
-        cancelSensorTick?()
-        cancelSensorTick = nil
-        sensorTickEpoch += 1
+        cancelPendingSensorTick()
         // Any connection the core did not close itself is closed here.
         for connection in openConnections {
             transport.close(connection: connection)

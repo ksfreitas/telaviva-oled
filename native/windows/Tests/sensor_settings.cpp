@@ -719,3 +719,29 @@ TEST(sensor_settings_username_rules)
     CHECK(!telaviva::isValidMqttUsername(std::string(129, 'u')));
     CHECK(!telaviva::isValidMqttUsername(std::string("a\0b", 3)));
 }
+
+TEST(sensor_settings_topic_field_and_boolean_pair_rules)
+{
+    CHECK(telaviva::isValidSensorTopic("zigbee2mqtt/office"));
+    CHECK(!telaviva::isValidSensorTopic(""));
+    CHECK(!telaviva::isValidSensorTopic("zigbee2mqtt/#"));
+    CHECK(!telaviva::isValidSensorTopic("zigbee2mqtt/+/state"));
+    CHECK(!telaviva::isValidSensorTopic(std::string("a\0b", 3)));
+    CHECK(telaviva::isValidSensorTopic(std::string(256, 'a')));
+    CHECK(!telaviva::isValidSensorTopic(std::string(257, 'a')));
+
+    CHECK(telaviva::isValidSensorField(""));
+    CHECK(telaviva::isValidSensorField("/illuminance"));
+    CHECK(!telaviva::isValidSensorField("illuminance"));
+    CHECK(!telaviva::isValidSensorField(std::string("/a\0b", 4)));
+    CHECK(!telaviva::isValidSensorField(std::string(257, '/')));
+
+    CHECK(telaviva::isValidBooleanPair("true", "false"));
+    CHECK(telaviva::isValidBooleanPair("ON", "off"));
+    // The two values must differ ignoring case.
+    CHECK(!telaviva::isValidBooleanPair("True", "true"));
+    CHECK(!telaviva::isValidBooleanPair("", "false"));
+    CHECK(!telaviva::isValidBooleanPair("true", ""));
+    CHECK(!telaviva::isValidBooleanPair(std::string(65, 'x'), "y"));
+    CHECK(telaviva::isValidBooleanPair(std::string(64, 'x'), "y"));
+}

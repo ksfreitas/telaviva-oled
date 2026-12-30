@@ -104,6 +104,10 @@ struct MonitorSnapshot {
     uint64_t generation = 0;
     std::string displayState;
     std::string follow;
+    // What sets the brightness now: none, laptop or sensor (follow_active), and the sensor's follow state (sensor_follow).
+    // The defaults match the core for a snapshot that omits them.
+    std::string followActive = "none";
+    std::string sensorFollow = "off";
     bool protected_ = false;
     ChannelSnapshot brightness;
     ChannelSnapshot volume;
@@ -141,6 +145,18 @@ struct BuiltinProtectionSnapshot {
 struct MonitoredDisplaySnapshot {
     std::optional<std::string> id;
     bool automatic = false;
+};
+
+// The snapshot object presence: which source decides presence, and what it says now. The defaults match the core for a
+// snapshot that omits it.
+struct PresenceSnapshot {
+    PresenceSource source = PresenceSource::Camera;
+    // present, absent, waiting (absence not confirmed yet), unknown or off.
+    std::string state = "unknown";
+    // camera, sensor or both; empty when the core sends null.
+    std::string by;
+    // Empty when the core sends null; otherwise no_sensor, server_disconnected, sensor_offline, sensor_waiting or sensor_invalid.
+    std::string problem;
 };
 
 struct CameraSnapshot {
@@ -212,6 +228,8 @@ struct Snapshot {
     LockSnapshot lock;
     // The snapshot's top-level sensors object: the state of the configured MQTT sensors.
     SensorStateSnapshot sensors;
+    // The snapshot's top-level presence object: the presence source, its state and any sensor problem.
+    PresenceSnapshot presence;
     // Steady-clock seconds when parseSnapshot read this snapshot; keep-awake windows count down from it.
     double decodedAtSteadySeconds = 0.0;
 };
@@ -237,6 +255,8 @@ std::string buildCameraStatus(const std::string& status, std::optional<uint64_t>
 // protectable and holding default to false, which is what the legacy three-argument call sends.
 std::string buildBuiltinDisplay(bool available, std::optional<double> brightness, bool calibrating,
                                 bool protectable = false, bool holding = false);
+// The sensor_calibration command: while active, the sensor does not move that monitor; false resumes following.
+std::string buildSensorCalibration(const std::string& monitorId, bool active);
 std::string buildSetBrightness(const std::string& monitorId, double value,
                                std::optional<uint64_t> connectionGeneration);
 std::string buildSetVolume(const std::string& monitorId, double value, std::optional<uint64_t> connectionGeneration);

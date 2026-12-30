@@ -113,6 +113,19 @@ public:
     // ISettingsHost, built-in notice. Safe from any thread: read from a value cached under settingsMutex.
     std::wstring builtInNoticeText() override;
 
+    // ISettingsHost, MQTT sensors. sensorNowMs is safe from any thread; the rest run on the UI thread. The topic list
+    // result reaches the callback on the UI thread.
+    // The sensor point dialog reads and sets a monitor's brightness. Both run on the UI thread.
+    std::optional<double> monitorBrightnessPercent(const std::string& monitorId) override;
+    void setMonitorBrightness(const std::string& monitorId, double value) override;
+    uint64_t sensorNowMs() override;
+    bool sensorPasswordSaved(const std::string& host, uint16_t port) override;
+    bool saveSensorPassword(const std::string& host, uint16_t port, const std::string& password) override;
+    void forgetSensorPassword(const std::string& host, uint16_t port) override;
+    void startSensorBrowse(const telaviva::SensorServerSettings& server) override;
+    void stopSensorBrowse() override;
+    void listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)> onResult) override;
+
 private:
     // Sends the keep-awake session state to the core. Callable from the UI thread, the snapshot thread and
     // scheduler threads. Runs entirely under keepAwakeReportMutex_, so a stale value cannot follow a newer one.

@@ -216,6 +216,7 @@ private struct MqttDriverTests {
         suspendAndResumeAreForwarded()
         configureSendsOnlyRealChanges()
         sensorTickTimerReplacesAndCancels()
+        earlierPendingSensorTickIsKept()
         browseSessionAndListReachTheMainQueue()
         shutdownStopsEverything()
         nowMsFollowsTheClock()
@@ -394,6 +395,30 @@ private struct MqttDriverTests {
         expect(h.scheduler.fireNewest() == false, "no timer is left to fire")
         h.settle()
         expect(h.recorder.submits.count == 1, "a cancelled tick submits nothing")
+    }
+
+    /// A pending tick that is due earlier than a new request stays armed, so snapshots that keep asking for a later tick
+    /// cannot delay it. Once it fires, the next request schedules normally.
+    private static func earlierPendingSensorTickIsKept() {
+        let h = Harness()
+        h.clock.now = 10_000
+        h.driver.setSensorTick(afterMs: 1_000)
+        h.driver.setSensorTick(afterMs: 3_000)
+        h.driver.setSensorTick(afterMs: 2_000)
+        h.settle()
+        expect(h.scheduler.scheduledDelays == [1.0], "later requests schedule no new timer while an earlier tick is pending")
+        expect(h.scheduler.active == [1.0], "the earlier tick stays armed")
+
+        h.clock.now = 11_000
+        h.scheduler.fireNewest()
+        h.settle()
+        expect(h.recorder.submits.count == 1, "the kept tick submits once at its own time")
+
+        h.clock.now = 11_200
+        h.driver.setSensorTick(afterMs: 2_000)
+        h.settle()
+        expect(h.scheduler.scheduledDelays == [1.0, 2.0] && h.scheduler.active == [2.0],
+               "after the tick fired, the next request schedules normally")
     }
 
     /// The browse session is started, listed and stopped in order, and the list reaches the completion on the main queue.

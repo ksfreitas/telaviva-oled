@@ -277,20 +277,24 @@ void MqttDriver::setSensorTick(std::optional<int64_t> afterMs)
         if (stopped_) {
             return;
         }
-        if (sensorArmed_) {
-            scheduler_.cancel(sensorTimer_);
-        }
-        sensorArmed_ = false;
-        sensorTimer_ = kInvalidTimerId;
-        const uint64_t epoch = ++sensorEpoch_;
         if (!afterMs) {
+            cancelSensorTimer();
             return;
         }
         const std::chrono::milliseconds delay(std::max<int64_t>(0, *afterMs));
+        const uint64_t dueMs = clock_.nowMs() + static_cast<uint64_t>(delay.count());
+        // A pending tick due no later than this request already covers it. Snapshots arrive often, and
+        // replacing the timer on each one could postpone the tick for ever.
+        if (sensorArmed_ && sensorDueMs_ <= dueMs) {
+            return;
+        }
+        cancelSensorTimer();
+        const uint64_t epoch = sensorEpoch_;
         sensorTimer_ = scheduler_.scheduleOnce(delay, toleranceFor(delay), [this, epoch] {
             executor_.post([this, epoch] { onSensorTimer(epoch); });
         });
         sensorArmed_ = true;
+        sensorDueMs_ = dueMs;
     });
 }
 
@@ -306,12 +310,7 @@ void MqttDriver::shutdown()
         return;
     }
     cancelCoreTimer();
-    if (sensorArmed_) {
-        scheduler_.cancel(sensorTimer_);
-    }
-    sensorArmed_ = false;
-    sensorTimer_ = kInvalidTimerId;
-    ++sensorEpoch_;
+    cancelSensorTimer();
 
     // The core is asked to close its sessions. Only the close effects of these replies run.
     closing_ = true;
@@ -459,6 +458,18 @@ void MqttDriver::cancelCoreTimer()
     coreTimer_ = kInvalidTimerId;
     // Any callback already queued for the old timer is now stale.
     ++coreEpoch_;
+}
+
+void MqttDriver::cancelSensorTimer()
+{
+    if (sensorArmed_) {
+        scheduler_.cancel(sensorTimer_);
+    }
+    sensorArmed_ = false;
+    sensorTimer_ = kInvalidTimerId;
+    sensorDueMs_ = 0;
+    // Any callback already queued for the old timer is now stale.
+    ++sensorEpoch_;
 }
 
 void MqttDriver::onCoreTimer(uint64_t epoch)

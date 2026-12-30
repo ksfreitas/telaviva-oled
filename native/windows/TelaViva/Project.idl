@@ -58,6 +58,13 @@ namespace TelaViva
         AutomaticBrightnessPage();
     }
 
+    // Sensors page (MQTT server and sensors). SetHost and RefreshStrings are implementation-only, reached through get_self.
+    [default_interface]
+    runtimeclass SensorsPage : Microsoft.UI.Xaml.Controls.UserControl
+    {
+        SensorsPage();
+    }
+
     // Advanced page (inference device). SetHost and RefreshStrings are implementation-only, reached through get_self.
     [default_interface]
     runtimeclass AdvancedPage : Microsoft.UI.Xaml.Controls.UserControl
@@ -77,6 +84,21 @@ namespace TelaViva
     runtimeclass CalibrationDialog : Microsoft.UI.Xaml.Controls.ContentDialog
     {
         CalibrationDialog();
+    }
+
+    // Add sensor dialog (MQTT). Start is implementation-only, reached through get_self; the caller sets XamlRoot and shows it.
+    [default_interface]
+    runtimeclass AddSensorDialog : Microsoft.UI.Xaml.Controls.ContentDialog
+    {
+        AddSensorDialog();
+    }
+
+    // Sensor point dialog (automatic brightness, MQTT). Start and EndSession are implementation-only, reached through get_self;
+    // the caller sets XamlRoot and shows it.
+    [default_interface]
+    runtimeclass SensorPointDialog : Microsoft.UI.Xaml.Controls.ContentDialog
+    {
+        SensorPointDialog();
     }
 
     // Third-party notices dialog (Licenses... on the About page). The caller sets XamlRoot and shows it.

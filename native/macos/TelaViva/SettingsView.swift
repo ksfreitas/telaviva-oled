@@ -23,6 +23,10 @@ struct SettingsView: View {
     var calibration: AmbientCalibrationController? = nil
     /// Nil leaves the built-in rows out. The Settings scene in App.swift passes `appDelegate.builtInControls`.
     var builtIn: BuiltInControls? = nil
+    /// Nil leaves the Sensors page empty. The Settings scene in App.swift passes `appDelegate.sensorService`.
+    var sensorService: SensorService? = nil
+    /// Nil leaves "Use the current light" disabled. The Settings window and the Settings scene pass the controller they share.
+    var sensorPoint: SensorPointController? = nil
     @State private var locale = "auto"
     @State private var presence = false
     @State private var alwaysOnCamera = false
@@ -110,7 +114,15 @@ struct SettingsView: View {
         case .general: generalTab
         case .protection: protectionTab
         case .keyboard: keyboardTab
-        case .ambient: AmbientBrightnessView(core: core, availability: ambientAvailability, calibration: calibration)
+        case .ambient:
+            AmbientBrightnessView(core: core, availability: ambientAvailability, calibration: calibration,
+                                  sensorPoint: sensorPoint, openSensors: { navigation.tab = .sensors })
+        case .sensors:
+            if let sensorService {
+                SensorsView(core: core, service: sensorService)
+            } else {
+                EmptyView()
+            }
         case .advanced: advancedTab
         case .about: AboutView(installedVersion: installedVersion, locale: locale, checker: updateChecker, autoUpdate: autoUpdate)
         }
@@ -206,10 +218,11 @@ struct SettingsView: View {
         Form {
             Section {
                 Toggle(isOn: $presence) {
-                    Text(AppText.string("presence", locale: locale))
-                    Text(AppText.string("presenceHelp", locale: locale))
+                    Text(AppText.string(presenceIsCamera ? "presence" : "presenceAnySource", locale: locale))
+                    Text(AppText.string(presenceIsCamera ? "presenceHelp" : "presenceHelpAnySource", locale: locale))
                 }
-                .help(AppText.string("presenceHelp", locale: locale))
+                .help(AppText.string(presenceIsCamera ? "presenceHelp" : "presenceHelpAnySource", locale: locale))
+                presenceSourceControls
                 Toggle(isOn: $screensaver) {
                     Text(AppText.string("saver", locale: locale))
                     Text(AppText.string("saverHelp", locale: locale))
@@ -218,6 +231,10 @@ struct SettingsView: View {
                 Text(AppText.string("protection.section.oled", locale: locale))
             }
             Section {
+                if cameraOptionsOff {
+                    Text(AppText.string("presenceSensor.cameraOnly", locale: locale))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 // Threshold below which the camera stays off; editable only while presence protection is on.
                 VStack(alignment: .leading, spacing: 4) {
                     StepperRow(title: AppText.string("presenceMinBrightness", locale: locale), value: presenceMinBrightnessSelection,
@@ -228,7 +245,7 @@ struct SettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .disabled(!presence)
+                .disabled(!presence || cameraOptionsOff)
                 Picker(AppText.string("monitored.title", locale: locale), selection: monitoredDisplaySelection) {
                     Text(AppText.string("monitored.automatic", locale: locale)).tag(String?.none)
                     ForEach(connectedMonitors) { monitor in Text(monitor.name).tag(Optional(monitor.id)) }
@@ -236,22 +253,25 @@ struct SettingsView: View {
                         Text(AppText.string("builtin.name", locale: locale)).tag(Optional(BuiltInProtectionController.displayID))
                     }
                 }
+                .disabled(cameraOptionsOff)
                 Text(AppText.string("monitored.help", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle(isOn: $battery) {
                     Text(AppText.string("battery", locale: locale))
                     Text(AppText.string("batteryHelp", locale: locale))
                 }
-                checkIntervalRow
-                returnIntervalRow
+                .disabled(cameraOptionsOff)
+                checkIntervalRow.disabled(cameraOptionsOff)
+                returnIntervalRow.disabled(cameraOptionsOff)
             } header: {
                 Text(AppText.string("protection.section.presence", locale: locale))
             } footer: {
                 Text(AppText.string("presenceMinBrightnessHelp", locale: locale))
             }
             Section {
-                Toggle(AppText.string("keepAwake.toggle", locale: locale), isOn: $keepAwakeWithPresence)
-                    .help(AppText.string("keepAwake.help", locale: locale))
+                Toggle(AppText.string(presenceIsCamera ? "keepAwake.toggle" : "keepAwake.toggleAnySource", locale: locale),
+                       isOn: $keepAwakeWithPresence)
+                    .help(AppText.string(presenceIsCamera ? "keepAwake.help" : "keepAwake.helpAnySource", locale: locale))
                 Text(AppText.string("keepAwake.monitoring", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
                 // The dot follows keepAwakeStatusKind: cyan only while keep-awake is in use; every other state is neutral.
@@ -287,7 +307,7 @@ struct SettingsView: View {
             } header: {
                 Text(AppText.string("absence.section", locale: locale))
             } footer: {
-                Text(AppText.string("absence.help", locale: locale))
+                Text(AppText.string(presenceIsCamera ? "absence.help" : "absence.helpAnySource", locale: locale))
             }
             Section {
                 if connectedMonitors.isEmpty && !showsBuiltInProtection {
@@ -330,6 +350,83 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// The presence source as the sensor settings hold it. A snapshot without sensors reads as the camera.
+    private var presenceSource: SensorPresenceSource { core.snapshot.settings?.sensors?.presenceSource ?? .camera }
+    /// The camera alone decides presence, so the presence texts name the camera.
+    private var presenceIsCamera: Bool { presenceSource == .camera }
+    /// The sensor alone decides presence, so the camera-only options are disabled.
+    private var cameraOptionsOff: Bool { presenceSource == .sensor }
+    /// The boolean sensors the presence sensor picker lists.
+    private var booleanSensors: [SensorItem] { core.snapshot.settings?.sensors?.sensorsOfKind(.boolean) ?? [] }
+
+    /// The presence source with, for a sensor source, the yes-or-no sensor and the absence wait. These stay usable while
+    /// presence protection is off, since the source decides what the presence checks read.
+    @ViewBuilder private var presenceSourceControls: some View {
+        Picker(AppText.string("presenceSource.title", locale: locale), selection: presenceSourceSelection) {
+            Text(AppText.string("presenceSource.camera", locale: locale)).tag(SensorPresenceSource.camera)
+            Text(AppText.string("presenceSource.sensor", locale: locale)).tag(SensorPresenceSource.sensor)
+            Text(AppText.string("presenceSource.both", locale: locale)).tag(SensorPresenceSource.cameraAndSensor)
+        }
+        Text(AppText.string("presenceSource.help", locale: locale))
+            .font(.caption).foregroundStyle(.secondary)
+        if presenceSource.usesSensor {
+            if booleanSensors.isEmpty {
+                Text(AppText.string("presenceSensor.noSensor", locale: locale))
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(AppText.string("sensors.openPage", locale: locale)) { navigation.tab = .sensors }
+            } else {
+                Picker(AppText.string("presenceSensor.title", locale: locale), selection: presenceSensorSelection) {
+                    Text(AppText.string("sensors.none", locale: locale)).tag(String?.none)
+                    ForEach(booleanSensors, id: \.id) { sensor in
+                        Text(sensor.name).tag(Optional(sensor.id))
+                    }
+                }
+                Text(AppText.string("presenceSensor.help", locale: locale))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            StepperRow(title: AppText.string("presenceSensor.wait", locale: locale), value: absenceWaitSelection,
+                       range: 0...600, unit: "s")
+            Text(AppText.string("presenceSensor.waitHelp", locale: locale))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The presence source. The setter writes it with the yes-or-no sensor it needs (SensorSettings.choosePresenceSource).
+    private var presenceSourceSelection: Binding<SensorPresenceSource> {
+        Binding(
+            get: { presenceSource },
+            set: { source in
+                var sensors = core.snapshot.settings?.sensors ?? SensorSettings.defaults
+                sensors.choosePresenceSource(source)
+                core.updateSensors(sensors)
+            }
+        )
+    }
+
+    /// The yes-or-no sensor that reports presence; nil for none.
+    private var presenceSensorSelection: Binding<String?> {
+        Binding(
+            get: { core.snapshot.settings?.sensors?.presenceSensorID },
+            set: { id in
+                var sensors = core.snapshot.settings?.sensors ?? SensorSettings.defaults
+                sensors.presenceSensorID = id
+                core.updateSensors(sensors)
+            }
+        )
+    }
+
+    /// The seconds the sensor must report absence before it counts: 0 to 600.
+    private var absenceWaitSelection: Binding<Double> {
+        Binding(
+            get: { Double(core.snapshot.settings?.sensors?.absenceWaitSeconds ?? SensorSettings.defaults.absenceWaitSeconds) },
+            set: { seconds in
+                var sensors = core.snapshot.settings?.sensors ?? SensorSettings.defaults
+                sensors.absenceWaitSeconds = min(600, max(0, Int(seconds.rounded())))
+                core.updateSensors(sensors)
+            }
+        )
     }
 
     /// The check interval with its caption under the stepper. Its own property keeps the Protection tab within the type

@@ -47,13 +47,34 @@ enum KeepAwakeStatus: Equatable {
     case suspended
 }
 
+extension KeepAwakeStatus {
+    /// The localization key of the Keep awake status line. Waiting for a face names the sensor when a sensor takes part in
+    /// presence. `presenceSource` is the core's presence source: "camera", "sensor" or "camera_and_sensor".
+    func statusKey(presenceSource: String) -> String {
+        switch self {
+        case .disabled: return "keepAwake.status.disabled"
+        case .awaitingPresence:
+            switch presenceSource {
+            case "sensor": return "keepAwake.status.awaitingSensor"
+            case "camera_and_sensor": return "keepAwake.status.awaitingBoth"
+            default: return "keepAwake.status.awaiting"
+            }
+        case .active: return "keepAwake.status.active"
+        case .permissionRequired: return "keepAwake.status.permission"
+        case .unavailable: return "keepAwake.status.unavailable"
+        case .suspended: return "keepAwake.status.suspended"
+        }
+    }
+}
+
 enum KeepAwakeSessionReconciliation {
     /// The core's generic suspended state means its session gate is inactive. Re-report local state
     /// only for that exact disagreement; other suspension reasons must not cause repeated commands.
+    /// A camera that rests because a sensor sees someone is inactive in the same way.
     static func sessionValueToResubmit(keepAwakeEnabled: Bool, cameraMode: String?, displayStatus: String?,
                                        localMonitoringAllowed: Bool) -> Bool? {
-        guard keepAwakeEnabled, localMonitoringAllowed,
-              cameraMode == "suspended", displayStatus == "suspended" else { return nil }
+        guard keepAwakeEnabled, localMonitoringAllowed, cameraMode == "suspended",
+              displayStatus == "suspended" || displayStatus == "suspended_sensor_present" else { return nil }
         return localMonitoringAllowed
     }
 }

@@ -488,11 +488,9 @@ TEST(strings_dropped_keys_absent)
         "hardwareKeys.status.permissionRequired",
         "hardwareKeys.status.permissionRevoked",
         "presenceUnavailable",
-        // Windows popup presence line, removed with the flyout presence row.
-        "flyout.presence.detected",
-        "flyout.presence.absent",
+        // The low light presence line of the popup was removed with the flyout presence row. The sensor presence
+        // line reuses flyout.presence.detected, absent and off (see strings_sensor_presence_keys_exist_in_both_locales).
         "flyout.presence.lowlight",
-        "flyout.presence.off",
     };
     std::string offenders;
     for (const char* locale : {"en-US", "pt-BR"}) {
@@ -569,6 +567,175 @@ TEST(strings_windows_overrides)
         CHECK_EQ(enValue, std::string(override.en));
         CHECK_EQ(ptValue, std::string(override.pt));
     }
+}
+
+TEST(strings_sensors_keys_exist_in_both_locales)
+{
+    // Keys of the Sensors page and the Add sensor dialog. Some are passed to helpers or returned by
+    // connectionErrorKey, where the source scan above does not see them, so they are listed here too.
+    static const char* const required[] = {
+        "settings.tab.sensors",
+        "sensors.server.title",
+        "sensors.server.toggle",
+        "sensors.address",
+        "sensors.port",
+        "sensors.user",
+        "sensors.password.label",
+        "sensors.password.saved",
+        "sensors.tls.toggle",
+        "sensors.tls.notice",
+        "sensors.test.button",
+        "sensors.test.testing",
+        "sensors.test.success",
+        "sensors.server.remove",
+        "sensors.state.off",
+        "sensors.state.connecting",
+        "sensors.state.connected",
+        "sensors.state.disconnected",
+        "sensors.error.unreachable",
+        "sensors.error.hostNotFound",
+        "sensors.error.tlsUntrusted",
+        "sensors.error.tlsFailed",
+        "sensors.error.auth",
+        "sensors.error.rejected",
+        "sensors.error.subscribeDenied",
+        "sensors.error.protocol",
+        "sensors.error.closed",
+        "sensors.invalid.address",
+        "sensors.invalid.port",
+        "sensors.needAddress",
+        "sensors.list.title",
+        "sensors.empty",
+        "sensors.add.open",
+        "sensors.rename",
+        "sensors.remove.button",
+        "sensors.cancel",
+        "sensors.kind.number",
+        "sensors.kind.boolean",
+        "sensors.value.present",
+        "sensors.value.absent",
+        "sensors.value.waiting",
+        "sensors.value.offline",
+        "sensors.value.invalid",
+        "sensors.received.none",
+        "sensors.received.seconds",
+        "sensors.received.minutes",
+        "sensors.remove.confirm.title",
+        "sensors.remove.confirm.brightness",
+        "sensors.remove.confirm.presence",
+        "sensors.add.title",
+        "sensors.add.confirm",
+        "sensors.add.search",
+        "sensors.add.topics",
+        "sensors.add.typeTopic",
+        "sensors.add.topic",
+        "sensors.add.field",
+        "sensors.add.type",
+        "sensors.add.name",
+        "sensors.add.present",
+        "sensors.add.absent",
+        "sensors.add.availability",
+        "sensors.add.current",
+        "sensors.add.truncated",
+        "sensors.add.listing",
+        "sensors.add.refused",
+    };
+    std::string offenders;
+    for (const char* locale : {"en-US", "pt-BR"}) {
+        const Entries entries = loadLocale(locale);
+        for (const char* key : required) {
+            const auto found = entries.find(key);
+            if (found == entries.end() || isBlank(found->second)) {
+                if (!offenders.empty()) {
+                    offenders += ", ";
+                }
+                offenders += std::string(locale) + ":" + key;
+            }
+        }
+    }
+    CHECK_EQ(offenders, std::string());
+}
+
+TEST(strings_sensor_presence_keys_exist_in_both_locales)
+{
+    // Keys that Platform/SensorStatusText.cpp returns, and the monitor card, popup and keep awake keys of the sensor
+    // sources. The source scan does not see keys returned from Platform, so they are listed here.
+    static const char* const required[] = {
+        "flyout.followsSensor",
+        "flyout.sensorHeld",
+        "flyout.sensorWaiting",
+        "flyout.sensorFallbackLaptop",
+        "flyout.sensorFallbackManual",
+        "flyout.presence.detected",
+        "flyout.presence.absent",
+        "flyout.presence.waiting",
+        "flyout.presence.off",
+        "flyout.presence.unknown",
+        "flyout.presence.noSensor",
+        "flyout.presence.serverDisconnected",
+        "flyout.presence.sensorOffline",
+        "flyout.presence.sensorWaiting",
+        "flyout.presence.sensorInvalid",
+        "cameraStatus.suspended_sensor_present",
+        "keepAwake.status.awaitingSensor",
+        "keepAwake.status.awaitingBoth",
+    };
+    std::string offenders;
+    for (const char* locale : {"en-US", "pt-BR"}) {
+        const Entries entries = loadLocale(locale);
+        for (const char* key : required) {
+            const auto found = entries.find(key);
+            if (found == entries.end() || isBlank(found->second)) {
+                if (!offenders.empty()) {
+                    offenders += ", ";
+                }
+                offenders += std::string(locale) + ":" + key;
+            }
+        }
+    }
+    CHECK_EQ(offenders, std::string());
+}
+
+TEST(strings_ambient_and_sensor_keys_returned_by_helpers_exist_in_both_locales)
+{
+    // Keys the Automatic brightness page takes from helper functions (status, notice and unavailable keys, and the
+    // sensor status keys of Platform/SensorStatusText.cpp). The source scan does not see them, so they are listed here.
+    static const char* const required[] = {
+        "ambient.sensorStatus.notConfigured",
+        "ambient.sensorStatus.following",
+        "ambient.sensorStatus.calibrating",
+        "ambient.status.uncalibrated",
+        "ambient.status.eligible",
+        "ambient.status.unsupported",
+        "ambient.status.unstable",
+        "ambient.unavailable.noBuiltInDisplay",
+        "ambient.unavailable.brightnessNotAdjustable",
+        "ambient.unavailable.apiUnavailable",
+        "ambient.unavailable.displayOffline",
+        "ambient.unavailable.unknown",
+        "calibration.notice.builtInUnreadable",
+        "calibration.notice.builtInWriteFailed",
+        "calibration.notice.builtInUnavailable",
+        "calibration.notice.autoUnknown",
+        "calibration.notice.autoNotChanged",
+        "calibration.notice.recoveryFailed",
+        "calibration.notice.protectionActive",
+        "calibration.notice.monitorRecoveryGaveUp",
+    };
+    std::string offenders;
+    for (const char* locale : {"en-US", "pt-BR"}) {
+        const Entries entries = loadLocale(locale);
+        for (const char* key : required) {
+            const auto found = entries.find(key);
+            if (found == entries.end() || isBlank(found->second)) {
+                if (!offenders.empty()) {
+                    offenders += ", ";
+                }
+                offenders += std::string(locale) + ":" + key;
+            }
+        }
+    }
+    CHECK_EQ(offenders, std::string());
 }
 
 TEST(strings_keys_advanced_page_keys_exist_in_both_locales)

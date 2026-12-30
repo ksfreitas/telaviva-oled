@@ -15,6 +15,9 @@ struct TrayStrings {
     std::wstring tooltipDetected;
     std::wstring tooltipAbsent;
     std::wstring tooltipLowLight;
+    // Used instead of the three above while presence comes from a sensor, so the tooltip does not speak of a face.
+    std::wstring tooltipSensorDetected;
+    std::wstring tooltipSensorAbsent;
 };
 
 enum class TrayState { Detected, Absent, LowLight };
@@ -36,6 +39,10 @@ public:
     TrayHost& operator=(const TrayHost&) = delete;
 
     void setState(TrayState state);
+
+    // Chooses the tooltip wording for the presence source: true for a sensor, false for the camera. Refreshes the tooltip
+    // only; the icon keeps its state. Set only when the source changes.
+    void setPresenceSource(bool fromSensor);
 
     // Empty RECT when the shell cannot report the icon position.
     RECT iconRect() const;
@@ -60,6 +67,8 @@ private:
     std::shared_ptr<bool> alive_;
     TrayStrings currentStrings_;
     TrayState state_ = TrayState::Absent;
+    // True while presence comes from a sensor; tooltipFor then uses the sensor wording.
+    bool fromSensor_ = false;
     HICON icon_ = nullptr;
 };
 

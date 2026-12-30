@@ -4,9 +4,13 @@
 #include "pch.h"
 #include "AutomaticBrightnessPage.xaml.h"
 #include "CalibrationDialog.xaml.h"
+#include "SensorPointDialog.xaml.h"
+#include "Host/SensorPageSupport.h"
 #include "Host/SettingRow.h"
 #include "Host/SettingsPageSupport.h"
 #include "Host/Strings.h"
+#include "Platform/SensorSettings.h"
+#include "Platform/SensorStatusText.h"
 #include "Platform/SettingsModel.h"
 
 #include <winrt/Microsoft.UI.Dispatching.h>
@@ -41,7 +45,6 @@ constexpr int kMinPercent = 1;
 constexpr int kMaxPercent = 100;
 
 using telaviva::host::loc;
-using telaviva::host::makeSwitch;
 using telaviva::host::utf8;
 
 // Fills the printf-style %d placeholders of a resource string in order. %% is a literal percent sign.
@@ -123,6 +126,18 @@ telaviva::host::StatusKind followKind(const std::string& follow)
     return telaviva::host::StatusKind::Neutral;
 }
 
+// Sensor status dot: following is positive, a fallback warns, and the other states are neutral.
+telaviva::host::StatusKind sensorKind(const std::string& sensorFollow)
+{
+    if (sensorFollow == "following") {
+        return telaviva::host::StatusKind::Ok;
+    }
+    if (sensorFollow == "fallback") {
+        return telaviva::host::StatusKind::Warning;
+    }
+    return telaviva::host::StatusKind::Neutral;
+}
+
 // An empty or unknown reason reads as unknown.
 std::string unavailableKey(const std::string& reason)
 {
@@ -163,6 +178,53 @@ std::string_view noticeKey(const std::string& notice)
     return {};
 }
 
+// The source the two switches of the snapshot describe.
+telaviva::BrightnessSource currentSource(const telaviva::Snapshot& snapshot)
+{
+    return telaviva::brightnessSourceFor(snapshot.settings.ambient_follow_enabled, snapshot.settings.sensors.brightnessEnabled);
+}
+
+// The choices of the source list, in order: Off, the Laptop screen when it is offered, and Sensor.
+std::vector<telaviva::BrightnessSource> sourceChoicesFor(bool laptopAvailable, telaviva::BrightnessSource current)
+{
+    std::vector<telaviva::BrightnessSource> choices{ telaviva::BrightnessSource::Off };
+    if (telaviva::laptopScreenOffered(laptopAvailable, current)) {
+        choices.push_back(telaviva::BrightnessSource::LaptopScreen);
+    }
+    choices.push_back(telaviva::BrightnessSource::Sensor);
+    return choices;
+}
+
+winrt::hstring sourceLabel(telaviva::BrightnessSource source)
+{
+    switch (source) {
+    case telaviva::BrightnessSource::Off:
+        return loc("ambient.source.off");
+    case telaviva::BrightnessSource::LaptopScreen:
+        return loc("ambient.source.laptop");
+    case telaviva::BrightnessSource::Sensor:
+        break;
+    }
+    return loc("ambient.source.sensor");
+}
+
+// The status line text of a monitor on the sensor source. An empty key reads as not configured.
+winrt::hstring sensorStatusText(const telaviva::MonitorSnapshot& monitor)
+{
+    const std::string key = telaviva::sensorBrightnessStatusKey(monitor.sensorFollow, monitor.followActive);
+    const std::string_view view = key.empty() ? std::string_view{ "ambient.sensorStatus.notConfigured" } : std::string_view{ key };
+    return loc(view);
+}
+
+// The text of one point: "<value> → <brightness>%", with the value as the sensor reports it.
+winrt::hstring pointText(const telaviva::SensorCurvePoint& point)
+{
+    std::wstring text = telaviva::host::fillPlaceholder(telaviva::host::Str("ambient.sensor.point"), L"{0}",
+        telaviva::host::formatSensorNumber(point.value));
+    text = telaviva::host::fillPlaceholder(text, L"{1}", std::to_wstring(static_cast<int>(std::lround(point.brightness))));
+    return winrt::hstring{ text };
+}
+
 }  // namespace
 
 namespace winrt::TelaViva::implementation
@@ -173,8 +235,8 @@ namespace winrt::TelaViva::implementation
         Loaded([this](auto const&, auto const&) {
             startPolling();
             // Programmatic focus on the first control, so arriving from the navigation pane lands in the page.
-            if (followSwitch_) {
-                static_cast<void>(followSwitch_.Focus(xaml::FocusState::Programmatic));
+            if (sourceBox_) {
+                static_cast<void>(sourceBox_.Focus(xaml::FocusState::Programmatic));
             }
         });
         Unloaded([this](auto const&, auto const&) {
@@ -192,6 +254,11 @@ namespace winrt::TelaViva::implementation
         host_ = host;
     }
 
+    void AutomaticBrightnessPage::SetOnOpenSensors(std::function<void()> callback)
+    {
+        onOpenSensors_ = std::move(callback);
+    }
+
     void AutomaticBrightnessPage::RefreshStrings()
     {
         PageTitle().Text(loc("settings.tab.ambient"));
@@ -204,13 +271,35 @@ namespace winrt::TelaViva::implementation
         builtRevision_ = snapshot.revision;
         layoutSignature_.clear();
 
-        const winrt::hstring followHeader = loc("ambient.toggle");
-        followSwitch_ = makeSwitch(snapshot.settings.ambient_follow_enabled, followHeader);
-        followSwitch_.Toggled([this](auto const& sender, auto const&) {
-            setFollow(sender.as<xc::ToggleSwitch>().IsOn());
+        const telaviva::BrightnessSource source = currentSource(snapshot);
+        builtSource_ = source;
+        builtLaptopAvailable_ = laptop.available;
+        sourceChoices_ = sourceChoicesFor(laptop.available, source);
+
+        // The source choice: Off, the Laptop screen when it is offered, and Sensor. The handler is attached after the
+        // selection is set, so building the page does not write a source.
+        sourceBox_ = xc::ComboBox{};
+        xaml::Automation::AutomationProperties::SetName(sourceBox_, loc("ambient.source.title"));
+        for (const telaviva::BrightnessSource choice : sourceChoices_) {
+            sourceBox_.Items().Append(winrt::box_value(sourceLabel(choice)));
+        }
+        const auto selected = std::find(sourceChoices_.begin(), sourceChoices_.end(), source);
+        sourceBox_.SelectedIndex(static_cast<int>(selected - sourceChoices_.begin()));
+        sourceBox_.SelectionChanged([this](auto const& sender, auto const&) {
+            if (!host_) {
+                return;
+            }
+            const int index = sender.as<xc::ComboBox>().SelectedIndex();
+            if (index < 0 || index >= static_cast<int>(sourceChoices_.size())) {
+                return;
+            }
+            const telaviva::BrightnessSource chosen = sourceChoices_[static_cast<std::size_t>(index)];
+            if (chosen != currentSource(host_->latestSnapshot())) {
+                setSource(chosen);
+            }
         });
         RowsPanel().Children().Append(
-            telaviva::host::MakeSettingRow(L"sun", followHeader, loc("ambient.help"), followSwitch_));
+            telaviva::host::MakeSettingRow(L"sun", loc("ambient.source.title"), loc("ambient.source.help"), sourceBox_));
 
         availabilityBar_ = xc::InfoBar{};
         availabilityBar_.IsClosable(false);
@@ -229,7 +318,7 @@ namespace winrt::TelaViva::implementation
         noticeBar_.IsOpen(false);
         RowsPanel().Children().Append(noticeBar_);
 
-        updateAvailability(laptop, snapshot.settings.ambient_follow_enabled);
+        updateAvailability(laptop, source);
         updateNotice();
         buildMonitors(snapshot, laptop, view, layoutSignature(snapshot, laptop, view));
     }
@@ -238,6 +327,13 @@ namespace winrt::TelaViva::implementation
     {
         if (host_ && host_->calibrationView().active) {
             host_->endCalibration(reason);
+        }
+    }
+
+    void AutomaticBrightnessPage::EndSensorPoint()
+    {
+        if (sensorPoint_) {
+            winrt::get_self<winrt::TelaViva::implementation::SensorPointDialog>(sensorPoint_)->EndSession();
         }
     }
 
@@ -263,12 +359,17 @@ namespace winrt::TelaViva::implementation
             return;
         }
         const telaviva::host::LaptopStatus laptop = host_->laptopStatus();
+        // The source list depends on the source and on the Laptop screen's availability, so a change of either rebuilds the page.
+        if (currentSource(snapshot) != builtSource_ || laptop.available != builtLaptopAvailable_) {
+            RefreshStrings();
+            return;
+        }
         const telaviva::host::CalibrationView view = host_->calibrationView();
         // Keeps the last notice: the controller clears it only when the next calibration starts.
         if (view.notice) {
             lastNotice_ = view.notice;
         }
-        updateAvailability(laptop, snapshot.settings.ambient_follow_enabled);
+        updateAvailability(laptop, builtSource_);
         updateNotice();
         std::string signature = layoutSignature(snapshot, laptop, view);
         if (signature != layoutSignature_) {
@@ -276,17 +377,24 @@ namespace winrt::TelaViva::implementation
         }
     }
 
-    void AutomaticBrightnessPage::setFollow(bool enabled)
+    void AutomaticBrightnessPage::setSource(telaviva::BrightnessSource source)
     {
-        // Only the follow field changes; the rest of the settings are read fresh.
-        telaviva::host::editSettings(host_, [enabled](telaviva::SettingsDraft& draft) { draft.ambientFollowEnabled = enabled; });
+        if (!host_) {
+            return;
+        }
+        const telaviva::Snapshot snapshot = host_->latestSnapshot();
+        const telaviva::BrightnessSwitches switches =
+            telaviva::brightnessSwitchesFor(source, snapshot.settings.ambient_follow_enabled);
+        telaviva::SensorSettings sensors = snapshot.settings.sensors;
+        sensors.brightnessEnabled = switches.sensorBrightnessEnabled;
+        // One command carries both switches and the whole sensors object, so the source changes in one step.
+        host_->submit(telaviva::buildBrightnessSourcePayload(switches.ambientFollowEnabled, sensors));
     }
 
-    void AutomaticBrightnessPage::updateAvailability(const telaviva::host::LaptopStatus& laptop, bool followOn)
+    void AutomaticBrightnessPage::updateAvailability(const telaviva::host::LaptopStatus& laptop, telaviva::BrightnessSource source)
     {
-        // Stays usable to switch off when the setting is already on.
-        followSwitch_.IsEnabled(laptop.available || followOn);
-        if (laptop.available) {
+        // The bar explains the Laptop screen choice, so it is shown only while that source is set and the screen is unavailable.
+        if (laptop.available || source != telaviva::BrightnessSource::LaptopScreen) {
             availabilityBar_.IsOpen(false);
             return;
         }
@@ -313,18 +421,22 @@ namespace winrt::TelaViva::implementation
                                                          const telaviva::host::CalibrationView& view)
     {
         std::string signature = laptop.available ? "available\n" : "unavailable\n";
+        signature += std::to_string(static_cast<int>(currentSource(snapshot))) + '\n';
         // The active point changes its row, because Remove is disabled while it is calibrated.
         if (view.active) {
             signature += view.monitorId + '#' + std::to_string(view.point) + '\n';
         }
         for (const auto& monitor : snapshot.monitors) {
-            signature += monitor.id + '\n' + monitor.name + '\n' + monitor.follow + '\n';
+            signature += monitor.id + '\n' + monitor.name + '\n' + monitor.follow + '\n' + monitor.followActive + '\n' +
+                         monitor.sensorFollow + '\n';
             for (const auto& point : host_->curvePoints(monitor.id)) {
                 signature += std::to_string(point.monitor) + ':' +
                              std::to_string(static_cast<int>(std::lround(point.builtin))) + ';';
             }
             signature.push_back('\n');
         }
+        // The sensors, and each monitor's sensor and points, decide the sensor rows.
+        signature += telaviva::buildSensorSettingsJson(snapshot.settings.sensors);
         return signature;
     }
 
@@ -335,16 +447,25 @@ namespace winrt::TelaViva::implementation
     {
         layoutSignature_ = std::move(signature);
         monitorsPanel_.Children().Clear();
+        if (builtSource_ == telaviva::BrightnessSource::Sensor) {
+            buildSensorMonitors(snapshot);
+            return;
+        }
         if (snapshot.monitors.empty()) {
             monitorsPanel_.Children().Append(telaviva::host::MakeCaption(loc("ambient.monitors.none")));
             return;
         }
 
         for (const auto& monitor : snapshot.monitors) {
+            const winrt::hstring name = utf8(monitor.name.empty() ? monitor.id : monitor.name);
+            // Off shows the monitors as plain rows: no source is following them, so no follow status applies.
+            if (builtSource_ == telaviva::BrightnessSource::Off) {
+                monitorsPanel_.Children().Append(telaviva::host::MakeSettingRow(L"monitor", name, winrt::hstring{}, nullptr));
+                continue;
+            }
             // An unsupported or unstable monitor cannot be matched to a Laptop level, and an unavailable Laptop
             // offers none to match, so the calibration rows stay out. Such a monitor then shows as a plain row,
             // without an expander.
-            const winrt::hstring name = utf8(monitor.name.empty() ? monitor.id : monitor.name);
             const xaml::FrameworkElement statusLine =
                 telaviva::host::MakeStatusLine(followKind(monitor.follow), loc(statusKey(monitor.follow)), true);
 
@@ -357,15 +478,188 @@ namespace winrt::TelaViva::implementation
                     telaviva::host::MakeSettingRow(L"monitor", name, winrt::hstring{}, nullptr, statusLine));
                 continue;
             }
-            const xaml::FrameworkElement expander =
-                telaviva::host::MakeSettingExpander(L"monitor", name, statusLine, children);
-            // Applied before the handlers are attached, so restoring the saved state does not rewrite the set.
-            const auto expanderControl = expander.as<xc::Expander>();
-            expanderControl.IsExpanded(collapsedMonitors_.count(monitor.id) == 0);
-            expanderControl.Expanding([this, id = monitor.id](auto const&, auto const&) { collapsedMonitors_.erase(id); });
-            expanderControl.Collapsed([this, id = monitor.id](auto const&, auto const&) { collapsedMonitors_.insert(id); });
-            monitorsPanel_.Children().Append(expander);
+            monitorsPanel_.Children().Append(makeMonitorExpander(monitor.id, name, statusLine, children));
         }
+    }
+
+    xaml::FrameworkElement AutomaticBrightnessPage::makeMonitorExpander(
+        const std::string& monitorId, const winrt::hstring& name, const xaml::FrameworkElement& statusLine,
+        const std::vector<xaml::FrameworkElement>& children)
+    {
+        const xaml::FrameworkElement expander = telaviva::host::MakeSettingExpander(L"monitor", name, statusLine, children);
+        // Applied before the handlers are attached, so restoring the saved state does not rewrite the set.
+        const auto expanderControl = expander.as<xc::Expander>();
+        expanderControl.IsExpanded(collapsedMonitors_.count(monitorId) == 0);
+        expanderControl.Expanding([this, monitorId](auto const&, auto const&) { collapsedMonitors_.erase(monitorId); });
+        expanderControl.Collapsed([this, monitorId](auto const&, auto const&) { collapsedMonitors_.insert(monitorId); });
+        return expander;
+    }
+
+    void AutomaticBrightnessPage::buildSensorMonitors(const telaviva::Snapshot& snapshot)
+    {
+        const telaviva::SensorSettings& sensors = snapshot.settings.sensors;
+        const std::vector<telaviva::SensorItem> numeric = telaviva::sensorsOfKind(sensors, telaviva::SensorKind::Numeric);
+        if (numeric.empty()) {
+            // Without a light sensor there is nothing to map, so the page says so and links to the Sensors page.
+            monitorsPanel_.Children().Append(telaviva::host::MakeCaption(loc("ambient.sensor.noSensor")));
+            monitorsPanel_.Children().Append(makeAddSensorLink());
+            return;
+        }
+        if (snapshot.monitors.empty()) {
+            monitorsPanel_.Children().Append(telaviva::host::MakeCaption(loc("ambient.monitors.none")));
+            return;
+        }
+
+        for (const auto& monitor : snapshot.monitors) {
+            const winrt::hstring name = utf8(monitor.name.empty() ? monitor.id : monitor.name);
+            // A monitor whose brightness cannot follow a sensor is listed with its reason and gets no sensor rows.
+            if (monitor.follow == "unsupported" || monitor.follow == "unstable") {
+                const xaml::FrameworkElement reason =
+                    telaviva::host::MakeStatusLine(followKind(monitor.follow), loc(statusKey(monitor.follow)), true);
+                monitorsPanel_.Children().Append(telaviva::host::MakeSettingRow(L"monitor", name, winrt::hstring{}, nullptr, reason));
+                continue;
+            }
+            const xaml::FrameworkElement statusLine =
+                telaviva::host::MakeStatusLine(sensorKind(monitor.sensorFollow), sensorStatusText(monitor), true);
+            monitorsPanel_.Children().Append(
+                makeMonitorExpander(monitor.id, name, statusLine, buildSensorRows(monitor.id, sensors, numeric)));
+        }
+    }
+
+    std::vector<xaml::FrameworkElement> AutomaticBrightnessPage::buildSensorRows(
+        const std::string& monitorId, const telaviva::SensorSettings& sensors, const std::vector<telaviva::SensorItem>& numeric)
+    {
+        std::optional<std::string> chosen;
+        const auto monitor = sensors.monitors.find(monitorId);
+        if (monitor != sensors.monitors.end()) {
+            chosen = monitor->second.sensorId;
+        }
+
+        // The sensor picker: None first, then the numeric sensors by name. The handler is attached after the selection is set.
+        xc::ComboBox picker;
+        picker.Items().Append(winrt::box_value(loc("sensors.none")));
+        int selected = 0;
+        for (std::size_t i = 0; i < numeric.size(); ++i) {
+            picker.Items().Append(winrt::box_value(utf8(numeric[i].name)));
+            if (chosen && *chosen == numeric[i].id) {
+                selected = static_cast<int>(i) + 1;
+            }
+        }
+        picker.SelectedIndex(selected);
+        xaml::Automation::AutomationProperties::SetName(picker, loc("ambient.sensor.picker"));
+        picker.SelectionChanged([this, monitorId, numeric](auto const& sender, auto const&) {
+            const int index = sender.as<xc::ComboBox>().SelectedIndex();
+            if (index < 0 || index > static_cast<int>(numeric.size())) {
+                return;
+            }
+            const std::optional<std::string> sensorId = index == 0
+                ? std::nullopt
+                : std::optional<std::string>{ numeric[static_cast<std::size_t>(index) - 1].id };
+            setMonitorSensor(monitorId, sensorId);
+        });
+
+        std::vector<xaml::FrameworkElement> rows;
+        rows.push_back(telaviva::host::MakeChildRow(loc("ambient.sensor.picker"), winrt::hstring{}, picker));
+        // The points title opens the list, one row per point follows, and the add row closes it.
+        rows.push_back(telaviva::host::MakeChildRow(loc("ambient.sensor.points"), winrt::hstring{}, nullptr));
+        const std::vector<telaviva::SensorCurvePoint> points =
+            chosen ? telaviva::sensorCurveFor(sensors, monitorId, *chosen) : std::vector<telaviva::SensorCurvePoint>{};
+        for (const telaviva::SensorCurvePoint& point : points) {
+            rows.push_back(buildSensorPointRow(monitorId, *chosen, point));
+        }
+        rows.push_back(buildSensorAddRow(monitorId, chosen, points.size()));
+        return rows;
+    }
+
+    xaml::FrameworkElement AutomaticBrightnessPage::buildSensorPointRow(const std::string& monitorId, const std::string& sensorId,
+                                                                        const telaviva::SensorCurvePoint& point)
+    {
+        const winrt::hstring title = pointText(point);
+        const winrt::hstring removeTitle = loc("calibration.remove");
+        xc::Button removeButton;
+        removeButton.Content(winrt::box_value(removeTitle));
+        std::wstring removeName = removeTitle.c_str();
+        removeName += L" " + telaviva::host::formatSensorNumber(point.value);
+        xaml::Automation::AutomationProperties::SetName(removeButton, winrt::hstring{ removeName });
+        const double value = point.value;
+        removeButton.Click([this, monitorId, sensorId, value](auto const&, auto const&) {
+            removeSensorPoint(monitorId, sensorId, value);
+        });
+        return telaviva::host::MakeChildRow(title, winrt::hstring{}, removeButton);
+    }
+
+    xaml::FrameworkElement AutomaticBrightnessPage::buildSensorAddRow(const std::string& monitorId,
+                                                                      const std::optional<std::string>& sensorId, std::size_t pointCount)
+    {
+        xc::Button useLight;
+        useLight.Content(winrt::box_value(loc("ambient.sensor.useLight")));
+        useLight.IsEnabled(sensorId.has_value());
+        useLight.Click([this, monitorId, sensorId](auto const&, auto const&) {
+            if (sensorId) {
+                showSensorPointDialog(monitorId, *sensorId, true);
+            }
+        });
+
+        xc::Button addValue;
+        addValue.Content(winrt::box_value(loc("ambient.sensor.addValue")));
+        addValue.IsEnabled(sensorId.has_value() && pointCount < telaviva::kMaxCurvePoints);
+        addValue.Click([this, monitorId, sensorId](auto const&, auto const&) {
+            if (sensorId) {
+                showSensorPointDialog(monitorId, *sensorId, false);
+            }
+        });
+
+        xc::StackPanel controls;
+        controls.Orientation(xc::Orientation::Horizontal);
+        controls.Spacing(8);
+        controls.Children().Append(useLight);
+        controls.Children().Append(addValue);
+        return telaviva::host::MakeChildRow(winrt::hstring{}, winrt::hstring{}, controls);
+    }
+
+    xaml::FrameworkElement AutomaticBrightnessPage::makeAddSensorLink()
+    {
+        xc::HyperlinkButton link;
+        link.Content(winrt::box_value(loc("sensors.openPage")));
+        link.Click([this](auto const&, auto const&) {
+            if (onOpenSensors_) {
+                onOpenSensors_();
+            }
+        });
+        return link;
+    }
+
+    void AutomaticBrightnessPage::setMonitorSensor(const std::string& monitorId, const std::optional<std::string>& sensorId)
+    {
+        if (!host_) {
+            return;
+        }
+        telaviva::SensorSettings sensors = host_->latestSnapshot().settings.sensors;
+        telaviva::setMonitorSensor(sensors, monitorId, sensorId);
+        host_->submit(telaviva::buildSensorsPayload(sensors));
+    }
+
+    void AutomaticBrightnessPage::removeSensorPoint(const std::string& monitorId, const std::string& sensorId, double value)
+    {
+        if (!host_) {
+            return;
+        }
+        telaviva::SensorSettings sensors = host_->latestSnapshot().settings.sensors;
+        if (telaviva::removeSensorCurvePoint(sensors, monitorId, sensorId, value)) {
+            host_->submit(telaviva::buildSensorsPayload(sensors));
+        }
+    }
+
+    void AutomaticBrightnessPage::showSensorPointDialog(const std::string& monitorId, const std::string& sensorId, bool currentLight)
+    {
+        if (!host_) {
+            return;
+        }
+        auto dialog = winrt::make<winrt::TelaViva::implementation::SensorPointDialog>();
+        winrt::get_self<winrt::TelaViva::implementation::SensorPointDialog>(dialog)->Start(host_, monitorId, sensorId, currentLight);
+        dialog.XamlRoot(XamlRoot());
+        sensorPoint_ = dialog;
+        dialog.ShowAsync();
     }
 
     std::vector<xaml::FrameworkElement> AutomaticBrightnessPage::buildCalibrationRows(const std::string& monitorId,

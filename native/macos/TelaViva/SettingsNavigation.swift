@@ -3,7 +3,7 @@ import Combine
 
 /// Pages of the settings window, in sidebar order.
 enum SettingsTab: String, CaseIterable, Hashable {
-    case general, protection, keyboard, ambient, advanced, about
+    case general, protection, keyboard, ambient, sensors, advanced, about
 
     /// Localization key of the page's title, shown in the sidebar and as the window title.
     var titleKey: String { "settings.tab.\(rawValue)" }
@@ -15,6 +15,7 @@ enum SettingsTab: String, CaseIterable, Hashable {
         case .protection: return "shield.fill"
         case .keyboard: return "keyboard.fill"
         case .ambient: return "sun.max.fill"
+        case .sensors: return "antenna.radiowaves.left.and.right"
         case .advanced: return "cpu.fill"
         case .about: return "info.circle.fill"
         }
@@ -28,6 +29,7 @@ enum SettingsTab: String, CaseIterable, Hashable {
         case .protection: return 0xFF4D6A
         case .keyboard: return 0x8E8E93
         case .ambient: return 0xFFB224
+        case .sensors: return 0x8E8E93
         case .advanced: return 0x7B3FF2
         case .about: return 0x636366
         }

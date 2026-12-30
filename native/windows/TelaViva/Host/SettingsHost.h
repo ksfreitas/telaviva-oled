@@ -100,6 +100,22 @@ struct ISettingsHost {
     // The built-in (Laptop) notice text, as the flyout card shows it: the localized text, or empty when there is none.
     // The controller keeps it current, including the changes the retry timer makes between snapshots. Safe from any thread.
     virtual std::wstring builtInNoticeText() = 0;
+
+    // MQTT sensors, for the Sensors page and the Add sensor dialog. The defaults keep existing implementations compiling.
+    // The password is written and removed here and is never returned; a page learns only whether one is saved.
+    // sensorNowMs is safe from any thread (it is on the clock the sensor times use). listSensorTopics delivers its
+    // result on the UI thread.
+    // The sensor point dialog's brightness: the observed percent of a monitor (nullopt when unknown), and a write through the
+    // same path as the flyout slider. Both run on the UI thread. The defaults keep existing implementations compiling.
+    virtual std::optional<double> monitorBrightnessPercent(const std::string&) { return std::nullopt; }
+    virtual void setMonitorBrightness(const std::string&, double) {}
+    virtual uint64_t sensorNowMs() { return 0; }
+    virtual bool sensorPasswordSaved(const std::string&, uint16_t) { return false; }
+    virtual bool saveSensorPassword(const std::string&, uint16_t, const std::string&) { return false; }
+    virtual void forgetSensorPassword(const std::string&, uint16_t) {}
+    virtual void startSensorBrowse(const telaviva::SensorServerSettings&) {}
+    virtual void stopSensorBrowse() {}
+    virtual void listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)>) {}
 };
 
 }  // namespace telaviva::host

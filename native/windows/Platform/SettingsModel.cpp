@@ -333,4 +333,10 @@ std::string buildSensorsPayload(const SensorSettings& sensors)
     return buildUpdateSettings("{\"sensors\":" + buildSensorSettingsJson(sensors) + "}");
 }
 
+std::string buildBrightnessSourcePayload(bool ambientFollowEnabled, const SensorSettings& sensors)
+{
+    return buildUpdateSettings("{\"ambient_follow_enabled\":" + boolText(ambientFollowEnabled) + ",\"sensors\":" +
+                               buildSensorSettingsJson(sensors) + "}");
+}
+
 }  // namespace telaviva

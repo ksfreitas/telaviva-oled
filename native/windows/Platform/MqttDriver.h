@@ -95,8 +95,9 @@ public:
     void suspend();
     void resume();
 
-    // Submits a sensor_tick with the current time after afterMs. nullopt cancels the pending one;
-    // a new call replaces it.
+    // Submits a sensor_tick with the current time after afterMs. nullopt cancels the pending one. A pending
+    // tick that is due no later than the new request is kept, so frequent snapshots cannot postpone it; a
+    // tick due later than the new request is replaced by it.
     void setSensorTick(std::optional<int64_t> afterMs);
 
     // The monotonic clock the driver stamps its events with.
@@ -125,6 +126,8 @@ private:
     void cancelCoreTimer();
     void onCoreTimer(uint64_t epoch);
     void onSensorTimer(uint64_t epoch);
+    // Cancels the sensor tick timer, if one is armed, and makes any callback already queued for it stale.
+    void cancelSensorTimer();
 
     IMqttApi& api_;
     IMqttTransport& transport_;
@@ -153,6 +156,8 @@ private:
     bool sensorArmed_ = false;
     TimerId sensorTimer_ = kInvalidTimerId;
     uint64_t sensorEpoch_ = 0;
+    // Clock time at which the armed sensor tick is due. Meaningful only while sensorArmed_ is set.
+    uint64_t sensorDueMs_ = 0;
 };
 
 }  // namespace telaviva

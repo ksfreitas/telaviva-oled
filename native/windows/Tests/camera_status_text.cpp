@@ -73,6 +73,8 @@ TEST(camera_status_text_kind_matches_each_display_status)
         { "suspended_no_monitor", StatusKind::Neutral, false },
         { "suspended_display_sleep", StatusKind::Neutral, false },
         { "suspended_low_brightness", StatusKind::Neutral, false },
+        // Paused because the sensor sees someone: a rest, not a problem, so no attention.
+        { "suspended_sensor_present", StatusKind::Neutral, false },
         { "permission", StatusKind::Neutral, true },
         { "busy", StatusKind::Neutral, true },
         { "unavailable", StatusKind::Neutral, true },

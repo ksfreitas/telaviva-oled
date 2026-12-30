@@ -22,4 +22,29 @@ enum MonitorCardStatus {
     private static func hasFailed(supported: Bool, status: String?) -> Bool {
         supported && !settlingStatuses.contains(status ?? "ready")
     }
+
+    /// The caption that says how the MacBook screen or a sensor sets the brightness, as a localization key, or nil when
+    /// neither does. The same rules as the Windows card. A fallback names what takes over: the MacBook screen when the card
+    /// is followed by it, otherwise manual control.
+    static func followKey(followActive: String, sensorFollow: String) -> String? {
+        if sensorFollow == "fallback" {
+            return followActive == "laptop" ? "flyout.sensorFallbackLaptop" : "flyout.sensorFallbackManual"
+        }
+        if followActive == "laptop" { return "popup.followsBuiltIn" }
+        if sensorFollow == "held" { return "flyout.sensorHeld" }
+        if sensorFollow == "waiting" { return "flyout.sensorWaiting" }
+        if followActive == "sensor" && sensorFollow == "following" { return "flyout.followsSensor" }
+        return nil
+    }
+
+    /// The caption under a monitor's name: its follow caption, or else its status key. A card that the MacBook screen follows
+    /// shows the follow caption even when its status is not ready. Otherwise a status that is not ready keeps priority over
+    /// the sensor captions, and a ready card without a follow caption shows none.
+    static func subtitleKey(followActive: String, sensorFollow: String, statusKey: String?) -> String? {
+        if let follow = followKey(followActive: followActive, sensorFollow: sensorFollow),
+           followActive == "laptop" || statusKey == nil {
+            return follow
+        }
+        return statusKey
+    }
 }

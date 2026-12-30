@@ -54,6 +54,14 @@ const ALIASES: &[(&str, &str)] = &[
     ("statusItem.presence.detected", "tray.tooltip.detected"),
     ("statusItem.presence.absent", "tray.tooltip.absent"),
     ("statusItem.presence.dark", "tray.tooltip.lowlight"),
+    (
+        "statusItem.presence.sensorDetected",
+        "tray.tooltip.sensorDetected",
+    ),
+    (
+        "statusItem.presence.sensorAbsent",
+        "tray.tooltip.sensorAbsent",
+    ),
     ("hardwareKeys.stepHelp", "hardwareKeys.step.help"),
 ];
 
@@ -61,6 +69,10 @@ const ALIASES: &[(&str, &str)] = &[
 const ALLOWED: &[(&str, &str)] = &[
     (
         "absence.help",
+        "Names the system: Apple's lock function on macOS, a blank screen fallback on Windows.",
+    ),
+    (
+        "absence.helpAnySource",
         "Names the system: Apple's lock function on macOS, a blank screen fallback on Windows.",
     ),
     (
@@ -88,16 +100,24 @@ const ALLOWED: &[(&str, &str)] = &[
         "Names each system's policies; Windows also lists sleep actions, macOS does not.",
     ),
     (
+        "keepAwake.helpAnySource",
+        "Names each system's policies; Windows also lists sleep actions, macOS does not.",
+    ),
+    (
         "osd.footer",
         "Windows places the indicator above the taskbar and names the Laptop screen.",
     ),
     (
-        "ambient.help",
-        "Says MacBook screen and adds the brightness keys sentence, which only macOS has.",
+        "ambient.source.help",
+        "Says MacBook screen on macOS and Laptop screen on Windows.",
     ),
     (
-        "ambient.toggle",
-        "Uses the MacBook screen name on macOS and the Laptop name on Windows.",
+        "ambient.source.laptop",
+        "The option names the MacBook screen on macOS and the Laptop screen on Windows.",
+    ),
+    (
+        "flyout.sensorFallbackLaptop",
+        "Names the MacBook screen on macOS and the laptop screen on Windows.",
     ),
     (
         "ambient.unavailable.brightnessNotAdjustable",
@@ -263,6 +283,12 @@ const MACOS_ONLY: &[&str] = &[
     "inference.ane",
     "inference.gpu",
     "inference.missingWithId",
+    // Local network permission: macOS asks before the app reaches a server on the local network, and
+    // names that refusal. Windows has no such prompt, so it shows the unreachable sentence for the same failure.
+    "sensors.error.localNetworkDenied",
+    // Keychain read failure: macOS shows that a saved password cannot be read and asks for it again. The Windows
+    // page has no such state.
+    "sensors.password.unreadable",
     // Unused on macOS (strings_keys.cpp already lists it as dropped); delete it with the next
     // dictionary cleanup, then remove it from this list.
     "presenceUnavailable",

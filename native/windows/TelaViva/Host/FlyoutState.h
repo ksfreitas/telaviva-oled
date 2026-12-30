@@ -52,11 +52,17 @@ struct CameraNotice {
 struct FlyoutState {
     std::vector<MonitorCardState> monitors;
     PresenceIcon presence = PresenceIcon::Off;
-    // Footer line, "Camera: <status>".
+    // True when presence.source is not camera, so the tray tooltip speaks of presence rather than a face.
+    bool presenceFromSensor = false;
+    // Header line under the app title: "Camera: <status>", or the presence line when a sensor is the presence source.
     std::wstring cameraText;
     CameraNotice cameraNotice;
     // Low light: the flyout shows its banner; cameraNotice keeps its own rule.
     bool cameraLowLight = false;
+    // The problem line that a camera and sensor source shows under the header line; empty when there is none.
+    std::wstring presenceProblem;
+    // The header dot uses the attention colour: the presence sensor reports a problem that needs attention.
+    bool presenceAttention = false;
     // False when the core is not open; the flyout then shows a notice instead of monitors.
     bool coreAvailable = true;
 };

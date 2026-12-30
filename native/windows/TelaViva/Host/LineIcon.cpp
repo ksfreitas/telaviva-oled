@@ -57,6 +57,7 @@ constexpr IconData icons[] = {
     { L"chevron-right", LR"(M9 6l6 6-6 6)" },
     { L"chevron-down", LR"(M7 10l5 5 5-5)" },
     { L"chevron-up", LR"(M7 14l5-5 5 5)" },
+    { L"antenna", LR"(M12 11h.01M12 11v10M8.5 21h7M9.17 8.17A4 4 0 0 0 9.17 13.83M14.83 8.17A4 4 0 0 1 14.83 13.83M6.7 5.7A7.5 7.5 0 0 0 6.7 16.3M17.3 5.7A7.5 7.5 0 0 1 17.3 16.3)" },
 };
 
 // Returns the path data of the named icon, or an empty view when the name is unknown.

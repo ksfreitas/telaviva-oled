@@ -61,6 +61,9 @@ private struct CoreBridgeTests {
         snapshotWithoutSensorsDecodes()
         sensorSettingsDecodeAndStayOutOfSaves()
         sensorsCommandShape()
+        brightnessSourceCommandShape()
+        sensorCalibrationCommandShape()
+        followAndPresenceSnapshotDecodes()
         print("Core bridge asynchronous tests passed")
     }
 
@@ -679,6 +682,42 @@ private struct CoreBridgeTests {
                "absent follow and protected decode as nil")
     }
 
+    /// The sensor follow fields of a monitor and the presence object decode when the snapshot carries them, and take the
+    /// core's defaults when it does not. A malformed presence object costs only itself.
+    private static func followAndPresenceSnapshotDecodes() {
+        let snapshot = decodeSnapshot([
+            "presence": ["source": "camera_and_sensor", "state": "present", "by": "sensor", "problem": NSNull()],
+            "monitors": [
+                ["id": "screen", "name": "Display", "follow_active": "sensor", "sensor_follow": "held"],
+                ["id": "laptop", "name": "Dock", "follow_active": "laptop", "sensor_follow": "fallback"],
+                ["id": "plain", "name": "Plain"]
+            ]
+        ])
+        expect(snapshot.presence == CorePresence(source: .cameraAndSensor, state: "present", by: "sensor", problem: nil),
+               "the presence object decodes from a snapshot that carries it")
+        func monitor(_ id: String) -> CoreMonitor? { snapshot.monitors?.first(where: { $0.id == id }) }
+        expect(monitor("screen")?.followActive == "sensor" && monitor("screen")?.sensorFollow == "held",
+               "follow_active and sensor_follow decode from a monitor that carries them")
+        expect(monitor("laptop")?.followActive == "laptop" && monitor("laptop")?.sensorFollow == "fallback",
+               "a monitor followed by the laptop decodes its follow state")
+        expect(monitor("plain")?.followActive == "none" && monitor("plain")?.sensorFollow == "off",
+               "a monitor without the follow fields reads none and off")
+        expect(monitor("plain")?.follow_active == nil && monitor("plain")?.sensor_follow == nil,
+               "the raw follow fields stay nil when the snapshot omits them")
+
+        let older = decodeSnapshot(["revision": 2, "monitors": [["id": "a", "name": "A"]]])
+        expect(older.presence == CorePresence.camera, "a snapshot without presence reads as the camera with nothing known")
+        expect(older.revision == 2, "a snapshot without presence keeps the rest of its fields")
+
+        let unknownSource = decodeSnapshot(["presence": ["source": "lidar", "state": "unknown", "problem": "no_sensor"]])
+        expect(unknownSource.presence.source == .camera && unknownSource.presence.problem == "no_sensor",
+               "an unknown presence source reads as the camera and keeps the problem")
+
+        let malformed = decodeSnapshot(["revision": 3, "presence": ["source": 4]])
+        expect(malformed.presence == CorePresence.camera && malformed.revision == 3,
+               "a malformed presence object reads as the camera default and keeps the revision")
+    }
+
     private static func ambientSnapshotDecodes() {
         let withAmbient = decodeSnapshot(["ambient": [
             "enabled": true, "available": true, "active": true, "calibrating": false, "builtin_percent": 44
@@ -1099,6 +1138,31 @@ private struct CoreBridgeTests {
         let object = settings?["sensors"] as? [String: Any]
         expect((object?["brightness_enabled"] as? Bool) == true && object?["server"] != nil,
                "the sensors object is sent as its settings payload")
+    }
+
+    /// The brightness source writes both switches and the sensors object in one update_settings command.
+    private static func brightnessSourceCommandShape() {
+        var sensors = SensorSettings.defaults
+        sensors.brightnessEnabled = true
+        let command = CoreBridge.brightnessSourceCommand(ambientFollow: true, sensors: sensors)
+        expect(JSONSerialization.isValidJSONObject(command), "the brightness source command is valid JSON")
+        expect((command["type"] as? String) == "update_settings", "the brightness source is an update_settings command")
+        let settings = command["settings"] as? [String: Any]
+        expect(settings?.count == 2, "the brightness source carries the MacBook-screen switch and the sensors object")
+        expect((settings?["ambient_follow_enabled"] as? Bool) == true, "the MacBook-screen switch is sent")
+        let object = settings?["sensors"] as? [String: Any]
+        expect((object?["brightness_enabled"] as? Bool) == true, "the sensor switch is sent inside the sensors object")
+    }
+
+    /// The point sheet starts and ends the sensor calibration of one monitor with sensor_calibration.
+    private static func sensorCalibrationCommandShape() {
+        let on = CoreBridge.sensorCalibrationCommand(monitorID: "monitor-a", active: true)
+        expect(JSONSerialization.isValidJSONObject(on), "the calibration command is valid JSON")
+        expect((on["type"] as? String) == "sensor_calibration" && (on["monitor_id"] as? String) == "monitor-a"
+               && (on["active"] as? Bool) == true, "the calibration command names the monitor and starts it")
+        let off = CoreBridge.sensorCalibrationCommand(monitorID: "monitor-a", active: false)
+        expect((off["active"] as? Bool) == false, "the calibration command ends the session")
+        expect(Set(off.keys) == ["type", "monitor_id", "active"], "the calibration command carries only its three keys")
     }
 
     private static func updateCheckerUsesRealCore() {

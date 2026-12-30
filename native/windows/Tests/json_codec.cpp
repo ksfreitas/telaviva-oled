@@ -398,6 +398,67 @@ TEST(json_codec_parses_basic_snapshot)
     CHECK_EQ(s.screensaver.state, std::string("unknown"));
 }
 
+// A snapshot from before the sensor sources has no presence block and no follow fields: the camera decides presence,
+// and no monitor follows a sensor.
+TEST(json_codec_presence_and_follow_fields_default_when_absent)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"json({"revision":1,"monitors":[{"id":"m1","name":"Dell"}],"camera":{"display_status":"ready"}})json");
+    CHECK(s.presence.source == telaviva::PresenceSource::Camera);
+    CHECK_EQ(s.presence.state, std::string("unknown"));
+    CHECK(s.presence.by.empty());
+    CHECK(s.presence.problem.empty());
+
+    CHECK(s.monitors.size() == 1);
+    if (!s.monitors.empty()) {
+        CHECK_EQ(s.monitors[0].followActive, std::string("none"));
+        CHECK_EQ(s.monitors[0].sensorFollow, std::string("off"));
+    }
+}
+
+TEST(json_codec_parses_presence_block_and_follow_fields)
+{
+    const telaviva::Snapshot s = telaviva::parseSnapshot(
+        R"json({"revision":2,
+          "presence":{"source":"camera_and_sensor","state":"unknown","by":null,"problem":"no_sensor"},
+          "monitors":[{"id":"m1","follow":"eligible","follow_active":"sensor","sensor_follow":"held"}]})json");
+    CHECK(s.presence.source == telaviva::PresenceSource::CameraAndSensor);
+    CHECK_EQ(s.presence.state, std::string("unknown"));
+    CHECK(s.presence.by.empty());
+    CHECK_EQ(s.presence.problem, std::string("no_sensor"));
+
+    CHECK(s.monitors.size() == 1);
+    if (!s.monitors.empty()) {
+        CHECK_EQ(s.monitors[0].followActive, std::string("sensor"));
+        CHECK_EQ(s.monitors[0].sensorFollow, std::string("held"));
+        CHECK_EQ(s.monitors[0].follow, std::string("eligible"));
+    }
+}
+
+TEST(json_codec_presence_source_and_state_values)
+{
+    struct Expected {
+        const char* source;
+        telaviva::PresenceSource expected;
+    };
+    const Expected table[] = {
+        { "camera", telaviva::PresenceSource::Camera },
+        { "sensor", telaviva::PresenceSource::Sensor },
+        { "camera_and_sensor", telaviva::PresenceSource::CameraAndSensor },
+        // An unknown source reads as the camera, as the sensor settings do.
+        { "radar", telaviva::PresenceSource::Camera },
+    };
+    for (const Expected& row : table) {
+        const std::string json = std::string(R"json({"presence":{"source":")json") + row.source +
+            R"json(","state":"present","by":"sensor","problem":null}})json";
+        const telaviva::Snapshot s = telaviva::parseSnapshot(json);
+        CHECK(s.presence.source == row.expected);
+        CHECK_EQ(s.presence.state, std::string("present"));
+        CHECK_EQ(s.presence.by, std::string("sensor"));
+        CHECK(s.presence.problem.empty());
+    }
+}
+
 TEST(json_codec_parses_snapshot_with_action)
 {
     const telaviva::Snapshot s = parseFixture("snapshot-with-action.json");

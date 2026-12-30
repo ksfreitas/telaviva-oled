@@ -73,6 +73,12 @@
   <data name="tray.tooltip.absent" xml:space="preserve">
     <value>TelaViva OLED: nenhum rosto detectado</value>
   </data>
+  <data name="tray.tooltip.sensorDetected" xml:space="preserve">
+    <value>TelaViva OLED: presença detectada</value>
+  </data>
+  <data name="tray.tooltip.sensorAbsent" xml:space="preserve">
+    <value>TelaViva OLED: nenhuma presença detectada</value>
+  </data>
   <data name="tray.tooltip.lowlight" xml:space="preserve">
     <value>TelaViva OLED: pouca iluminação</value>
   </data>
@@ -118,11 +124,56 @@
   <data name="flyout.followsLaptop" xml:space="preserve">
     <value>Segue a tela do notebook</value>
   </data>
+  <data name="flyout.followsSensor" xml:space="preserve">
+    <value>Segue um sensor</value>
+  </data>
+  <data name="flyout.sensorHeld" xml:space="preserve">
+    <value>Nível manual até a luz mudar</value>
+  </data>
+  <data name="flyout.sensorWaiting" xml:space="preserve">
+    <value>Aguardando o sensor</value>
+  </data>
+  <data name="flyout.sensorFallbackLaptop" xml:space="preserve">
+    <value>Sensor indisponível, seguindo a tela do notebook</value>
+  </data>
+  <data name="flyout.sensorFallbackManual" xml:space="preserve">
+    <value>Sensor indisponível, controle manual</value>
+  </data>
   <data name="flyout.lowLight.title" xml:space="preserve">
     <value>Pouca iluminação</value>
   </data>
   <data name="flyout.lowLight.text" xml:space="preserve">
     <value>A câmera não enxerga o suficiente para confirmar presença. A proteção espera a luz voltar.</value>
+  </data>
+  <data name="flyout.presence.detected" xml:space="preserve">
+    <value>Presença: detectada</value>
+  </data>
+  <data name="flyout.presence.absent" xml:space="preserve">
+    <value>Presença: ninguém</value>
+  </data>
+  <data name="flyout.presence.waiting" xml:space="preserve">
+    <value>Presença: confirmando ausência</value>
+  </data>
+  <data name="flyout.presence.off" xml:space="preserve">
+    <value>Presença: desligada</value>
+  </data>
+  <data name="flyout.presence.unknown" xml:space="preserve">
+    <value>Presença: desconhecida</value>
+  </data>
+  <data name="flyout.presence.noSensor" xml:space="preserve">
+    <value>Nenhum sensor de presença escolhido</value>
+  </data>
+  <data name="flyout.presence.serverDisconnected" xml:space="preserve">
+    <value>Servidor de sensores desconectado</value>
+  </data>
+  <data name="flyout.presence.sensorOffline" xml:space="preserve">
+    <value>Sensor de presença offline</value>
+  </data>
+  <data name="flyout.presence.sensorWaiting" xml:space="preserve">
+    <value>Aguardando o sensor de presença</value>
+  </data>
+  <data name="flyout.presence.sensorInvalid" xml:space="preserve">
+    <value>Valor do sensor de presença não reconhecido</value>
   </data>
   <data name="flyout.button.settings" xml:space="preserve">
     <value>Configurações</value>
@@ -190,8 +241,47 @@
   <data name="presence" xml:space="preserve">
     <value>Reduzir brilho quando não houver rosto</value>
   </data>
+  <data name="presenceAnySource" xml:space="preserve">
+    <value>Escurecer quando ninguém for detectado</value>
+  </data>
   <data name="presenceHelp" xml:space="preserve">
     <value>A detecção facial só é ativada quando o detector local está disponível.</value>
+  </data>
+  <data name="presenceHelpAnySource" xml:space="preserve">
+    <value>Escurece as telas quando a fonte de presença não detecta ninguém.</value>
+  </data>
+  <data name="presenceSource.title" xml:space="preserve">
+    <value>Fonte de presença</value>
+  </data>
+  <data name="presenceSource.help" xml:space="preserve">
+    <value>Câmera usa a webcam. Sensor usa um sensor MQTT de sim ou não. Câmera e sensor informa presença quando qualquer um dos dois a detecta.</value>
+  </data>
+  <data name="presenceSource.camera" xml:space="preserve">
+    <value>Câmera</value>
+  </data>
+  <data name="presenceSource.sensor" xml:space="preserve">
+    <value>Sensor</value>
+  </data>
+  <data name="presenceSource.both" xml:space="preserve">
+    <value>Câmera e sensor</value>
+  </data>
+  <data name="presenceSensor.title" xml:space="preserve">
+    <value>Sensor de presença</value>
+  </data>
+  <data name="presenceSensor.help" xml:space="preserve">
+    <value>O sensor de sim ou não que informa se alguém está em frente à tela.</value>
+  </data>
+  <data name="presenceSensor.noSensor" xml:space="preserve">
+    <value>Nenhum sensor de sim ou não configurado ainda. Adicione um na página Sensores.</value>
+  </data>
+  <data name="presenceSensor.wait" xml:space="preserve">
+    <value>Espera de ausência</value>
+  </data>
+  <data name="presenceSensor.waitHelp" xml:space="preserve">
+    <value>Segundos que o sensor deve informar ausência até ela valer. De 0 a 600.</value>
+  </data>
+  <data name="presenceSensor.cameraOnly" xml:space="preserve">
+    <value>Usado apenas com a câmera</value>
   </data>
   <data name="presenceCheck.title" xml:space="preserve">
     <value>Verificação de presença</value>
@@ -211,8 +301,14 @@
   <data name="keepAwake.toggle" xml:space="preserve">
     <value>Manter ativo enquanto um rosto for detectado</value>
   </data>
+  <data name="keepAwake.toggleAnySource" xml:space="preserve">
+    <value>Manter ativo enquanto houver presença detectada</value>
+  </data>
   <data name="keepAwake.help" xml:space="preserve">
     <value>Mantém o monitoramento ativo na bateria e em qualquer nível de brilho. A câmera e a detecção facial local consomem energia enquanto esta opção estiver ligada. As políticas do Windows e ações manuais de bloqueio, protetor de tela ou suspensão continuam prevalecendo.</value>
+  </data>
+  <data name="keepAwake.helpAnySource" xml:space="preserve">
+    <value>Mantém o computador ativo enquanto houver presença detectada, na bateria e com qualquer brilho. Políticas do Windows e ações manuais de bloqueio, proteção de tela ou suspensão continuam tendo prioridade.</value>
   </data>
   <data name="keepAwake.monitoringTitle" xml:space="preserve">
     <value>Monitoramento de presença</value>
@@ -225,6 +321,12 @@
   </data>
   <data name="keepAwake.status.awaiting" xml:space="preserve">
     <value>Aguardando uma nova detecção de rosto</value>
+  </data>
+  <data name="keepAwake.status.awaitingSensor" xml:space="preserve">
+    <value>Aguardando o sensor de presença</value>
+  </data>
+  <data name="keepAwake.status.awaitingBoth" xml:space="preserve">
+    <value>Aguardando uma detecção de presença</value>
   </data>
   <data name="keepAwake.status.active" xml:space="preserve">
     <value>Manter ativo está em uso. Políticas do sistema ainda podem prevalecer.</value>
@@ -565,14 +667,11 @@
   <data name="absence.help" xml:space="preserve">
     <value>Depois que a tela escurece porque ninguém está diante da câmera, o app espera esse tempo e então bloqueia a tela ou inicia a proteção de tela. O bloqueio pede sua senha quando você volta. A proteção de tela segue a configuração do sistema sobre pedir senha, e o brilho continua reduzido sob ela até você ser detectado de novo. O app nunca desbloqueia a sessão. Se nenhuma proteção de tela estiver definida no Windows, é usada uma tela em branco. A espera vai de 1 a 300 segundos.</value>
   </data>
+  <data name="absence.helpAnySource" xml:space="preserve">
+    <value>Depois que a tela escurece porque ninguém é detectado, o app espera esse tempo e então bloqueia a tela ou inicia a proteção de tela. O bloqueio pede sua senha quando você volta. A proteção de tela segue a configuração do sistema sobre pedir senha, e o brilho continua reduzido sob ela até você ser detectado de novo. O app nunca desbloqueia a sessão. Se nenhuma proteção de tela estiver definida no Windows, é usada uma tela em branco. A espera vai de 1 a 300 segundos.</value>
+  </data>
   <data name="hardwareKeys.step.help" xml:space="preserve">
     <value>De 1 a 15 pontos por toque. Com Shift: 1 ponto.</value>
-  </data>
-  <data name="ambient.toggle" xml:space="preserve">
-    <value>Seguir o brilho da tela do notebook</value>
-  </data>
-  <data name="ambient.help" xml:space="preserve">
-    <value>Os monitores externos calibrados acompanham o brilho da tela do notebook, inclusive o brilho adaptável.</value>
   </data>
   <data name="ambient.unavailable.noBuiltInDisplay" xml:space="preserve">
     <value>Este computador não tem tela de notebook integrada.</value>
@@ -606,6 +705,48 @@
   </data>
   <data name="ambient.status.unstable" xml:space="preserve">
     <value>Identidade do monitor instável</value>
+  </data>
+  <data name="ambient.source.title" xml:space="preserve">
+    <value>Fonte do brilho</value>
+  </data>
+  <data name="ambient.source.help" xml:space="preserve">
+    <value>Escolha o que define o brilho dos monitores externos: desligado, a Tela do Notebook ou um sensor de luz.</value>
+  </data>
+  <data name="ambient.source.off" xml:space="preserve">
+    <value>Desligado</value>
+  </data>
+  <data name="ambient.source.laptop" xml:space="preserve">
+    <value>Tela do Notebook</value>
+  </data>
+  <data name="ambient.source.sensor" xml:space="preserve">
+    <value>Sensor</value>
+  </data>
+  <data name="ambient.sensor.noSensor" xml:space="preserve">
+    <value>Nenhum sensor de número configurado ainda. Adicione um na página Sensores para ajustar os monitores à luz dele.</value>
+  </data>
+  <data name="ambient.sensor.picker" xml:space="preserve">
+    <value>Sensor de luz</value>
+  </data>
+  <data name="ambient.sensor.points" xml:space="preserve">
+    <value>Pontos do sensor</value>
+  </data>
+  <data name="ambient.sensor.point" xml:space="preserve">
+    <value>{0} → {1}%</value>
+  </data>
+  <data name="ambient.sensor.useLight" xml:space="preserve">
+    <value>Usar a luz atual</value>
+  </data>
+  <data name="ambient.sensor.addValue" xml:space="preserve">
+    <value>Adicionar um valor</value>
+  </data>
+  <data name="ambient.sensorStatus.notConfigured" xml:space="preserve">
+    <value>Escolha um sensor e adicione pelo menos dois pontos</value>
+  </data>
+  <data name="ambient.sensorStatus.following" xml:space="preserve">
+    <value>Seguindo o sensor</value>
+  </data>
+  <data name="ambient.sensorStatus.calibrating" xml:space="preserve">
+    <value>Pausado enquanto você define um ponto</value>
   </data>
   <data name="calibration.points.title" xml:space="preserve">
     <value>Pontos de calibração</value>
@@ -751,6 +892,9 @@
   <data name="cameraStatus.suspended_low_brightness" xml:space="preserve">
     <value>suspensa com brilho baixo</value>
   </data>
+  <data name="cameraStatus.suspended_sensor_present" xml:space="preserve">
+    <value>Em repouso enquanto o sensor detecta alguém</value>
+  </data>
   <data name="cameraStatus.checking" xml:space="preserve">
     <value>aguardando primeira imagem</value>
   </data>
@@ -804,5 +948,236 @@
   </data>
   <data name="statusItem.presence.dark" xml:space="preserve">
     <value>TelaViva OLED: pouca iluminação</value>
+  </data>
+  <data name="settings.tab.sensors" xml:space="preserve">
+    <value>Sensores</value>
+  </data>
+  <data name="sensorPoint.currentTitle" xml:space="preserve">
+    <value>Definir o ponto na luz atual</value>
+  </data>
+  <data name="sensorPoint.currentHelp" xml:space="preserve">
+    <value>O ponto usa o valor atual do sensor. Ajuste o controle até o monitor ficar bem para esta luz e escolha Salvar.</value>
+  </data>
+  <data name="sensorPoint.typeTitle" xml:space="preserve">
+    <value>Adicionar um valor</value>
+  </data>
+  <data name="sensorPoint.typeHelp" xml:space="preserve">
+    <value>Digite o valor do sensor e o brilho que ele deve definir, depois escolha Salvar.</value>
+  </data>
+  <data name="sensorPoint.save" xml:space="preserve">
+    <value>Salvar</value>
+  </data>
+  <data name="sensorPoint.brightness" xml:space="preserve">
+    <value>Brilho do monitor</value>
+  </data>
+  <data name="sensorPoint.value" xml:space="preserve">
+    <value>Valor do sensor</value>
+  </data>
+  <data name="sensorPoint.valueNow" xml:space="preserve">
+    <value>O sensor lê {0}</value>
+  </data>
+  <data name="sensorPoint.noValue" xml:space="preserve">
+    <value>O sensor ainda não tem valor.</value>
+  </data>
+  <data name="sensorPoint.full" xml:space="preserve">
+    <value>Este sensor já tem 32 pontos neste monitor. Remova um para adicionar outro.</value>
+  </data>
+  <data name="sensors.none" xml:space="preserve">
+    <value>Nenhum</value>
+  </data>
+  <data name="sensors.openPage" xml:space="preserve">
+    <value>Abrir a página Sensores</value>
+  </data>
+  <data name="sensors.server.title" xml:space="preserve">
+    <value>Servidor</value>
+  </data>
+  <data name="sensors.server.toggle" xml:space="preserve">
+    <value>Conectar a um servidor MQTT</value>
+  </data>
+  <data name="sensors.address" xml:space="preserve">
+    <value>Endereço</value>
+  </data>
+  <data name="sensors.port" xml:space="preserve">
+    <value>Porta</value>
+  </data>
+  <data name="sensors.user" xml:space="preserve">
+    <value>Usuário</value>
+  </data>
+  <data name="sensors.password.label" xml:space="preserve">
+    <value>Senha</value>
+  </data>
+  <data name="sensors.password.saved" xml:space="preserve">
+    <value>Salva. Digite para substituir.</value>
+  </data>
+  <data name="sensors.tls.toggle" xml:space="preserve">
+    <value>Criptografar a conexão (TLS)</value>
+  </data>
+  <data name="sensors.tls.notice" xml:space="preserve">
+    <value>Sem criptografia, a senha e os valores dos sensores passam pela sua rede sem proteção.</value>
+  </data>
+  <data name="sensors.test.button" xml:space="preserve">
+    <value>Testar conexão</value>
+  </data>
+  <data name="sensors.test.testing" xml:space="preserve">
+    <value>Testando…</value>
+  </data>
+  <data name="sensors.test.success" xml:space="preserve">
+    <value>A conexão funciona.</value>
+  </data>
+  <data name="sensors.server.remove" xml:space="preserve">
+    <value>Remover servidor</value>
+  </data>
+  <data name="sensors.state.off" xml:space="preserve">
+    <value>Desligado</value>
+  </data>
+  <data name="sensors.state.connecting" xml:space="preserve">
+    <value>Conectando…</value>
+  </data>
+  <data name="sensors.state.connected" xml:space="preserve">
+    <value>Conectado</value>
+  </data>
+  <data name="sensors.state.disconnected" xml:space="preserve">
+    <value>Desconectado</value>
+  </data>
+  <data name="sensors.error.unreachable" xml:space="preserve">
+    <value>O servidor não respondeu. Confira o endereço e a porta.</value>
+  </data>
+  <data name="sensors.error.hostNotFound" xml:space="preserve">
+    <value>Este endereço não foi encontrado.</value>
+  </data>
+  <data name="sensors.error.tlsUntrusted" xml:space="preserve">
+    <value>O certificado do servidor não é confiável, expirou ou é de outro nome.</value>
+  </data>
+  <data name="sensors.error.tlsFailed" xml:space="preserve">
+    <value>A conexão criptografada falhou. Confira se a porta aceita TLS.</value>
+  </data>
+  <data name="sensors.error.auth" xml:space="preserve">
+    <value>O servidor recusou o usuário ou a senha.</value>
+  </data>
+  <data name="sensors.error.rejected" xml:space="preserve">
+    <value>O servidor recusou a conexão.</value>
+  </data>
+  <data name="sensors.error.subscribeDenied" xml:space="preserve">
+    <value>O servidor não permite ler alguns tópicos.</value>
+  </data>
+  <data name="sensors.error.protocol" xml:space="preserve">
+    <value>O servidor enviou uma resposta inválida.</value>
+  </data>
+  <data name="sensors.error.closed" xml:space="preserve">
+    <value>A conexão foi encerrada.</value>
+  </data>
+  <data name="sensors.invalid.address" xml:space="preserve">
+    <value>Digite um endereço sem espaços, “/” ou “@”.</value>
+  </data>
+  <data name="sensors.invalid.port" xml:space="preserve">
+    <value>A porta é um número de 1 a 65535.</value>
+  </data>
+  <data name="sensors.needAddress" xml:space="preserve">
+    <value>Informe primeiro o endereço do servidor.</value>
+  </data>
+  <data name="sensors.list.title" xml:space="preserve">
+    <value>Sensores</value>
+  </data>
+  <data name="sensors.empty" xml:space="preserve">
+    <value>Nenhum sensor ainda.</value>
+  </data>
+  <data name="sensors.add.open" xml:space="preserve">
+    <value>Adicionar sensor…</value>
+  </data>
+  <data name="sensors.rename" xml:space="preserve">
+    <value>Renomear</value>
+  </data>
+  <data name="sensors.remove.button" xml:space="preserve">
+    <value>Remover</value>
+  </data>
+  <data name="sensors.cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="sensors.kind.number" xml:space="preserve">
+    <value>Número</value>
+  </data>
+  <data name="sensors.kind.boolean" xml:space="preserve">
+    <value>Sim ou não</value>
+  </data>
+  <data name="sensors.value.present" xml:space="preserve">
+    <value>Presente</value>
+  </data>
+  <data name="sensors.value.absent" xml:space="preserve">
+    <value>Ausente</value>
+  </data>
+  <data name="sensors.value.waiting" xml:space="preserve">
+    <value>Aguardando um valor</value>
+  </data>
+  <data name="sensors.value.offline" xml:space="preserve">
+    <value>Offline</value>
+  </data>
+  <data name="sensors.value.invalid" xml:space="preserve">
+    <value>Valor ilegível</value>
+  </data>
+  <data name="sensors.received.none" xml:space="preserve">
+    <value>Ainda não recebido</value>
+  </data>
+  <data name="sensors.received.seconds" xml:space="preserve">
+    <value>Recebido há {0} s</value>
+  </data>
+  <data name="sensors.received.minutes" xml:space="preserve">
+    <value>Recebido há {0} min</value>
+  </data>
+  <data name="sensors.remove.confirm.title" xml:space="preserve">
+    <value>Remover “{0}”?</value>
+  </data>
+  <data name="sensors.remove.confirm.brightness" xml:space="preserve">
+    <value>O brilho automático destes monitores deixa de usá-lo: {0}.</value>
+  </data>
+  <data name="sensors.remove.confirm.presence" xml:space="preserve">
+    <value>A detecção de presença pelo sensor para.</value>
+  </data>
+  <data name="sensors.add.title" xml:space="preserve">
+    <value>Adicionar sensor</value>
+  </data>
+  <data name="sensors.add.confirm" xml:space="preserve">
+    <value>Adicionar</value>
+  </data>
+  <data name="sensors.add.search" xml:space="preserve">
+    <value>Buscar tópicos</value>
+  </data>
+  <data name="sensors.add.topics" xml:space="preserve">
+    <value>Tópicos</value>
+  </data>
+  <data name="sensors.add.typeTopic" xml:space="preserve">
+    <value>Digitar um tópico</value>
+  </data>
+  <data name="sensors.add.topic" xml:space="preserve">
+    <value>Tópico</value>
+  </data>
+  <data name="sensors.add.field" xml:space="preserve">
+    <value>Campo (JSON Pointer)</value>
+  </data>
+  <data name="sensors.add.type" xml:space="preserve">
+    <value>Tipo</value>
+  </data>
+  <data name="sensors.add.name" xml:space="preserve">
+    <value>Nome</value>
+  </data>
+  <data name="sensors.add.present" xml:space="preserve">
+    <value>Valor que significa presente</value>
+  </data>
+  <data name="sensors.add.absent" xml:space="preserve">
+    <value>Valor que significa ausente</value>
+  </data>
+  <data name="sensors.add.availability" xml:space="preserve">
+    <value>Tópico de online/offline (opcional)</value>
+  </data>
+  <data name="sensors.add.current" xml:space="preserve">
+    <value>Valor atual: {0}</value>
+  </data>
+  <data name="sensors.add.truncated" xml:space="preserve">
+    <value>Só parte da lista é exibida. Digite o tópico para adicionar um que falte.</value>
+  </data>
+  <data name="sensors.add.listing" xml:space="preserve">
+    <value>Listando tópicos…</value>
+  </data>
+  <data name="sensors.add.refused" xml:space="preserve">
+    <value>O servidor não permite listar tópicos. Digite o tópico.</value>
   </data>
 </root>
