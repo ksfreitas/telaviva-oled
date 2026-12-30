@@ -694,3 +694,190 @@ Both platforms. The decision is recorded in [ADR 0055](adr/0055-user-adjustable-
 ```
 
 Both additions are additive: `TV_CORE_ABI_VERSION` stays `1` and settings schema stays `1`. An older build that rejects unknown fields treats a `settings.json` that contains `face_confidence_percent` as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults.
+
+## mqtt-sensor-sources
+
+MQTT sensors as brightness and presence sources. The design reference is [specs/mqtt-sensor-sources/contracts.md](specs/mqtt-sensor-sources/contracts.md), and the hardware status is in [validation/hardware-checklist.md](specs/mqtt-sensor-sources/validation/hardware-checklist.md). Everything here is additive to ABI version 1 and settings schema 1.
+
+### Native shell MQTT ABI
+
+Header: [`include/telaviva_core.h`](include/telaviva_core.h). The handle opens no socket, starts no thread, does no I/O and reads no clock. The shell reports its socket events, passes `now_ms` from its own monotonic clock, and performs the returned effects in order.
+
+```c
+int32_t tv_mqtt_create(uint32_t abi_version, TvMqtt **out_mqtt);
+int32_t tv_mqtt_step(TvMqtt *mqtt, const uint8_t *event, size_t event_len, TvBuffer *out);
+int32_t tv_mqtt_receive(TvMqtt *mqtt, uint64_t connection, uint64_t now_ms,
+                        const uint8_t *data, size_t data_len, TvBuffer *out);
+void tv_mqtt_destroy(TvMqtt *mqtt);
+```
+
+| Function | Contract |
+|---|---|
+| `tv_mqtt_create` | Creates an idle handle: nothing configured, nothing connected. Returns `TV_ABI_MISMATCH` when `abi_version` is not 1, and `TV_INVALID_ARGUMENT` when `out_mqtt` is NULL. |
+| `tv_mqtt_step` | Applies one UTF-8 JSON event (at most 64 KiB) and writes the JSON result to `out`. |
+| `tv_mqtt_receive` | Feeds the bytes received on one `connection` (at most 1 MiB per call) and writes the JSON result to `out`. |
+| `tv_mqtt_destroy` | Destroys the handle; NULL is ignored. Sockets the shell still holds are not closed. |
+
+- Every written buffer is Rust-owned; free it with `tv_buffer_free`. A rejected event changes nothing and writes no buffer.
+- The caller serializes calls on one handle. Do not destroy a handle while other calls run, and do not use it afterwards.
+- `TV_INVALID_ARGUMENT`: malformed JSON, an unknown type or field, invalid server or sensor settings, or a NULL pointer. `TV_SIZE_LIMIT`: an event over 64 KiB, a password over 512 bytes, or a `receive` chunk over 1 MiB. `TV_INTERNAL`: a panic or a poisoned lock.
+
+### Events
+
+Each event is a JSON object with a `type` and a `now_ms` (unsigned integer). Unknown types and fields are rejected.
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `configure` | `server`, `password`, `items` | Sets the main session. It connects only when `server.enabled` is true and `server.host` is not empty. A change other than a sensor's name restarts the connection; a name-only change keeps it. |
+| `browse_start` | `server`, `password` | Opens the browse session, which lists topics and also serves as the connection test. It connects only when `server.enabled` is true. The same server and password keep the running session; otherwise it restarts and its list is cleared. |
+| `browse_stop` | none | Closes the browse session and forgets its list. |
+| `browse_list` | none | Returns the current list in `browse` of the same result. |
+| `opened` | `connection` | The socket, and TLS when used, is ready. The core then sends CONNECT. |
+| `closed` | `connection`, `error` | The socket failed or closed. `error` is `unreachable`, `host_not_found`, `local_network_denied`, `tls_untrusted`, `tls_failed`, `closed`, or null. Any other value becomes `unreachable` if the socket was not ready, and `closed` otherwise. |
+| `tick` | none | A deadline elapsed. |
+| `suspend`, `resume` | none | Sleep and wake. `suspend` closes both sessions with no retry. `resume` reconnects both at once and clears their failure history. |
+
+Result of `tv_mqtt_step` and `tv_mqtt_receive`:
+
+```json
+{ "effects": [
+    { "type": "open", "connection": 7, "host": "broker.local", "port": 1883, "tls": false },
+    { "type": "send", "connection": 7, "hex": "c000" },
+    { "type": "close", "connection": 7 },
+    { "type": "submit_command", "command_json": "{\"type\":\"sensor_state\", ...}" } ],
+  "next_deadline_ms": 150500,
+  "browse": null }
+```
+
+| Effect | Fields | Shell action |
+|---|---|---|
+| `open` | `connection`, `host`, `port`, `tls` | Open a TCP socket. With `tls`, negotiate TLS 1.2 or later with the operating system's certificate check. |
+| `send` | `connection`, `hex` | Write these bytes to the socket. |
+| `close` | `connection` | Close the socket. |
+| `submit_command` | `command_json` | Pass `command_json` verbatim to `tv_submit`. |
+
+- Effects are performed in order. `next_deadline_ms` is the absolute time of the next `tick`, or null: keep one timer armed for it and re-arm it from every result.
+- `browse` is null except after `browse_list`.
+- `tv_mqtt_receive` ignores bytes for a connection that is not current or has not been reported `opened`.
+- The core sends only CONNECT, SUBSCRIBE, PINGREQ and DISCONNECT. It never sends an MQTT PUBLISH and sets no last will.
+- A result can end with a `submit_command` carrying a `sensor_state`, when one is due: at once when the connection, the error, or a sensor's status, value or `live` changed; when only `received_at_ms` changed, one second after the last one. Nothing is reported before the first `configure`.
+- `now_ms` and the `at_ms` of the sensor commands must come from the same monotonic millisecond clock, which does not advance while the computer sleeps.
+
+### Connection
+
+- MQTT 3.1.1 over TCP or TLS. CONNECT uses a clean session, a 30 s keep-alive, and the client id `telaviva` plus 12 random hexadecimal digits, chosen for each launch. The browse session has its own id.
+- The main session subscribes at QoS 0 to the sorted, non-empty `topic` and `availability_topic` values of its items. The browse session subscribes to `#`, which never matches `$` topics.
+- Timeouts: the socket must be ready within 15 s, CONNACK must arrive within 10 s after CONNECT, and PINGREQ is sent every 25 s, with 10 s allowed for PINGRESP.
+- Inbound packets may be CONNACK, SUBACK, PINGRESP and QoS 0 PUBLISH. A malformed or oversized (over 256 KiB) packet, or one the server may not send at that point, closes the connection with `protocol`. A message over 64 KiB makes its sensor `invalid`.
+
+| `error` | Source | Retry |
+|---|---|---|
+| `unreachable` | transport: refused, no route, timeout | normal |
+| `host_not_found` | transport: name resolution | normal |
+| `local_network_denied` | transport, macOS only | normal |
+| `tls_untrusted` | transport: certificate not trusted, expired or for another name | slow |
+| `tls_failed` | transport: other TLS failure | slow |
+| `auth` | CONNACK 4 or 5 | slow |
+| `rejected` | CONNACK 1, 2 or 3 | slow |
+| `subscribe_denied` | SUBACK 0x80 | none: the connection stays, and affected sensors are `invalid` |
+| `protocol` | malformed, oversized or unexpected packet | normal |
+| `closed` | the server closed, or stopped answering | normal |
+
+Normal retries wait 1, 2, 5, 10 and 20 s, then 30 s. Slow retries wait 300 s. A failure after a connection that lasted 60 s starts again at 1 s. A new configuration or a resume retries at once.
+
+### Reading values
+
+- The message must be UTF-8. With a `field`, it must be JSON that contains that JSON Pointer. An empty `field` reads the whole trimmed message.
+- Numeric: a JSON number, or text that parses as a finite number. Otherwise the reading is `invalid`.
+- Boolean: the text (a JSON boolean reads as `true` or `false`) is compared with `present` and `absent`, ignoring case and surrounding spaces. Otherwise `invalid`.
+- On `availability_topic`: `online` or `offline`, as plain text or `{"state": ...}`, ignoring case. Other messages are ignored.
+- `status` is `ok`, `waiting` (no message since this connection), `offline` (the availability topic says so), or `invalid` (last message not usable, or its topic's subscription was refused). `live` is false for a retained message and for any status other than `ok`.
+
+### Browse session
+
+```json
+{ "state": "connected", "error": null, "truncated": false,
+  "topics": [ { "topic": "zigbee2mqtt/office", "retained": true,
+    "fields": [ { "field": "/illuminance", "text": "142", "kinds": ["numeric"] },
+                { "field": "/occupancy", "text": "true", "kinds": ["boolean"], "pair": ["true", "false"] } ],
+    "availability_topic": "zigbee2mqtt/office/availability" } ] }
+```
+
+- Topics are sorted. A plain-text message has one field with an empty pointer. Leaves of a JSON message are fields, with JSON Pointers that escape `~` and `/`; nulls are skipped.
+- `kinds` lists `numeric` for a finite number, and `boolean` for a value that matches one of the pairs offered when adding a sensor: on/off, true/false, 1/0, yes/no, occupied/clear, detected/clear, home/not_home, present/absent. `pair` is given for those.
+- Limits: 500 topics, 64 fields per topic, 4 levels of nesting, 64 characters of shown text. A message over 64 KiB lists its topic without fields. `truncated` is true when a limit was reached.
+- `availability_topic` suggests the first listed topic that carries an online or offline message, tried in this order: `<topic>/availability`; then, for each parent, nearest first, `/availability`, `/status` and `/LWT`; for `tele/<device>/SENSOR` or `/STATE`, `tele/<device>/LWT`.
+
+### Core commands
+
+`tv_submit` accepts three sensor commands. None is persisted. A rejected command returns `TV_INVALID_ARGUMENT` and changes nothing.
+
+- `sensor_state`: `{ "type": "sensor_state", "at_ms": 120500, "connection": "connected", "error": null, "values": [ { "id": "s-1f3a", "status": "ok", "value": 142.0, "live": true, "received_at_ms": 120400 } ] }`. `connection` is `disabled`, `connecting`, `connected` or `disconnected`. `error` is null or a connection error code. `values` has at most 32 entries, each with `id`, `status` (`ok`, `waiting`, `offline` or `invalid`), `value` (a number or boolean exactly when `ok`, otherwise null), `live` and `received_at_ms` (null or an unsigned integer); all are required. A configured sensor that is not listed counts as `waiting`, and unknown ids are ignored.
+- `sensor_tick`: `{ "type": "sensor_tick", "at_ms": 121500 }`. Sent when `sensors.next_tick_in_ms` elapses.
+- `sensor_calibration`: `{ "type": "sensor_calibration", "monitor_id": "...", "active": true }`. While active, a configured monitor gets no target from the sensor and its `sensor_follow` is `calibrating`; `false` resumes following. Any monitor id is accepted, and at most 64 are kept as calibrating at once.
+- The sensor clock, shared by `sensor_state` and `sensor_tick`, moves forward only. Follow changes happen only while `sensors.brightness_enabled` is true.
+
+### Settings `sensors`
+
+The object is the `sensors` key of the settings. It is written to `settings.json` only when it differs from the default, so the key is absent while it is default. The snapshot always carries it as `settings.sensors`. `update_settings` replaces the whole object. An invalid object rejects the update with a fixed message that names no host, user, topic or sensor. On load, an invalid or mistyped object becomes the default and the other settings survive. The password is not part of the object: the shell keeps it in the operating system's credential store.
+
+```json
+"sensors": {
+  "server": { "enabled": true, "host": "broker.local", "port": 1883, "username": "user", "tls": false },
+  "items": [
+    { "id": "s-1f3a", "name": "Office light", "kind": "numeric",
+      "topic": "zigbee2mqtt/office", "field": "/illuminance", "availability_topic": "zigbee2mqtt/office/availability" },
+    { "id": "s-88c0", "name": "Desk radar", "kind": "boolean",
+      "topic": "zigbee2mqtt/desk", "field": "/occupancy", "availability_topic": "",
+      "present": "true", "absent": "false" } ],
+  "brightness_enabled": true,
+  "monitors": { "<monitor id>": { "sensor_id": "s-1f3a",
+    "curves": { "s-1f3a": [ { "value": 5, "brightness": 12 }, { "value": 800, "brightness": 85 } ] } } },
+  "presence_source": "camera",
+  "presence_sensor_id": null,
+  "absence_wait_s": 5
+}
+```
+
+| Field | Rule | Default |
+|---|---|---|
+| `server.enabled`, `server.tls` | Boolean | `false` |
+| `server.host` | 0 to 253 bytes, no whitespace, control characters, `/` or `@`; required when `enabled` | `""` |
+| `server.port` | 1 to 65535 | `1883` |
+| `server.username` | 0 to 128 bytes, no NUL | `""` |
+| `items` | At most 32; `id` unique | `[]` |
+| `items[].id` | 1 to 32 bytes of `a-z`, `0-9` and `-` | required |
+| `items[].name` | 1 to 64 characters after trimming, no control characters | required |
+| `items[].kind` | `numeric` or `boolean` | required |
+| `items[].topic` | Not empty, at most 256 bytes, no `#`, `+` or NUL | required |
+| `items[].availability_topic` | At most 256 bytes, same characters; empty means none | `""` |
+| `items[].field` | `""` (whole message) or a JSON Pointer, at most 256 bytes | `""` |
+| `items[].present`, `absent` | Boolean sensors only, both required; 1 to 64 characters; different ignoring case | none |
+| `brightness_enabled` | Boolean: the sensors drive monitor brightness | `false` |
+| `monitors` | At most 128 entries keyed by monitor id (1 to 512 bytes); each has `sensor_id` (null or a numeric item) and `curves` (at most 16, keyed by numeric item id) | `{}` |
+| curve points | At most 32; `value` finite and strictly ascending; `brightness` 1 to 100, in any direction | none |
+| `presence_source` | `camera`, `sensor` or `camera_and_sensor` | `camera` |
+| `presence_sensor_id` | Null or the id of a boolean item | `null` |
+| `absence_wait_s` | Whole number, 0 to 600 | `5` |
+| whole object | At most 48 KiB serialized; unknown fields are rejected at every level | none |
+
+### Snapshot
+
+- Top-level `sensors`: `connection`, `error`, `next_tick_in_ms` (the earlier of the follow and presence timers, or null) and `values`, one entry per configured sensor in settings order, with `id`, `status`, `value`, `live` and `received_at_ms`. A sensor that was never reported is `waiting`, with null `value`, `live` false and null `received_at_ms`. A sensor that is removed, or whose settings change beyond its name, loses its state.
+- Top-level `presence`:
+
+```json
+"presence": { "source": "camera_and_sensor", "state": "present", "by": "sensor", "problem": null }
+```
+
+`source` is `camera`, `sensor` or `camera_and_sensor`. `state` is `present`, `absent`, `waiting` (absence not confirmed yet), `unknown`, or `off` when neither presence protection nor keep awake is on. `by` is `camera`, `sensor` or `both` for the detectors that agree with `state`, or null. `problem` is null, `no_sensor`, `server_disconnected`, `sensor_offline`, `sensor_waiting` or `sensor_invalid`, and always null for the camera source.
+
+- Each monitor gains `follow_active`, which is `none`, `laptop` or `sensor` and names what sets its brightness now. `sensor_follow` is `off` (sensor source off); `not_configured` (no sensor or no curve for the monitor, a curve of fewer than 2 points, or a monitor that is not eligible); `waiting` (no target yet, or the value lost for up to 30 s); `following`; `held` (after a manual change, until the mapped brightness moves 10 points); `calibrating`; or `fallback` (value lost for 30 s).
+- `ambient.active` now describes only the laptop source. Shells decide that a monitor follows the laptop from `follow_active == "laptop"`.
+- With `presence_source` `sensor`, `camera.mode` is `disabled`, because the sensor source never opens the camera. `camera.display_status` gains `suspended_sensor_present`: the camera is suspended, the source is `camera_and_sensor` and the sensor state is `present`. This status is checked before the other suspended reasons, including camera errors.
+
+### Compatibility
+
+- ABI version stays `1`. `TV_CORE_ABI_VERSION` is unchanged, `tv_mqtt_create` accepts version 1, and no existing function or struct changes.
+- Settings schema stays `1`. `sensors` is optional and absent while default. As with the earlier additive keys, an older build that rejects unknown fields treats a `settings.json` that contains `sensors` as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults.
+- The new snapshot keys and sensor command types are additive JSON. A reader that ignores unknown snapshot keys is unaffected.
