@@ -11,6 +11,7 @@
 
 #include "CameraSensor.h"
 #include "ControlsTypes.h"
+#include "SensorSettings.h"
 
 namespace telaviva {
 
@@ -79,6 +80,8 @@ struct SettingsSnapshot {
     bool infrared_presence = true;
     // Minimum face confidence in percent. The default matches the core for a snapshot that omits it.
     double face_confidence_percent = 50.0;
+    // MQTT sensor configuration, settings.sensors. The defaults match the core for a snapshot that omits it.
+    SensorSettings sensors;
 };
 
 struct ChannelSnapshot {
@@ -207,6 +210,8 @@ struct Snapshot {
     ScreensaverSnapshot screensaver;
     KeepAwakeSnapshot keepAwake;
     LockSnapshot lock;
+    // The snapshot's top-level sensors object: the state of the configured MQTT sensors.
+    SensorStateSnapshot sensors;
     // Steady-clock seconds when parseSnapshot read this snapshot; keep-awake windows count down from it.
     double decodedAtSteadySeconds = 0.0;
 };
@@ -263,6 +268,9 @@ std::string buildControlsShutdown(double now);
 // or missing or mistyped fields.
 Snapshot parseSnapshot(const std::string& json);
 ControlsResult parseControlsResult(const std::string& json);
+// Throws std::invalid_argument on malformed JSON, a non-object root, an effect that is not an object,
+// or an effect without a known type. Missing keys read as defaults.
+MqttStepResult parseMqttStepResult(const std::string& json);
 
 // Milliseconds left in a keep-awake window of validForMs that was read at decodedAtSteadySeconds.
 // Zero when validForMs is zero or the window has run out; a clock that moved backwards counts as no elapsed time.

@@ -328,4 +328,9 @@ std::string buildSelectMonitoredDisplayPayload(const std::optional<std::string>&
     return buildUpdateSettings("{\"monitored_display_id\":" + value + "}");
 }
 
+std::string buildSensorsPayload(const SensorSettings& sensors)
+{
+    return buildUpdateSettings("{\"sensors\":" + buildSensorSettingsJson(sensors) + "}");
+}
+
 }  // namespace telaviva

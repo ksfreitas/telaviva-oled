@@ -610,6 +610,279 @@ void applyControlsValue(const json::IJsonValue& value, ControlsResult& result)
     }
 }
 
+// Sensor readers. A missing, null or mistyped key reads as its default, so an older snapshot still decodes.
+std::optional<uint64_t> optionalUnsigned(const Object& object, std::string_view key)
+{
+    const std::optional<double> value = numberField(object, key);
+    if (!value || !std::isfinite(*value) || *value < 0.0) {
+        return std::nullopt;
+    }
+    return toUnsigned(*value);
+}
+
+uint16_t portOr(const Object& object, std::string_view key, uint16_t fallback)
+{
+    const std::optional<double> value = numberField(object, key);
+    if (!value || !std::isfinite(*value) || *value < 0.0 || *value > 65535.0) {
+        return fallback;
+    }
+    return static_cast<uint16_t>(*value);
+}
+
+uint32_t uintOr(const Object& object, std::string_view key, uint32_t fallback)
+{
+    const std::optional<double> value = numberField(object, key);
+    if (!value || !std::isfinite(*value) || *value < 0.0 || *value > 4294967295.0) {
+        return fallback;
+    }
+    return static_cast<uint32_t>(*value);
+}
+
+MqttConnection connectionOr(const Object& object, std::string_view key)
+{
+    const std::string name = stringOr(object, key, "");
+    if (name == "connecting") {
+        return MqttConnection::Connecting;
+    }
+    if (name == "connected") {
+        return MqttConnection::Connected;
+    }
+    if (name == "disconnected") {
+        return MqttConnection::Disconnected;
+    }
+    return MqttConnection::Disabled;
+}
+
+SensorStatus statusOr(const Object& object, std::string_view key)
+{
+    const std::string name = stringOr(object, key, "");
+    if (name == "ok") {
+        return SensorStatus::Ok;
+    }
+    if (name == "offline") {
+        return SensorStatus::Offline;
+    }
+    if (name == "invalid") {
+        return SensorStatus::Invalid;
+    }
+    return SensorStatus::Waiting;
+}
+
+PresenceSource presenceSourceOr(const Object& object, std::string_view key)
+{
+    const std::string name = stringOr(object, key, "");
+    if (name == "sensor") {
+        return PresenceSource::Sensor;
+    }
+    if (name == "camera_and_sensor") {
+        return PresenceSource::CameraAndSensor;
+    }
+    return PresenceSource::Camera;
+}
+
+// Browse kinds are kept only when they name a known kind, so an unknown kind adds nothing.
+std::vector<SensorKind> kindsField(const Object& object, std::string_view key)
+{
+    std::vector<SensorKind> kinds;
+    for (const std::string& name : stringVectorField(object, key)) {
+        if (name == "numeric") {
+            kinds.push_back(SensorKind::Numeric);
+        } else if (name == "boolean") {
+            kinds.push_back(SensorKind::Boolean);
+        }
+    }
+    return kinds;
+}
+
+SensorItem parseSensorItem(const Object& object)
+{
+    SensorItem item;
+    item.id = stringOr(object, "id", "");
+    item.name = stringOr(object, "name", "");
+    item.kind = stringOr(object, "kind", "numeric") == "boolean" ? SensorKind::Boolean : SensorKind::Numeric;
+    item.topic = stringOr(object, "topic", "");
+    item.field = stringOr(object, "field", "");
+    item.availabilityTopic = stringOr(object, "availability_topic", "");
+    item.present = stringField(object, "present");
+    item.absent = stringField(object, "absent");
+    return item;
+}
+
+// Keeps the order the core sent; a point missing either number is dropped alone.
+std::vector<SensorCurvePoint> curvePointsValue(const json::IJsonValue& value)
+{
+    std::vector<SensorCurvePoint> points;
+    if (!value || value.ValueType() != json::JsonValueType::Array) {
+        return points;
+    }
+    const json::JsonArray array = value.GetArray();
+    for (uint32_t i = 0; i < array.Size(); ++i) {
+        if (const auto point = asObject(array.GetAt(i))) {
+            const std::optional<double> sensorValue = numberField(*point, "value");
+            const std::optional<double> brightness = numberField(*point, "brightness");
+            if (sensorValue && brightness) {
+                points.push_back(SensorCurvePoint{*sensorValue, *brightness});
+            }
+        }
+    }
+    return points;
+}
+
+// A monitor whose value is not an object is dropped.
+std::map<std::string, MonitorSensorSettings> monitorsField(const Object& object, std::string_view key)
+{
+    std::map<std::string, MonitorSensorSettings> result;
+    const std::optional<Object> monitors = objectField(object, key);
+    if (!monitors) {
+        return result;
+    }
+    auto entries = monitors->First();
+    while (entries.HasCurrent()) {
+        const auto entry = entries.Current();
+        if (const auto monitor = asObject(entry.Value())) {
+            MonitorSensorSettings parsed;
+            parsed.sensorId = stringField(*monitor, "sensor_id");
+            if (const auto curves = objectField(*monitor, "curves")) {
+                auto curveEntries = curves->First();
+                while (curveEntries.HasCurrent()) {
+                    const auto curveEntry = curveEntries.Current();
+                    parsed.curves[winrt::to_string(curveEntry.Key())] = curvePointsValue(curveEntry.Value());
+                    curveEntries.MoveNext();
+                }
+            }
+            result[winrt::to_string(entry.Key())] = std::move(parsed);
+        }
+        entries.MoveNext();
+    }
+    return result;
+}
+
+SensorSettings parseSensorSettings(const Object& object)
+{
+    SensorSettings sensors;
+    if (const auto server = objectField(object, "server")) {
+        sensors.server.enabled = boolOr(*server, "enabled", false);
+        sensors.server.host = stringOr(*server, "host", "");
+        sensors.server.port = portOr(*server, "port", 1883);
+        sensors.server.username = stringOr(*server, "username", "");
+        sensors.server.tls = boolOr(*server, "tls", false);
+    }
+    if (const auto items = arrayField(object, "items")) {
+        for (uint32_t i = 0; i < items->Size(); ++i) {
+            if (const auto item = asObject(items->GetAt(i))) {
+                sensors.items.push_back(parseSensorItem(*item));
+            }
+        }
+    }
+    sensors.brightnessEnabled = boolOr(object, "brightness_enabled", false);
+    sensors.monitors = monitorsField(object, "monitors");
+    sensors.presenceSource = presenceSourceOr(object, "presence_source");
+    sensors.presenceSensorId = stringField(object, "presence_sensor_id");
+    sensors.absenceWaitS = uintOr(object, "absence_wait_s", 5);
+    return sensors;
+}
+
+SensorStateSnapshot parseSensorState(const Object& object)
+{
+    SensorStateSnapshot state;
+    state.connection = connectionOr(object, "connection");
+    state.error = stringField(object, "error");
+    state.nextTickInMs = optionalUnsigned(object, "next_tick_in_ms");
+    if (const auto values = arrayField(object, "values")) {
+        for (uint32_t i = 0; i < values->Size(); ++i) {
+            const std::optional<Object> value = asObject(values->GetAt(i));
+            if (!value) {
+                continue;
+            }
+            SensorValueSnapshot parsed;
+            parsed.id = stringOr(*value, "id", "");
+            parsed.status = statusOr(*value, "status");
+            // A number for a numeric sensor and a boolean for a boolean one; any other JSON reads as empty.
+            parsed.number = numberField(*value, "value");
+            parsed.flag = boolField(*value, "value");
+            parsed.live = boolOr(*value, "live", false);
+            parsed.receivedAtMs = optionalUnsigned(*value, "received_at_ms");
+            state.values.push_back(std::move(parsed));
+        }
+    }
+    return state;
+}
+
+MqttBrowseField parseBrowseField(const Object& object)
+{
+    MqttBrowseField field;
+    field.field = stringOr(object, "field", "");
+    field.text = stringOr(object, "text", "");
+    field.kinds = kindsField(object, "kinds");
+    // A pair is offered only with both texts; any other length means none.
+    const std::vector<std::string> pair = stringVectorField(object, "pair");
+    if (pair.size() == 2) {
+        field.pair = std::make_pair(pair[0], pair[1]);
+    }
+    return field;
+}
+
+MqttBrowseTopic parseBrowseTopic(const Object& object)
+{
+    MqttBrowseTopic topic;
+    topic.topic = stringOr(object, "topic", "");
+    topic.retained = boolOr(object, "retained", false);
+    topic.availabilityTopic = stringOr(object, "availability_topic", "");
+    if (const auto fields = arrayField(object, "fields")) {
+        for (uint32_t i = 0; i < fields->Size(); ++i) {
+            if (const auto field = asObject(fields->GetAt(i))) {
+                topic.fields.push_back(parseBrowseField(*field));
+            }
+        }
+    }
+    return topic;
+}
+
+MqttBrowseSnapshot parseMqttBrowse(const Object& object)
+{
+    MqttBrowseSnapshot browse;
+    browse.state = connectionOr(object, "state");
+    browse.error = stringField(object, "error");
+    browse.truncated = boolOr(object, "truncated", false);
+    if (const auto topics = arrayField(object, "topics")) {
+        for (uint32_t i = 0; i < topics->Size(); ++i) {
+            if (const auto topic = asObject(topics->GetAt(i))) {
+                browse.topics.push_back(parseBrowseTopic(*topic));
+            }
+        }
+    }
+    return browse;
+}
+
+MqttEffect parseMqttEffect(const Object& object)
+{
+    const std::optional<std::string> type = stringField(object, "type");
+    if (!type) {
+        throw std::invalid_argument("mqtt result has an effect without a type");
+    }
+    MqttEffect effect;
+    if (*type == "open") {
+        effect.type = MqttEffectType::Open;
+        effect.connection = unsignedOr(object, "connection");
+        effect.host = stringOr(object, "host", "");
+        effect.port = portOr(object, "port", 0);
+        effect.tls = boolOr(object, "tls", false);
+    } else if (*type == "send") {
+        effect.type = MqttEffectType::Send;
+        effect.connection = unsignedOr(object, "connection");
+        effect.hex = stringOr(object, "hex", "");
+    } else if (*type == "close") {
+        effect.type = MqttEffectType::Close;
+        effect.connection = unsignedOr(object, "connection");
+    } else if (*type == "submit_command") {
+        effect.type = MqttEffectType::SubmitCommand;
+        effect.commandJson = stringOr(object, "command_json", "");
+    } else {
+        throw std::invalid_argument("mqtt result has an unknown effect type");
+    }
+    return effect;
+}
+
 }  // namespace
 
 std::string jsonQuote(std::string_view text)
@@ -981,6 +1254,10 @@ Snapshot parseSnapshot(const std::string& text)
         snapshot.settings.infrared_presence = boolOr(*settings, "infrared_presence", true);
         // Read as written; the draft clamps it to 30 to 90 before a save.
         snapshot.settings.face_confidence_percent = numberOr(*settings, "face_confidence_percent", 50.0);
+        // A snapshot without the object, or with a mistyped one, keeps the default sensor configuration.
+        if (const auto sensors = objectField(*settings, "sensors")) {
+            snapshot.settings.sensors = parseSensorSettings(*sensors);
+        }
     }
 
     if (const auto monitored = objectField(root, "monitored_display")) {
@@ -1070,6 +1347,10 @@ Snapshot parseSnapshot(const std::string& text)
         }
     }
 
+    if (const auto sensors = objectField(root, "sensors")) {
+        snapshot.sensors = parseSensorState(*sensors);
+    }
+
     return snapshot;
 }
 
@@ -1100,6 +1381,27 @@ ControlsResult parseControlsResult(const std::string& text)
         result.nextDeadline = deadline.GetNumber();
     } else if (deadline.ValueType() != json::JsonValueType::Null) {
         throwControls("has a 'next_deadline' that is neither a number nor null");
+    }
+    return result;
+}
+
+MqttStepResult parseMqttStepResult(const std::string& text)
+{
+    const Object root = parseRoot(text);
+
+    MqttStepResult result;
+    if (const auto effects = arrayField(root, "effects")) {
+        for (uint32_t i = 0; i < effects->Size(); ++i) {
+            const std::optional<Object> object = asObject(effects->GetAt(i));
+            if (!object) {
+                throw std::invalid_argument("mqtt result has an effect that is not an object");
+            }
+            result.effects.push_back(parseMqttEffect(*object));
+        }
+    }
+    result.nextDeadlineMs = optionalUnsigned(root, "next_deadline_ms");
+    if (const auto browse = objectField(root, "browse")) {
+        result.browse = parseMqttBrowse(*browse);
     }
     return result;
 }
