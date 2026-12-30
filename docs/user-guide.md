@@ -10,6 +10,7 @@ This guide describes how each feature of TelaViva OLED behaves on macOS and Wind
 - [Screensaver protection](#screensaver-protection)
 - [Laptop screen protection](#laptop-screen-protection)
 - [Following the laptop brightness](#following-the-laptop-brightness)
+- [MQTT sensors](#mqtt-sensors)
 - [Keyboard and hardware keys](#keyboard-and-hardware-keys)
 - [Inference device](#inference-device)
 - [Windows specifics](#windows-specifics)
@@ -40,7 +41,7 @@ The popup opens and closes with a short transition: the system popover animation
 
 ## Settings
 
-Settings has the same six pages on macOS and Windows, in this order: General, Protection, Keyboard, Automatic brightness, Advanced and About. The window opens at 1100 by 800 (points on macOS, pixels at 100 % scaling on Windows) and stops at a minimum of 760 by 560. On a smaller macOS screen it opens at the size of the usable area. On macOS the sidebar can be dragged between 200 and 320 points wide, 240 by default.
+Settings has the same seven pages on macOS and Windows, in this order: General, Protection, Keyboard, Automatic brightness, Sensors, Advanced and About. The window opens at 1100 by 800 (points on macOS, pixels at 100 % scaling on Windows) and stops at a minimum of 760 by 560. On a smaller macOS screen it opens at the size of the usable area. On macOS the sidebar can be dragged between 200 and 320 points wide, 240 by default.
 
 - **Language:** English (US) or Portuguese (Brazil).
 - **Camera** (**Advanced** page): the app remembers the cameras you select, up to eight, most recent first, and uses the first one that is connected, so reconnecting a camera or plugging in a preferred one is picked up without changing settings. When none is connected, it falls back to the system default camera. On Windows, the infrared sensor of a camera never appears as its own entry in the camera list. It is used automatically with the camera it belongs to; see [Camera use](#camera-use) for the **Use the infrared sensor** switch.
@@ -52,6 +53,7 @@ Settings has the same six pages on macOS and Windows, in this order: General, Pr
 - **Absence** (macOS and Windows): off by default, and it needs presence protection on. Turn on **Act after confirmed absence** and choose the **Action**, either **Lock the screen** or **Show the screensaver**. After the display has been dimmed for absence, the app waits the **Wait before acting** time (1 to 300 seconds, 5 by default), checks again, and then, only if it still sees nobody and the camera image has enough light, locks the session or starts the screensaver, whichever you chose. It never unlocks the session or wakes the computer. See [Lock the screen after confirmed absence](#lock-the-screen-after-confirmed-absence).
 - **Launch at login:** off by default.
 - **Hardware-key steps:** see [Keyboard and hardware keys](#keyboard-and-hardware-keys).
+- **Sensors** (page): the MQTT server and the sensors that can set brightness or presence. Off by default. See [MQTT sensors](#mqtt-sensors).
 - **Inference device** (Advanced page): where face detection runs. See [Inference device](#inference-device).
 - **Keep camera on** (Advanced page): off by default. With it on, the camera stays open between checks. Turn it on if your camera often reports insufficient light with one-frame checks; the camera light then stays on between checks, and camera use is higher. Whether it helps depends on the camera. See [Presence protection](#presence-protection).
 - **Use the infrared sensor** (Advanced page on Windows): on by default, and shown only for cameras that have an infrared sensor. See [Camera use](#camera-use).
@@ -234,6 +236,72 @@ On a laptop whose built-in display has adjustable brightness, **Settings > Autom
 
 - **macOS:** this feature reads and sets the built-in brightness through undocumented macOS interfaces ([ADR 0007](../adr/0007-private-display-apis-for-built-in-brightness.md)), so it is not suitable for Mac App Store distribution and may stop working after a macOS update.
 - **Windows:** calibration turns Windows adaptive brightness off and restores it afterwards, including at the next launch after a crash.
+
+## MQTT sensors
+
+An MQTT sensor is an optional source for [automatic brightness](#following-the-laptop-brightness) and for [presence protection](#presence-protection). A numeric sensor, such as a light sensor, can set the brightness of external monitors. A boolean sensor, such as an occupancy or radar sensor, can report presence, alone or together with the camera. The feature is off by default. It reads from the one MQTT server you configure, never publishes to it, and is the app's second network use (see [Privacy](#privacy) and [ADR 0060](../adr/0060-mqtt-sensor-sources.md)).
+
+### Connecting
+
+- In **Settings > Sensors**, turn on **Connect to an MQTT server**, then enter the **Address** (IP address or host name), the **Port** (1883 by default), and the **User name** and **Password**. The user name and password may be empty for a server without credentials. The page shows **Connecting…**, **Connected** or **Not connected**.
+- One server at a time. Changing the address disconnects from the old server and deletes the password saved for it.
+- **Encrypt the connection (TLS)** is optional. With it on, the server's certificate must be one that the operating system trusts and that matches the address; an untrusted, expired or mismatched certificate is refused. Without encryption, the page shows a notice that the password and sensor values cross your network in plain text.
+- The password is saved in the macOS Keychain or the Windows Credential Manager, never in `settings.json`, and it is not shown again. **Remove server** deletes it.
+- **Test connection** tries the server and reports the result in plain words, for example *The server refused the user name or password.* or *This address was not found.*
+- After a failure the app retries by itself: after 1, 2, 5, 10 and 20 seconds, then every 30 seconds. A refused user name or password, a refused connection and a TLS error wait 5 minutes. Saving a new configuration or waking the computer retries at once. The app disconnects when the computer sleeps, and a connection that lasted at least a minute resets the short waits.
+
+### Adding sensors
+
+- On the **Sensors** page, choose **Add sensor…**. The **Topics** list shows the topics the server publishes while the window is open: retained topics appear at once, others when they publish. Pick one, or choose **Type a topic**, which asks for the **Topic** and the **Field (JSON Pointer)**. The list is cleared when the window closes. The second, temporary connection that feeds the list exists only while this window or **Test connection** is open.
+- For a JSON message, pick the field to read, such as `/illuminance`. Each field shows whether it looks like a number or a yes/no value.
+- Every sensor has a name of up to 64 characters and a kind, **Number** or **Yes or no**. The page holds up to 32 sensors.
+- **Number** accepts any finite value, in any unit and range. A message that is not a number shows as **Unreadable value**, and it never counts as zero.
+- **Yes or no** needs the **Value that means present** and **Value that means absent** texts. The usual pairs are offered, such as on/off, true/false, 1/0, yes/no, occupied/clear and present/absent; comparison ignores case and spaces. Any other value is unreadable and counts as unknown, never as absent.
+- An **Online/offline topic (optional)** is suggested when the list finds one, for example for Zigbee2MQTT, ESPHome or Tasmota. When it says `offline`, the sensor shows **Offline**.
+- Each sensor shows its live value and **Received N s ago**, before and after you save it. A retained value is used, but it is not live until a new message arrives.
+- Removing a sensor that is in use asks for confirmation and says which feature stops.
+
+### Brightness from a sensor
+
+- In **Settings > Automatic brightness**, **Brightness source** is **Off**, **Laptop screen** (**MacBook screen** on macOS) or **Sensor**. Choosing **Sensor** turns laptop following off. The laptop calibration is kept, so switching back needs no new calibration.
+- Each monitor has its own numeric sensor, and several monitors may share one. Points are kept per monitor and per sensor, so changing a monitor's sensor never reuses another sensor's points.
+- A point pairs a sensor value with a brightness from 1 to 100 percent. A monitor needs at least 2 points, accepts at most 32, and no two points may share a sensor value. **Use the current light** shows the live value; move the **Monitor brightness** slider to the level you want, then select **Save**. **Add a value** lets you type the **Sensor value** and the **Monitor brightness**. **Cancel** restores the monitor's earlier brightness.
+- Between two points the brightness is interpolated linearly. Outside them, the first or last point's brightness holds. There is no implicit point at zero: a value of 0 keeps the first brightness, so darkness does not take a monitor to 0 percent.
+- Brightness may fall as the value rises, for sensors that report less light when it is brighter.
+- Readings are smoothed. A change of less than 4 points is ignored, a lasting change is reached gradually, and a monitor receives at most one change per second.
+- A manual brightness change holds the monitor until the light moves the mapped brightness 10 points from its level at the change. Then the monitor follows the sensor again.
+- While protection dims a monitor, sensor changes do not raise it. When the dim ends, the monitor goes to the brightness for the current light.
+- Only monitors that the app can tell apart and whose brightness it can set follow a sensor. The built-in screen stays under the operating system's control. The sensor source works on a computer without a built-in screen and with the lid closed.
+
+### Presence from a sensor
+
+- In **Settings > Protection**, **Presence source** is **Camera** (the default), **Sensor** or **Camera and sensor**. **Presence sensor** chooses a **Yes or no** sensor. **Absence wait** sets how long an absence must last: 0 to 600 seconds, 5 by default.
+- With **Sensor**, the camera is never opened and its permission is not requested. The camera-only options (the brightness threshold, the monitored display, the battery switch and the check and return intervals) are disabled under the caption **Only used with the camera**.
+- With **Sensor** or **Camera and sensor**, the dim and keep-awake switches take the sensor titles, **Dim when nobody is detected** and **Keep awake while presence is detected**. With **Camera**, they are **Dim when no face is detected** and **Keep awake while a face is detected**.
+- Presence from the sensor takes effect at once. An absence counts once the sensor has reported it for the wait time; a wait of 0 counts at once. The effects are those of the camera: dimming and restoring, the absence action (lock or screensaver, after its own **Wait before acting**) and keep awake, each under its own switch.
+- With **Camera and sensor**, presence from either one counts at once. An absence needs the camera to see nobody and the sensor to report absent after its wait. While the sensor is unknown, the camera decides alone. While the sensor reports someone present, the camera is paused.
+- **Unknown** never dims, locks or starts the screensaver. It covers a lost connection, a sensor reported offline, an unreadable value and a sensor with no value yet. It has no tolerance: at once it releases a dim and a keep-awake request that the sensor caused. Silence alone is not a failure, because many sensors publish only when their value changes.
+- An absence that may be old does not count by itself. At launch, an absence that the server kept from before (a retained message) does not count until the sensor reports presence or sends a new absence. After you unlock the session or leave the screensaver, an absence counts only once the sensor has reported presence again.
+- The camera's own settings, such as **Keep camera on** and **Minimum face confidence**, apply only to the camera. The battery pause, the brightness threshold, low light and the lid rule for the built-in camera do not stop the sensor, although its effects still need protection on and a display that is awake. In **Camera and sensor** mode, the battery pause still pauses the camera when it is turned on, unless **Keep awake** keeps monitoring active (see [Keep awake while present](#keep-awake-while-present)); the sensor then decides alone.
+
+### When the server or a sensor is offline
+
+- **Brightness:** a monitor keeps its brightness for 30 seconds after its sensor stops giving usable values, so a reconnection or a short gap changes nothing. After 30 seconds it falls back to how it worked before **Sensor** was chosen. If the source was **Laptop screen** and the monitor is calibrated for it, the monitor follows the laptop screen under the usual rules; otherwise it stays under manual control at its last brightness. The popup says **Sensor unavailable, following the laptop screen** (**Sensor unavailable, following the MacBook screen** on macOS) or **Sensor unavailable, manual control**. When a valid value arrives, the monitor follows its sensor again. The same applies after the app starts, while the sensor has not reported a value yet.
+- **Presence:** there is no 30-second tolerance. Presence becomes unknown at once. With **Sensor** alone, nothing opens the camera; with **Camera and sensor**, the camera decides alone.
+- The popup names the problem, for example **Sensor server disconnected**, **Presence sensor offline** or **Presence sensor value not recognized**.
+
+### Publishing systems
+
+- The list does not depend on the publishing system: it lists whatever the server publishes, as plain text or JSON.
+- Home Assistant does not publish its own entities over MQTT by default. An entity that exists only inside Home Assistant does not appear in the list until something publishes it to the server.
+- Retained messages are common, so values can appear as soon as you connect.
+- Some servers do not allow a client to list every topic. The list is then refused with *The server does not allow reading some topics.* Type the topic instead.
+
+### Security
+
+- Anyone who can publish to the server can dim the screens, lock the session or keep the computer awake. They can never unlock the session or wake the computer. Use a dedicated server user for the app where the server allows it.
+- Without TLS, the user name, the password and the sensor values cross the network unencrypted.
+- On macOS 15 or later, the system may ask for permission to reach devices on the local network. If you refuse, the Sensors page says to allow TelaViva OLED in System Settings, Privacy & Security, Local Network. After an update, macOS may also ask for access to the password in the Keychain.
 
 ## Keyboard and hardware keys
 
