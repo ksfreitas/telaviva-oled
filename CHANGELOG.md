@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-31
+
 ### Added
 
 - MQTT sensor sources, on macOS and Windows, off by default. When the user turns it on, the app connects to the one MQTT server the user configures, optionally over TLS, and only reads from it; it never publishes. A numeric sensor, such as a light sensor, can drive monitor brightness, with its own mapping for each monitor, and a boolean sensor can give presence, alone or together with the camera. The password is kept in the macOS Keychain or the Windows Credential Manager, never in `settings.json`. Without TLS, the user, the password and the values cross the network unencrypted. See ADR 0060.
