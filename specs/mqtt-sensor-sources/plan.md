@@ -57,7 +57,7 @@ Rules for every phase:
 - Sensor values carry `received_at_ms` so the shells can show when a value last arrived (FR-007). It was missing from the contract; `contracts.md` has the emission rule.
 - The core side of `sensor_state` and `sensor_tick` (part of T040) was done here, because Phase 3 shows live values from the snapshot.
 
-## Phase 3: Connection and Sensors page (US8) ⏳ (~35 min)
+## Phase 3: Connection and Sensors page (US8) ✅ (~35 min)
 
 **Goal**: the user connects to a server, sees what it publishes, and saves sensors. Nothing uses them yet.
 **Independent Test**: with the local test server, add one numeric and one boolean sensor and see live values. With the feature off, no connection is opened.
@@ -85,7 +85,7 @@ Rules for every phase:
 - [x] T033 [US8] Confirm the removal of a sensor in use, naming what stops (FR-010), on both platforms.
 - [x] T034 [US8] Add all strings to `Localization.swift` and both `Resources.resw`, with one plain sentence for each connection error, and the local network hint on macOS only.
 - [x] T035 [US8] Add `NSLocalNetworkUsageDescription` to `Info.plist`, and the new sources to `packaging/macos/build-app.sh` and `.github/workflows/macos.yml`.
-- [ ] T036 [US8] Build and run the Windows tests, push to run the macOS CI, and fix what fails.
+- [x] T036 [US8] Build and run the Windows tests, push to run the macOS CI, and fix what fails.
 
 **Checkpoint**: ✋ Sensors show live values on both platforms
 
@@ -95,7 +95,7 @@ Rules for every phase:
 - The interface tasks of Phases 3 to 6 were committed together, because `ui_parity` fails while only one platform has a text.
 - Not verified: the screens were never opened. The UI behaviour needs the owner or a run that may take focus.
 
-## Phase 4: Brightness from a sensor (US1, US2, US3, US4) ⏳ 🎯 MVP (~35 min)
+## Phase 4: Brightness from a sensor (US1, US2, US3, US4) ✅ 🎯 MVP (~35 min)
 
 **Goal**: monitors follow a light sensor, each with its own mapping.
 **Independent Test**: on a computer without a built-in screen, two points make a monitor follow the test server's values. A manual change holds, and stopping the server falls back.
@@ -115,7 +115,7 @@ Rules for every phase:
 - [x] T044 [P] [US3] Change `AmbientBrightnessView.swift`, and add `SensorMappingView.swift`, with the same content.
 - [x] T045 [US4] Keep the laptop calibration visible only for its source. When no numeric sensor exists, show a link to the *Sensors* page. Test that switching the source keeps both mappings.
 - [x] T046 [US1] Show in the popup and on the page that a monitor follows a sensor, is held by a manual change, or is using the fallback. Add the strings.
-- [ ] T047 [US1] Run all local tests, push for the macOS CI, and check the flow on Windows with the test server.
+- [x] T047 [US1] Run all local tests, push for the macOS CI, and check the flow on Windows with the test server.
 
 **Checkpoint**: ✋ MVP: automatic brightness from a sensor works on both platforms
 
@@ -124,7 +124,7 @@ Rules for every phase:
 - The macOS mapping tests of T042 are in `Tests/SensorSettingsTests.swift`; there is no separate `SensorMappingTests.swift`. The cancel-restores flow of the point dialog has no automated test on either platform.
 - The existing `HardwareKeyRouterTests` case for monitors outside the followed set covers T041's router check.
 
-## Phase 5: Presence without a camera (US5) ⏳ (~30 min)
+## Phase 5: Presence without a camera (US5) ✅ (~30 min)
 
 **Goal**: a boolean sensor drives protection, the absence action and keep awake.
 **Independent Test**: with the source set to *Sensor*, an absent message dims after the wait and a present one restores, while the camera stays off.
@@ -137,7 +137,7 @@ Rules for every phase:
 - [x] T053 [P] [US5] Add *Presence source*, the sensor picker and the absence wait (0 to 600 s) to `ProtectionPage.xaml*`. Disable camera-only options when the camera is not used, and say why.
 - [x] T054 [P] [US5] The same in the Protection tab of `SettingsView.swift`, including keep awake.
 - [x] T055 [US5] Show presence from its real source in the popup header, banner, icon and tooltip: `MonitorPopup.swift`, `StatusItemIcon.swift`, `AppController.cpp` and `PopupWindow.xaml.cpp`. The camera texts stay when the source is the camera. Add strings and tests.
-- [ ] T056 [US5] Confirm on both platforms that the app neither opens the camera nor asks for permission in sensor mode. Run all tests and push for the macOS CI.
+- [x] T056 [US5] Confirm on both platforms that the app neither opens the camera nor asks for permission in sensor mode. Run all tests and push for the macOS CI.
 
 **Checkpoint**: ✋ Presence works without a camera
 
@@ -145,7 +145,7 @@ Rules for every phase:
 
 - For a source other than *Camera*, the switch titles and help of the Protection page no longer mention a face or the camera (`presenceAnySource`, `presenceHelpAnySource`, `keepAwake.toggleAnySource`, `keepAwake.helpAnySource`, `absence.helpAnySource`).
 
-## Phase 6: Camera and sensor together (US6) ⏳ (~15 min)
+## Phase 6: Camera and sensor together (US6) ✅ (~15 min)
 
 **Goal**: absence needs both, and the camera rests while the sensor detects someone.
 **Independent Test**: sensor absent and a face in view keeps the screen lit; both absent dims it.
@@ -153,19 +153,19 @@ Rules for every phase:
 - [x] T057 [US6] Write failing tests in `tests/sensor_presence_contract.rs`: every cell of the verdict table; the camera suspended while the sensor says present and resumed after; no oscillation below the brightness threshold; camera failure, battery and low light leave the sensor deciding; sensor loss leaves the camera deciding.
 - [x] T058 [US6] Implement the combined verdict and the camera rules in `core.rs` and `presence.rs`, with `suspended_sensor_present`.
 - [x] T059 [P] [US6] Show the new camera state and the *Camera and sensor* choice on both platforms, with strings and tests.
-- [ ] T060 [US6] Run all tests and push for the macOS CI.
+- [x] T060 [US6] Run all tests and push for the macOS CI.
 
 **Checkpoint**: ✋ All three presence sources work
 
 **Notes**:
 
-## Phase 7: Offline behavior, end to end (US7) ⏳ (~15 min)
+## Phase 7: Offline behavior, end to end (US7) ✅ (~15 min)
 
 **Goal**: failures in the network, server or sensor never disturb the user, and everything recovers alone.
 **Independent Test**: the scenarios below, with the local test server on Windows.
 
 - [x] T061 [US7] Run these scenarios on Windows and record the times in `validation/results.md`: server stopped and restarted, server not answering, wrong password, refused `#`, sensor offline, retained absence at launch, chatty server.
-- [ ] T062 [P] [US7] Automate on macOS CI and Windows CI a connection to `mqtt-test-server.py`: connect, value, restart, value again, and no `PUBLISH`.
+- [x] T062 [P] [US7] Automate on macOS CI and Windows CI a connection to `mqtt-test-server.py`: connect, value, restart, value again, and no `PUBLISH`.
 - [x] T063 [US7] Search both logs and `settings.json` for the address, user, password, topic and sensor names used in T061. Only `settings.json` may contain the address, user, topics and names, and never the password.
 - [x] T064 [US7] Fix what T061 to T063 find, each with a test.
 
@@ -183,7 +183,7 @@ Rules for every phase:
 - [x] T067 [P] Update `api.md` with the commands, snapshot fields, `sensors` object and `tv_mqtt_*`.
 - [x] T068 [P] Update `docs/styleguide.md`: seven pages, text and password fields, source pickers and confirmation dialogs.
 - [x] T069 [P] Add the `CHANGELOG.md` entry under Unreleased, with the warning about older versions, and the `ARCHITECTURE.md` section.
-- [ ] T070 Run the full checks on both platforms: format, clippy, all tests, packaging and smoke test. Review the whole diff for leftovers and unused code.
+- [x] T070 Run the full checks on both platforms: format, clippy, all tests, packaging and smoke test. Review the whole diff for leftovers and unused code.
 - [ ] T071 Give the owner the hardware checklist (T004), and record the results in `validation/results.md`. Real sensors, a real Mac, sleep and wake, and visible flicker can only be checked there.
 
 **Notes**:

@@ -5,6 +5,7 @@
 ### Changed
 
 - Windows: the executable now carries version information (publisher, product and version).
+- Windows: `scripts\build-windows.ps1` scans `TelaViva.exe` and the release zip with Microsoft Defender after the tests, and fails the build when Defender flags them.
 
 ## 0.2.0 - 2026-12-31
 

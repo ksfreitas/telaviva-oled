@@ -23,6 +23,8 @@ any directory. Options:
 - `-NoZip` writes `dist\TelaVivaOLED` only, without the zip.
 - `-Help` prints the usage and exits.
 
+After the tests, the script scans `dist\TelaVivaOLED\TelaViva.exe` and, unless `-NoZip` is given, the zip with Microsoft Defender's `MpCmdRun.exe` in detection-only mode (`-DisableRemediation`). A detection fails the build and nothing is removed, so the flagged output must not be installed or released. If `MpCmdRun.exe` is missing or the scan cannot run, the script prints `Defender scan skipped` and continues. It never changes Defender settings or adds exclusions.
+
 Prerequisites:
 
 - Windows 11 x64 with Windows PowerShell 5.1.

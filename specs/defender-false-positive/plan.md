@@ -22,12 +22,12 @@ This is not proof. Only Microsoft's analysis can confirm it.
 - No Defender exclusions, no disabling protection, no restore from quarantine by a script or by the installer.
 - A build that Defender flags is not installed and not released.
 
-## Phase 1: Identity and check before installing ⏳
+## Phase 1: Identity and check before installing ✅
 
 - [x] T001 Add a VERSIONINFO resource (publisher, product, version) in native/windows/TelaViva/TelaViva.rc, covered by the version consistency test.
-- [ ] T002 Rebuild and scan the executable and the zip without remediation:
+- [x] T002 Rebuild and scan the executable and the zip without remediation:
   `MpCmdRun.exe -Scan -ScanType 3 -File <path> -DisableRemediation` (exit 0 is clean, 2 is detected). Install only when both are clean; otherwise install the published 0.1.9.
-- [ ] T003 Add the same scan as a release check in scripts/build-windows.ps1: report the result and fail on a detection, skip with a notice where Defender is not available.
+- [x] T003 Add the same scan as a release check in scripts/build-windows.ps1: report the result and fail on a detection, skip with a notice where Defender is not available.
 
 ## Phase 2: Microsoft review (owner) ⏳
 

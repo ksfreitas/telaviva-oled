@@ -5,7 +5,7 @@ Builds the Windows 11 x64 app and the release zip in one command.
 .DESCRIPTION
 Build the Windows 11 x64 app into dist\TelaVivaOLED and the release zip dist\TelaVivaOLED-<version>-win-x64.zip. Run from any directory. The first run downloads the pinned ONNX Runtime.
 
-Steps: check the prerequisites, fetch the pinned ONNX Runtime when it is missing, run packaging\windows\build-app.ps1, then run native\windows\build\x64\<Configuration>\tests.exe. The dist folder and zip are kept when the tests fail.
+Steps: check the prerequisites, fetch the pinned ONNX Runtime when it is missing, run packaging\windows\build-app.ps1, then run native\windows\build\x64\<Configuration>\tests.exe. The dist folder and zip are kept when the tests fail. Then scan TelaViva.exe and the zip with Microsoft Defender (MpCmdRun.exe, detection only): a detection fails the build, and a scan that cannot run is skipped with a notice.
 
 Run with Windows PowerShell 5.1:
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
@@ -49,6 +49,7 @@ Usage: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows
 
 Build the Windows 11 x64 app into dist\TelaVivaOLED and the release zip dist\TelaVivaOLED-<version>-win-x64.zip.
 Run from any directory. The first run downloads the pinned ONNX Runtime.
+The build output is scanned with Microsoft Defender after the tests; a detection fails the build and nothing is removed.
 
 Options:
   -Configuration Release|Debug  Build configuration (default Release).
@@ -69,6 +70,35 @@ function Find-VsInstallation {
     $found = @(& $VsWhere -latest -products '*' -requires $ComponentId -property installationPath)
     if ($LASTEXITCODE -ne 0) { Fail "vswhere failed with exit code ${LASTEXITCODE}." }
     return ($found | Where-Object { -not [string]::IsNullOrEmpty($_) } | Select-Object -First 1)
+}
+
+# Detection only: -DisableRemediation keeps Defender from removing the file. Exit code 0 is clean, 2 is a detection;
+# any other exit code means the scan could not run, so it is reported and the build goes on.
+function Invoke-DefenderScan {
+    param([string]$Path)
+    $mpCmdRun = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+    if (-not (Test-Path -LiteralPath $mpCmdRun -PathType Leaf)) {
+        Write-Host "Defender scan skipped: MpCmdRun.exe not found at ${mpCmdRun}."
+        return
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-Host "Defender scan skipped: ${Path} does not exist."
+        return
+    }
+    Write-Host "> MpCmdRun.exe -Scan -ScanType 3 -File ${Path} -DisableRemediation"
+    $scanLines = @(& $mpCmdRun -Scan -ScanType 3 -File $Path -DisableRemediation | ForEach-Object { [string]$_ })
+    $scanExitCode = $LASTEXITCODE
+    if ($scanExitCode -eq 0) {
+        Write-Host "Defender scan clean: ${Path}"
+        return
+    }
+    if ($scanExitCode -eq 2) {
+        foreach ($line in $scanLines) {
+            if ($line -match '^\s*Threat') { Write-Host $line }
+        }
+        Fail "Microsoft Defender flagged the build output (${Path}). The build output is flagged, was not removed, and must not be installed or released."
+    }
+    Write-Host "Defender scan skipped: MpCmdRun.exe exited with code ${scanExitCode} for ${Path}, so the file was not scanned."
 }
 
 if ($Help) {
@@ -207,6 +237,10 @@ else {
         Fail "tests.exe failed with exit code ${testsExitCode}. ${produced} was produced, and nothing was removed. The build output is still usable for inspection; fix the tests before release."
     }
 }
+
+# Defender check on the build output, after the tests and before the summary. A detection stops the script here.
+Invoke-DefenderScan -Path (Join-Path $distDir 'TelaViva.exe')
+if (-not $NoZip) { Invoke-DefenderScan -Path $zipPath }
 
 Write-Host ''
 Write-Host "Folder:  ${distDir}"
