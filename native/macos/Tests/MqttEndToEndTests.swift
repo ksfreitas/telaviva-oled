@@ -1,9 +1,10 @@
 import Foundation
 
 // End-to-end test of the MQTT path: the real MqttBridge (the Rust core), the real MqttDriver and the real NWConnection
-// transport, against tools/tests/mqtt-test-server.mjs on the loopback address. The only argument is the path of that
-// script. Every wait is bounded, so a stuck step fails instead of hanging CI. Passwords are random per run and are
-// never printed.
+// transport, against tools/tests/mqtt-test-server.mjs on the loopback address. The arguments are the path of that script,
+// then the PEM certificate and key the TLS scenario serves (tools/tests/test-mqtt-end-to-end.sh generates them for each
+// run and never commits them). Every wait is bounded, so a stuck step fails instead of hanging CI. Passwords are random
+// per run and are never printed.
 
 /// How long any single wait may take, in seconds.
 private let waitSeconds: TimeInterval = 20
@@ -186,6 +187,14 @@ private final class TestServer {
         return Int(line.dropFirst(prefix.count))
     }
 
+    /// True when the server logged a CONNECT. The server logs one only after it reads a CONNECT packet, so a TLS handshake
+    /// that fails before any packet leaves no such line.
+    func loggedConnect() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let text = String(decoding: outputBytes, as: UTF8.self)
+        return text.split(separator: "\n").contains { $0.hasPrefix("connect ") }
+    }
+
     private func appendOutput(_ chunk: Data) {
         lock.lock(); defer { lock.unlock() }
         outputBytes.append(chunk)
@@ -282,19 +291,96 @@ private func wrongPasswordIsAuthError(script: String) throws {
     try shutDownAndQuit(driver: driver, server: server, step: "quit after auth error")
 }
 
+/// True for a connected state whose first sensor is invalid and has no value: the core's report of a message that is not
+/// a number.
+private func isInvalid(_ state: [String: Any]) -> Bool {
+    let sensor = firstSensor(of: state)
+    return (state["connection"] as? String) == "connected" && sensor.status == "invalid" && sensor.value == nil
+}
+
+/// A text that is not a number, published to the numeric topic, is reported as invalid with no value. A number published
+/// after it is then reported as ok.
+private func unreadableTextThenNumber(script: String) throws {
+    let log = StateLog()
+    let server = TestServer(script: script, arguments: ["--host", "127.0.0.1", "--port", "0"])
+    defer { server.terminate() }
+    let port = try server.start()
+    let driver = makeDriver(log)
+    driver.configure(server: SensorServer(enabled: true, host: "127.0.0.1", port: port, username: "", tls: false),
+                     password: "", items: [testItem])
+
+    // A publish that reaches the server before the driver's SUBSCRIBE is not delivered, so each try publishes again.
+    let deadline = Date(timeIntervalSinceNow: waitSeconds)
+    var invalidIndex: Int? = nil
+    while invalidIndex == nil && Date() < deadline {
+        server.publish("not a number")
+        invalidIndex = waitForState(log, from: 0, seconds: 1) { isInvalid($0) }
+    }
+    guard let invalid = invalidIndex else {
+        throw StepFailure(step: "unreadable text", message: "no invalid state within 20 s; \(describeLastState(log))")
+    }
+    print("ok: unreadable text: the state reports invalid with no value")
+
+    try publishUntilReported(77, server: server, log: log, from: invalid + 1, step: "number after unreadable text")
+    print("ok: number after unreadable text: 77 reported")
+
+    try shutDownAndQuit(driver: driver, server: server, step: "quit after unreadable text")
+}
+
+/// A server whose certificate is self-signed is refused. The state reports tls_untrusted and no other error, the connection
+/// never comes up, and the server never reads a CONNECT packet. The server is TLS-only, so a retry without TLS could not
+/// reach CONNECT either; a retry that sent plain text would fail differently and show up as another error.
+private func tlsUntrustedIsReportedWithoutConnecting(script: String, certificate: String, key: String) throws {
+    let log = StateLog()
+    let server = TestServer(script: script,
+                            arguments: ["--host", "127.0.0.1", "--port", "0", "--tls-cert", certificate, "--tls-key", key])
+    defer { server.terminate() }
+    let port = try server.start()
+    let driver = makeDriver(log)
+    driver.configure(server: SensorServer(enabled: true, host: "127.0.0.1", port: port, username: "", tls: true),
+                     password: "", items: [testItem])
+
+    guard waitForState(log, from: 0, { ($0["error"] as? String) == "tls_untrusted" }) != nil else {
+        throw StepFailure(step: "untrusted certificate",
+                          message: "no tls_untrusted error within 20 s; \(describeLastState(log))")
+    }
+    print("ok: untrusted certificate: the state reports tls_untrusted")
+
+    // Let any retry run for a few seconds, then check what it produced.
+    _ = waitUntil(seconds: 3) { false }
+    let errors = Set(log.states.compactMap { $0["error"] as? String })
+    guard errors == ["tls_untrusted"] else {
+        throw StepFailure(step: "untrusted certificate",
+                          message: "the errors were \(errors.sorted()) instead of only tls_untrusted")
+    }
+    guard !log.states.contains(where: { ($0["connection"] as? String) == "connected" }) else {
+        throw StepFailure(step: "untrusted certificate", message: "the connection was reported as connected")
+    }
+    guard !server.loggedConnect() else {
+        throw StepFailure(step: "untrusted certificate", message: "the server received a CONNECT packet")
+    }
+    print("ok: untrusted certificate: no CONNECT reached the server and the connection never came up")
+
+    try shutDownAndQuit(driver: driver, server: server, step: "quit after untrusted certificate")
+}
+
 @main
 private struct MqttEndToEndTests {
     static func main() {
         // A write to a server that already exited must fail as an error, not end the test with SIGPIPE.
         _ = signal(SIGPIPE, SIG_IGN)
-        guard CommandLine.arguments.count == 2 else {
-            report("usage: mqtt-end-to-end-tests <path to mqtt-test-server.mjs>")
+        guard CommandLine.arguments.count == 4 else {
+            report("usage: mqtt-end-to-end-tests <path to mqtt-test-server.mjs> <tls certificate> <tls key>")
             exit(2)
         }
         let script = CommandLine.arguments[1]
+        let certificate = CommandLine.arguments[2]
+        let key = CommandLine.arguments[3]
         do {
             try connectReceiveReconnectAndQuit(script: script)
             try wrongPasswordIsAuthError(script: script)
+            try unreadableTextThenNumber(script: script)
+            try tlsUntrustedIsReportedWithoutConnecting(script: script, certificate: certificate, key: key)
         } catch let failure as StepFailure {
             report("MQTT end-to-end test failed at step \"\(failure.step)\": \(failure.message)")
             exit(1)

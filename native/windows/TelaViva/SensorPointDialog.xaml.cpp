@@ -7,6 +7,7 @@
 #include "Host/SettingsPageSupport.h"
 #include "Host/Strings.h"
 #include "Platform/JsonCodec.h"
+#include "Platform/SensorPointSession.h"
 #include "Platform/SensorSettings.h"
 #include "Platform/SettingsModel.h"
 
@@ -14,6 +15,7 @@
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +36,10 @@ namespace xc = winrt::Microsoft::UI::Xaml::Controls;
 constexpr std::int64_t kRefreshTicks = 5'000'000;
 // The brightness the slider starts at when the monitor's brightness cannot be read.
 constexpr double kFallbackBrightness = 50.0;
+// Sensor values show up to six decimals, so a stored value prefilled for editing comes back unchanged on Save.
+constexpr double kValueIncrement = 0.000001;
+// Typed brightness shows up to two decimals, as the Protection page does.
+constexpr double kBrightnessIncrement = 0.01;
 
 using telaviva::host::loc;
 
@@ -77,22 +83,30 @@ namespace winrt::TelaViva::implementation
     }
 
     void SensorPointDialog::Start(telaviva::host::ISettingsHost* host, const std::string& monitorId, const std::string& sensorId,
-                                  bool currentLight)
+                                  bool currentLight, std::optional<telaviva::SensorCurvePoint> editing)
     {
         host_ = host;
         monitorId_ = monitorId;
         sensorId_ = sensorId;
         currentLight_ = currentLight;
+        editing_ = editing;
         if (!host_) {
             return;
         }
-        Title(winrt::box_value(loc(currentLight_ ? "sensorPoint.currentTitle" : "sensorPoint.typeTitle")));
+        const char* titleKey = "sensorPoint.typeTitle";
+        if (currentLight_) {
+            titleKey = "sensorPoint.currentTitle";
+        } else if (editing_) {
+            titleKey = "sensorPoint.editTitle";
+        }
+        Title(winrt::box_value(loc(titleKey)));
         HelpText().Text(loc(currentLight_ ? "sensorPoint.currentHelp" : "sensorPoint.typeHelp"));
         PrimaryButtonText(loc("sensorPoint.save"));
         CloseButtonText(loc("sensors.cancel"));
         IsPrimaryButtonEnabled(false);
 
         // Save stores the point from the sensor's current value (current light) or the typed values, then ends the session.
+        // A typed edit replaces the stored point it was opened on; a typed point is added.
         PrimaryButtonClick([this](xc::ContentDialog const&, xc::ContentDialogButtonClickEventArgs const& args) {
             if (!host_) {
                 args.Cancel(true);
@@ -112,20 +126,28 @@ namespace winrt::TelaViva::implementation
                 value = ValueBox().Value();
             }
             const double brightness = currentLight_ ? roundedBrightness(BrightnessSlider().Value()) : TypedBrightnessBox().Value();
-            if (!telaviva::addSensorCurvePoint(sensors, monitorId_, sensorId_, value, brightness)) {
-                // The point is refused (a limit, or a value that is not a number): the dialog stays open.
+            const bool stored = editing_
+                ? telaviva::replaceSensorCurvePoint(sensors, monitorId_, sensorId_, editing_->value, value, brightness)
+                : telaviva::addSensorCurvePoint(sensors, monitorId_, sensorId_, value, brightness);
+            if (!stored) {
+                // The point is refused (a limit, a value that is not a number, or a value another point already has): the dialog stays open.
                 args.Cancel(true);
                 return;
             }
             host_->submit(telaviva::buildSensorsPayload(sensors));
             // Save keeps the brightness the monitor has now, and then gives the sensor back to following.
-            endCalibration(false);
+            if (session_) {
+                session_->keepLevel();
+                session_->end();
+            }
             stopTimer();
         });
 
         // Cancel, Escape and a system close all land here. A Save has already ended the session by now.
         Closed([this](auto const&, auto const&) {
-            endCalibration(true);
+            if (session_) {
+                session_->end();
+            }
             stopTimer();
         });
 
@@ -136,12 +158,21 @@ namespace winrt::TelaViva::implementation
         BrightnessSlider().ValueChanged([this](auto const& sender, auto const&) {
             const double value = roundedBrightness(sender.as<xc::Slider>().Value());
             BrightnessText().Text(winrt::hstring{ percentText(value) });
-            if (suppress_ || !host_ || !calibrating_) {
+            if (suppress_ || !session_) {
                 return;
             }
-            host_->setMonitorBrightness(monitorId_, value);
+            // Moves the monitor only while the session is active; the session ignores the call otherwise.
+            session_->setLevel(value);
         });
 
+        // The number boxes use the app language, so the separators follow the language the app shows.
+        const int localeIndex = telaviva::host::indexOfLocale(host_->currentSettings().locale);
+        if (const auto formatter = telaviva::host::numberFormatterFor(localeIndex, true, kValueIncrement)) {
+            ValueBox().NumberFormatter(formatter);
+        }
+        if (const auto formatter = telaviva::host::numberFormatterFor(localeIndex, false, kBrightnessIncrement)) {
+            TypedBrightnessBox().NumberFormatter(formatter);
+        }
         ValueBox().Header(winrt::box_value(loc("sensorPoint.value")));
         ValueBox().Minimum(std::numeric_limits<double>::lowest());
         ValueBox().Maximum(std::numeric_limits<double>::max());
@@ -153,21 +184,25 @@ namespace winrt::TelaViva::implementation
         TypedBrightnessBox().LargeChange(10.0);
         TypedBrightnessBox().Value(kFallbackBrightness);
         TypedBrightnessBox().ValueChanged([this](xc::NumberBox const&, xc::NumberBoxValueChangedEventArgs const&) { refresh(); });
+        // The stored point is prefilled after the formatters are set, so the boxes show it in the app language.
+        if (editing_) {
+            ValueBox().Value(editing_->value);
+            TypedBrightnessBox().Value(editing_->brightness);
+        }
 
         LightPanel().Visibility(currentLight_ ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
         TypedPanel().Visibility(currentLight_ ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
 
         if (currentLight_) {
-            // The monitor's brightness is remembered first, so Cancel can put it back. The slider starts there.
-            remembered_ = host_->monitorBrightnessPercent(monitorId_);
-            const double start = roundedBrightness(remembered_ ? *remembered_ : kFallbackBrightness);
+            // The session remembers the monitor's brightness, so Cancel can put it back, and it holds the monitor for the session.
+            // The slider starts at that brightness.
+            session_ = host_->beginSensorPoint(monitorId_);
+            const std::optional<double> remembered = session_ ? session_->remembered() : std::nullopt;
+            const double start = roundedBrightness(remembered ? *remembered : kFallbackBrightness);
             suppress_ = true;
             BrightnessSlider().Value(start);
             BrightnessText().Text(winrt::hstring{ percentText(start) });
             suppress_ = false;
-            // The sensor holds this monitor until the session ends, so the sensor value does not move it meanwhile.
-            host_->submit(telaviva::buildSensorCalibration(monitorId_, true));
-            calibrating_ = true;
         }
 
         refresh();
@@ -179,7 +214,9 @@ namespace winrt::TelaViva::implementation
 
     void SensorPointDialog::EndSession()
     {
-        endCalibration(true);
+        if (session_) {
+            session_->end();
+        }
         stopTimer();
     }
 
@@ -212,27 +249,20 @@ namespace winrt::TelaViva::implementation
             const double typedValue = ValueBox().Value();
             const double typedBrightness = TypedBrightnessBox().Value();
             valueKnown = std::isfinite(typedValue);
-            canSave = valueKnown && !std::isnan(typedBrightness) &&
-                      telaviva::canAddSensorCurvePoint(sensors, monitorId_, sensorId_, typedValue, typedBrightness);
+            if (editing_) {
+                canSave = valueKnown && !std::isnan(typedBrightness) &&
+                          telaviva::canReplaceSensorCurvePoint(sensors, monitorId_, sensorId_, editing_->value, typedValue, typedBrightness);
+            } else {
+                canSave = valueKnown && !std::isnan(typedBrightness) &&
+                          telaviva::canAddSensorCurvePoint(sensors, monitorId_, sensorId_, typedValue, typedBrightness);
+            }
         }
         IsPrimaryButtonEnabled(canSave);
 
-        // A full curve refuses a new value, and the dialog says so. A value already on the curve is still replaced.
-        const bool full = valueKnown && !canSave && pointCount(sensors, monitorId_, sensorId_) >= telaviva::kMaxCurvePoints;
+        // A full curve refuses a new value, and the dialog says so. Replacing a stored point never adds one, so it is never full.
+        const bool full = !editing_ && valueKnown && !canSave && pointCount(sensors, monitorId_, sensorId_) >= telaviva::kMaxCurvePoints;
         FullText().Text(loc("sensorPoint.full"));
         FullText().Visibility(full ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
-    }
-
-    void SensorPointDialog::endCalibration(bool restoreBrightness)
-    {
-        if (!calibrating_ || !host_) {
-            return;
-        }
-        calibrating_ = false;
-        if (restoreBrightness && remembered_) {
-            host_->setMonitorBrightness(monitorId_, *remembered_);
-        }
-        host_->submit(telaviva::buildSensorCalibration(monitorId_, false));
     }
 
     void SensorPointDialog::stopTimer()

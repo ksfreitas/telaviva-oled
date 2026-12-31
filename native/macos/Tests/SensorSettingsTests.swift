@@ -58,6 +58,9 @@ private struct SensorSettingsTests {
         presenceSensorIsChosenWhenThereIsOneBooleanSensor()
         sensorBrightnessStatusKeysFollowTheCore()
         numberTextAndTypedNumbers()
+        typedNumbersFollowTheAppLanguage()
+        replaceCurvePointFindsThePointByItsStoredValue()
+        browseTopicReadsTheArrivalTime()
         sensorsSnapshotReadsOnlyOKNumbers()
         print("Sensor settings tests passed")
     }
@@ -365,19 +368,21 @@ private struct SensorSettingsTests {
         settings.monitors = [
             "monitor-b": SensorMonitor(sensorID: "s-a", curves: [:]),
             "monitor-a": SensorMonitor(sensorID: "s-a", curves: [:]),
-            "monitor-c": SensorMonitor(sensorID: nil, curves: [:])
+            "monitor-c": SensorMonitor(sensorID: nil, curves: [:]),
+            "monitor-d": SensorMonitor(sensorID: nil, curves: ["s-a": [SensorCurvePoint(value: 5, brightness: 12)]])
         ]
-        expect(settings.usage(of: "s-a") == SensorUsage(monitorIDs: [], presence: false),
-               "with sensor brightness off, no monitor uses the sensor")
+        // A monitor counts when the sensor is its brightness source or it holds points for it, whatever the brightness switch.
+        let expected = SensorUsage(monitorIDs: ["monitor-a", "monitor-b", "monitor-d"], presence: false)
+        expect(settings.usage(of: "s-a") == expected, "with sensor brightness off, the monitors that use the sensor still count")
         settings.brightnessEnabled = true
-        expect(settings.usage(of: "s-a") == SensorUsage(monitorIDs: ["monitor-a", "monitor-b"], presence: false),
-               "the monitors that use the sensor are listed in order")
+        expect(settings.usage(of: "s-a") == expected, "the monitors that use the sensor or hold its points are listed in order")
         settings.presenceSource = .sensor
         settings.presenceSensorID = "s-p"
         expect(settings.usage(of: "s-p") == SensorUsage(monitorIDs: [], presence: true),
                "a presence sensor in sensor mode counts as used")
         settings.presenceSource = .camera
         expect(settings.usage(of: "s-p").presence == false, "the camera mode ignores the presence sensor")
+        expect(settings.usage(of: "s-z") == SensorUsage(monitorIDs: [], presence: false), "an unused sensor has no usage")
     }
 
     /// The Add sensor rules: topics, fields, availability topics and boolean texts, as the core checks them.
@@ -576,18 +581,83 @@ private struct SensorSettingsTests {
         expect(SensorBrightnessText.statusKey(sensorFollow: nil, followActive: nil) == nil, "a missing state has no status")
     }
 
-    /// Numbers are written with three decimals and the zeros dropped; typed numbers take a point or a comma.
+    /// Numbers are written with three decimals and the zeros dropped; the edit fields use the app language's decimal separator.
     private static func numberTextAndTypedNumbers() {
         expect(SensorSettings.numberText(12) == "12", "a whole number has no point")
         expect(SensorSettings.numberText(0.5) == "0.5", "trailing zeros are dropped")
         expect(SensorSettings.numberText(1.23456) == "1.235", "three decimals at most")
         expect(SensorSettings.numberText(-0.0001) == "0", "a negative zero reads as zero")
         expect(SensorSettings.numberText(.nan) == "", "a non-finite number reads as empty")
-        expect(SensorSettings.parseNumber("12,5") == 12.5, "a decimal comma is accepted")
-        expect(SensorSettings.parseNumber(" 7 ") == 7, "spaces around a number are ignored")
-        expect(SensorSettings.parseNumber("abc") == nil, "text is refused")
-        expect(SensorSettings.parseNumber("nan") == nil, "NaN is refused")
-        expect(SensorSettings.parseNumber("inf") == nil, "infinity is refused")
+        expect(SensorSettings.editText(0.125, language: "pt-BR") == "0,125", "pt-BR edit text uses a decimal comma")
+        expect(SensorSettings.editText(0.125, language: "en-US") == "0.125", "en-US edit text uses a decimal point")
+        expect(SensorSettings.editText(-12.5, language: "pt-BR") == "-12,5", "a negative pt-BR edit text keeps its sign")
+    }
+
+    /// Typed numbers take a decimal point or a decimal comma in either language. A whole number grouped with the language's
+    /// separator is refused: "1,000" is a thousand in en-US, "1.000" in pt-BR.
+    private static func typedNumbersFollowTheAppLanguage() {
+        expect(SensorSettings.parseNumber("1,000", language: "en-US") == nil, "en-US: 1,000 is a grouped thousand and is refused")
+        expect(SensorSettings.parseNumber("1.000", language: "en-US") == 1, "en-US: 1.000 is a decimal")
+        expect(SensorSettings.parseNumber("0.125", language: "en-US") == 0.125, "en-US: 0.125 is read")
+        expect(SensorSettings.parseNumber("142,5", language: "en-US") == 142.5, "en-US: 142,5 is read")
+        expect(SensorSettings.parseNumber("1,000", language: "pt-BR") == 1, "pt-BR: 1,000 is a decimal")
+        expect(SensorSettings.parseNumber("1.000", language: "pt-BR") == nil, "pt-BR: 1.000 is a grouped thousand and is refused")
+        expect(SensorSettings.parseNumber("0.125", language: "pt-BR") == 0.125, "pt-BR: 0.125 is read")
+        expect(SensorSettings.parseNumber("142,5", language: "pt-BR") == 142.5, "pt-BR: 142,5 is read")
+        expect(SensorSettings.parseNumber("-1,000", language: "en-US") == nil, "a grouped negative is refused")
+        expect(SensorSettings.parseNumber("1,000,000", language: "en-US") == nil, "several groups are refused")
+        expect(SensorSettings.parseNumber("1,0000", language: "en-US") == 1, "a group of four digits is not a grouped number")
+        expect(SensorSettings.parseNumber(" 7 ", language: "en-US") == 7, "spaces around a number are ignored")
+        expect(SensorSettings.parseNumber("abc", language: "pt-BR") == nil, "text is refused")
+        expect(SensorSettings.parseNumber("nan", language: "en-US") == nil, "NaN is refused")
+        expect(SensorSettings.parseNumber("inf", language: "pt-BR") == nil, "infinity is refused")
+        for language in ["en-US", "pt-BR"] {
+            for value in [0.125, 142.5, -3.25, 1000.5, 12.0] {
+                let text = SensorSettings.editText(value, language: language)
+                expect(SensorSettings.parseNumber(text, language: language) == value,
+                       "edit text of \(value) reads back in \(language)")
+            }
+        }
+    }
+
+    /// Editing a point finds it by its stored value, so two points that read the same are told apart.
+    private static func replaceCurvePointFindsThePointByItsStoredValue() {
+        var settings = SensorSettings.defaults
+        settings.items = [sensor("s-1")]
+        // 0.1234 and 0.1236 both read as "0.123" and "0.124" to a user: the stored value must decide.
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 0.1234, brightness: 10), "the first point is added")
+        expect(settings.addCurvePoint(monitorID: "m1", sensorID: "s-1", value: 0.1236, brightness: 20), "the second point is added")
+        expect(settings.replaceCurvePoint(monitorID: "m1", sensorID: "s-1", oldValue: 0.1236, value: 0.5, brightness: 60),
+               "the point with the stored old value is replaced")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1")
+               == [SensorCurvePoint(value: 0.1234, brightness: 10), SensorCurvePoint(value: 0.5, brightness: 60)],
+               "only the replaced point changes, and the curve stays sorted")
+        let curve = settings.curve(monitorID: "m1", sensorID: "s-1")
+        expect(!settings.replaceCurvePoint(monitorID: "m1", sensorID: "s-1", oldValue: 0.1235, value: 1, brightness: 5),
+               "a value that is not on the curve replaces nothing")
+        expect(!settings.replaceCurvePoint(monitorID: "m1", sensorID: "s-1", oldValue: 0.5, value: 1, brightness: 0),
+               "a brightness outside 1 to 100 is refused")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1") == curve, "a refused replacement changes nothing")
+        expect(settings.canReplaceCurvePoint(monitorID: "m1", sensorID: "s-1", oldValue: 0.5, value: 0.5, brightness: 70),
+               "the check accepts the same change")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1") == curve, "the check changes nothing")
+        expect(settings.replaceCurvePoint(monitorID: "m1", sensorID: "s-1", oldValue: 0.5, value: 0.5, brightness: 70),
+               "a point keeps its value and takes a new brightness")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1").last?.brightness == 70, "the new brightness is stored")
+        expect(settings.replaceCurvePoint(monitorID: "m1", sensorID: "s-1", oldValue: 0.5, value: 0.1234, brightness: 33),
+               "a point moved onto a value already on the curve takes its brightness, as adding does")
+        expect(settings.curve(monitorID: "m1", sensorID: "s-1") == [SensorCurvePoint(value: 0.1234, brightness: 33)],
+               "the curve keeps one point for that value")
+    }
+
+    /// The browse topic carries the time of its last message when the core sends it, and reads as nil without it.
+    private static func browseTopicReadsTheArrivalTime() {
+        let json = Data(#"{"state":"connected","truncated":false,"topics":[{"topic":"t/a","retained":false,"fields":[],"availability_topic":"","received_at_ms":4321},{"topic":"t/b","retained":true,"fields":[]}]}"#.utf8)
+        guard let result = try? JSONDecoder().decode(SensorBrowseResult.self, from: json) else {
+            fatalError("SensorSettingsTests: the browse result did not decode")
+        }
+        expect(result.topics[0].receivedAtMs == 4321, "the arrival time of a topic is read")
+        expect(result.topics[1].receivedAtMs == nil, "a topic without the time reads as nil")
     }
 
     /// A numeric sensor's value is read only when it is ok and a number.

@@ -346,7 +346,7 @@ TEST(mqtt_transport_connects_exchanges_connack_and_receives_live_and_retained_me
     NodeMqttServer node;
     const NodeMqttServer::Start started = node.start(script);
     if (started == NodeMqttServer::Start::NotInstalled) {
-        std::printf("mqtt_transport: node is not on PATH, so the broker checks were skipped\n");
+        MISSING_TOOL("mqtt_transport: node is not on PATH, so the broker checks were skipped");
         return;
     }
     CHECK(started == NodeMqttServer::Start::Started);

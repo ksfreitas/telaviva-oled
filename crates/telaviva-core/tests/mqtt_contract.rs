@@ -183,6 +183,18 @@ fn null_and_invalid_arguments_are_rejected_without_writing() {
 }
 
 #[test]
+fn a_tls_server_opens_with_tls_true() {
+    let mqtt = create();
+    let mut tls_server = server(true, HOST);
+    tls_server["tls"] = json!(true);
+    let result = step(mqtt, &configure(0, tls_server));
+    let open = &effects_of_type(&result, "open")[0];
+    assert_eq!(open["host"], HOST);
+    assert_eq!(open["tls"], true);
+    destroy(mqtt);
+}
+
+#[test]
 fn a_default_or_disabled_server_opens_nothing() {
     let mqtt = create();
     let result = step(

@@ -7,7 +7,11 @@
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Globalization.NumberFormatting.h>
+#include <winrt/Windows.System.UserProfile.h>
 
+#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -30,6 +34,45 @@ int indexOfLocale(std::string_view locale)
     }
     // Empty before the first snapshot, and any unknown value, shows the system choice.
     return 0;
+}
+
+winrt::Windows::Globalization::NumberFormatting::INumberFormatter2 numberFormatterFor(int localeIndex, bool grouped, double increment)
+{
+    namespace nf = winrt::Windows::Globalization::NumberFormatting;
+    nf::DecimalFormatter formatter;
+    try {
+        if (localeIndex > 0 && localeIndex < kLocaleCount) {
+            const std::string tag = kLocales[localeIndex];
+            // The region is the part after '-', uppercased ("pt-BR" gives "BR"); a tag without one uses the home region.
+            winrt::hstring region;
+            const auto dash = tag.find('-');
+            if (dash != std::string::npos && dash + 1 < tag.size()) {
+                std::string code = tag.substr(dash + 1);
+                for (auto& c : code) {
+                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                }
+                region = utf8(code);
+            } else {
+                region = winrt::Windows::System::UserProfile::GlobalizationPreferences::HomeGeographicRegion();
+            }
+            formatter = nf::DecimalFormatter{ winrt::single_threaded_vector<winrt::hstring>({ utf8(tag) }), region };
+        }
+
+        nf::IncrementNumberRounder rounder;
+        rounder.Increment(increment);
+        rounder.RoundingAlgorithm(nf::RoundingAlgorithm::RoundHalfUp);
+        formatter.FractionDigits(0);
+        formatter.IsGrouped(grouped);
+        formatter.NumberRounder(rounder);
+        return formatter.as<nf::INumberFormatter2>();
+    } catch (const winrt::hresult_error&) {
+        // Keep the default formatter; the NumberBox still accepts and shows the value.
+    }
+    try {
+        return nf::DecimalFormatter{}.as<nf::INumberFormatter2>();
+    } catch (const winrt::hresult_error&) {
+        return nullptr;
+    }
 }
 
 winrt::hstring loc(std::string_view key)

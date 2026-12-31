@@ -7,6 +7,7 @@ use super::codec::{self, Connect, Packet, Parser};
 use super::value::{self, Availability};
 use super::Effect;
 use crate::sensors::settings::{SensorItem, SensorKind, ServerSettings};
+use crate::sensors::SensorValue;
 use std::collections::BTreeSet;
 
 /// From the socket request to its readiness.
@@ -87,19 +88,12 @@ impl Status {
     }
 }
 
-/// A value read from a message.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Reading {
-    Number(f64),
-    Boolean(bool),
-}
-
 /// One sensor's entry in the snapshot. The value is set only when the status is `Ok`.
 #[derive(Debug, PartialEq)]
 pub(super) struct SensorReading {
     pub(super) id: String,
     pub(super) status: Status,
-    pub(super) value: Option<Reading>,
+    pub(super) value: Option<SensorValue>,
     pub(super) live: bool,
     /// Time of the last message on the sensor's own topic in this connection, if any.
     pub(super) received_at_ms: Option<u64>,
@@ -124,7 +118,7 @@ pub(super) struct ItemState {
 enum Last {
     Nothing,
     Invalid,
-    Read(Reading),
+    Read(SensorValue),
 }
 
 impl ItemState {
@@ -305,7 +299,7 @@ impl Session {
                     && states
                         .iter()
                         .zip(items)
-                        .all(|(state, item)| without_name(&state.item) == without_name(item))
+                        .all(|(state, item)| state.item.without_name() == item.without_name())
             }
             Purpose::Browse(_) => true,
         }
@@ -588,7 +582,7 @@ impl Session {
     fn on_publish(&mut self, now: u64, topic: &str, payload: &[u8], retain: bool) {
         let denied = &self.denied;
         match &mut self.purpose {
-            Purpose::Browse(browser) => browser.add(topic, payload, retain),
+            Purpose::Browse(browser) => browser.add(now, topic, payload, retain),
             Purpose::Sensors(states) => {
                 let availability = availability_of(payload);
                 for state in states.iter_mut() {
@@ -654,7 +648,8 @@ impl Session {
     }
 
     fn status_of(&self, state: &ItemState) -> Status {
-        if self.denied.contains(&state.item.topic) {
+        // A refused value topic or availability topic leaves the sensor unable to say anything.
+        if self.refused(&state.item.topic) || self.refused(&state.item.availability_topic) {
             Status::Invalid
         } else if state.offline {
             Status::Offline
@@ -665,6 +660,11 @@ impl Session {
                 Last::Read(_) => Status::Ok,
             }
         }
+    }
+
+    /// True when the server refused the filter for this topic. An empty topic has no filter.
+    fn refused(&self, topic: &str) -> bool {
+        !topic.is_empty() && self.denied.contains(topic)
     }
 }
 
@@ -712,16 +712,16 @@ fn apply_availability(state: &mut ItemState, availability: Availability) {
 }
 
 /// Reads the sensor's value. A message over the message limit is never a reading.
-fn read(item: &SensorItem, payload: &[u8]) -> Option<Reading> {
+fn read(item: &SensorItem, payload: &[u8]) -> Option<SensorValue> {
     if payload.len() > MAX_MESSAGE {
         return None;
     }
     match item.kind {
-        SensorKind::Numeric => value::read_number(payload, &item.field).map(Reading::Number),
+        SensorKind::Numeric => value::read_number(payload, &item.field).map(SensorValue::Number),
         SensorKind::Boolean => {
             let present = item.present.as_deref()?;
             let absent = item.absent.as_deref()?;
-            value::read_boolean(payload, &item.field, present, absent).map(Reading::Boolean)
+            value::read_boolean(payload, &item.field, present, absent).map(SensorValue::Boolean)
         }
     }
 }
@@ -760,13 +760,5 @@ fn retry_delay_ms(code: &str, attempt: u32) -> u64 {
             4 => 20_000,
             _ => 30_000,
         },
-    }
-}
-
-/// A sensor's configuration without its name, which the user may change without a reconnection.
-fn without_name(item: &SensorItem) -> SensorItem {
-    SensorItem {
-        name: String::new(),
-        ..item.clone()
     }
 }

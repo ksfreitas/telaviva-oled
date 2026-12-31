@@ -639,6 +639,9 @@ TEST(strings_sensors_keys_exist_in_both_locales)
         "sensors.add.truncated",
         "sensors.add.listing",
         "sensors.add.refused",
+        "ambient.sensor.edit",
+        "sensorPoint.editTitle",
+        "sensors.password.saveFailed",
     };
     std::string offenders;
     for (const char* locale : {"en-US", "pt-BR"}) {

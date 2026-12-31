@@ -647,6 +647,26 @@ telaviva::AutoUpdateScheduler::ScheduleFn makeUpdateSchedule(
 
 }  // namespace
 
+namespace {
+
+// The sensor point session reaches the controller's brightness and submit paths through this adapter, on the UI thread.
+class ControllerSensorPointMonitor final : public telaviva::ISensorPointMonitor {
+public:
+    explicit ControllerSensorPointMonitor(telaviva::host::ISettingsHost& host) : host_(host) {}
+
+    std::optional<double> brightnessPercent(const std::string& monitorId) override
+    {
+        return host_.monitorBrightnessPercent(monitorId);
+    }
+    void setBrightness(const std::string& monitorId, double percent) override { host_.setMonitorBrightness(monitorId, percent); }
+    void submit(const std::string& json) override { host_.submit(json); }
+
+private:
+    telaviva::host::ISettingsHost& host_;
+};
+
+}  // namespace
+
 // Members are built in declaration order. The explicit teardown in ~AppController
 // depends on it, so keep the order.
 struct AppController::Services {
@@ -759,6 +779,9 @@ struct AppController::Services {
     std::unique_ptr<MonitorsAdapter> calibrationMonitors;
     std::unique_ptr<SettingsAdapter> calibrationSettings;
     std::unique_ptr<AmbientCalibrationController> calibration;
+    // The trial session of the sensor point dialog: the last one begun, open or ended. Shutdown ends it while the monitor
+    // writes and the bridge still run.
+    std::shared_ptr<telaviva::SensorPointSession> sensorPoint;
     // Gate for the follower, as for the screensaver: publish() runs on the snapshot thread, and
     // shutdown() clears laptopAccepting under laptopMutex before it stops the follower.
     std::mutex laptopMutex;
@@ -2085,6 +2108,11 @@ void AppController::shutdown()
     if (s.calibration->isActive()) {
         s.calibration->end(CalibrationEndReason::AppQuit);
     }
+    // The sensor point trial ends in the same window: a level the user did not save is put back while the monitor writes
+    // still run. A session that the dialog already ended does nothing here.
+    if (s.sensorPoint) {
+        s.sensorPoint->end();
+    }
     // Built-in protection restores the Laptop panel and the automatic brightness setting. It runs after the
     // calibration and before the follower stops, since its restore reports holding back to the follower.
     s.builtInProtection->restoreNow();
@@ -2316,6 +2344,18 @@ void AppController::setMonitorBrightness(const std::string& monitorId, double va
     setBrightness(monitorId, value);
 }
 
+std::shared_ptr<telaviva::SensorPointSession> AppController::beginSensorPoint(const std::string& monitorId)
+{
+    Services& s = *services_;
+    // A session still open from an earlier dialog ends first, so its level is put back before this one remembers the monitor.
+    if (s.sensorPoint) {
+        s.sensorPoint->end();
+    }
+    s.sensorPoint = std::make_shared<telaviva::SensorPointSession>(std::make_shared<ControllerSensorPointMonitor>(*this), monitorId);
+    s.sensorPoint->begin();
+    return s.sensorPoint;
+}
+
 // ---- MQTT sensors, for the Sensors page and the Add sensor dialog. The service keeps the password; the pages never get it back. ----
 
 uint64_t AppController::sensorNowMs()
@@ -2323,9 +2363,9 @@ uint64_t AppController::sensorNowMs()
     return services_->sensors->nowMs();
 }
 
-bool AppController::sensorPasswordSaved(const std::string& host, uint16_t port)
+telaviva::SensorPasswordStatus AppController::sensorPasswordStatus(const std::string& host, uint16_t port)
 {
-    return services_->sensors->passwordSaved(host, port);
+    return services_->sensors->passwordStatus(host, port);
 }
 
 bool AppController::saveSensorPassword(const std::string& host, uint16_t port, const std::string& password)
@@ -2333,9 +2373,9 @@ bool AppController::saveSensorPassword(const std::string& host, uint16_t port, c
     return services_->sensors->savePassword(host, port, password);
 }
 
-void AppController::forgetSensorPassword(const std::string& host, uint16_t port)
+void AppController::sensorServerChanged(const telaviva::SensorServerSettings& previous, const telaviva::SensorServerSettings& updated)
 {
-    services_->sensors->forgetPassword(host, port);
+    services_->sensors->serverChanged(previous, updated);
 }
 
 void AppController::startSensorBrowse(const telaviva::SensorServerSettings& server)

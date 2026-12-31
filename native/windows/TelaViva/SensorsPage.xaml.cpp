@@ -182,20 +182,22 @@ namespace winrt::TelaViva::implementation
 
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("sensors.server.title"), true));
 
+        noticeBar_ = xc::InfoBar{};
+        noticeBar_.Severity(xc::InfoBarSeverity::Warning);
+        noticeBar_.IsClosable(true);
+        noticeBar_.IsOpen(false);
+        RowsPanel().Children().Append(noticeBar_);
+
+        // The connection switch is the card. The fields, the test and the removal are attached rows under it.
         enabledSwitch_ = makeSwitch(server.enabled, loc("sensors.server.toggle"));
         enabledSwitch_.Toggled([this](auto const&, auto const&) {
             if (!suppress_ && !rebuilding_) {
                 commitServer();
             }
         });
-        RowsPanel().Children().Append(
-            telaviva::host::MakeSettingRow(L"antenna", loc("sensors.server.toggle"), winrt::hstring{}, enabledSwitch_));
-
-        noticeBar_ = xc::InfoBar{};
-        noticeBar_.Severity(xc::InfoBarSeverity::Warning);
-        noticeBar_.IsClosable(true);
-        noticeBar_.IsOpen(false);
-        RowsPanel().Children().Append(noticeBar_);
+        const xaml::FrameworkElement serverCard =
+            telaviva::host::MakeSettingRow(L"antenna", loc("sensors.server.toggle"), winrt::hstring{}, enabledSwitch_);
+        std::vector<xaml::FrameworkElement> serverRows;
 
         // The text fields commit when they lose focus or when Enter is pressed.
         addressBox_ = xc::TextBox{};
@@ -208,8 +210,7 @@ namespace winrt::TelaViva::implementation
                 commitServer();
             }
         });
-        RowsPanel().Children().Append(
-            telaviva::host::MakeSettingRow(L"", loc("sensors.address"), winrt::hstring{}, addressBox_));
+        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.address"), winrt::hstring{}, addressBox_));
 
         portBox_ = xc::TextBox{};
         portBox_.Width(120);
@@ -221,7 +222,7 @@ namespace winrt::TelaViva::implementation
                 commitServer();
             }
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"", loc("sensors.port"), winrt::hstring{}, portBox_));
+        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.port"), winrt::hstring{}, portBox_));
 
         userBox_ = xc::TextBox{};
         userBox_.Width(260);
@@ -233,7 +234,7 @@ namespace winrt::TelaViva::implementation
                 commitServer();
             }
         });
-        RowsPanel().Children().Append(telaviva::host::MakeSettingRow(L"", loc("sensors.user"), winrt::hstring{}, userBox_));
+        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.user"), winrt::hstring{}, userBox_));
 
         // The stored password is never shown: the box stays empty, and its placeholder says that one is saved.
         passwordBox_ = xc::PasswordBox{};
@@ -245,8 +246,11 @@ namespace winrt::TelaViva::implementation
                 onPasswordCommit();
             }
         });
-        RowsPanel().Children().Append(
-            telaviva::host::MakeSettingRow(L"", loc("sensors.password.label"), winrt::hstring{}, passwordBox_));
+        // Shown under the box while the saved password cannot be read. It stays hidden until the page reads the store.
+        passwordLine_ = telaviva::host::MakeStatusLine(StatusKind::Warning, loc("sensors.password.unreadable"), true);
+        passwordLine_.Visibility(xaml::Visibility::Collapsed);
+        serverRows.push_back(
+            telaviva::host::MakeChildRow(loc("sensors.password.label"), winrt::hstring{}, passwordBox_, passwordLine_));
 
         tlsSwitch_ = makeSwitch(server.tls, loc("sensors.tls.toggle"));
         tlsSwitch_.Toggled([this](auto const&, auto const&) {
@@ -255,34 +259,33 @@ namespace winrt::TelaViva::implementation
                 commitServer();
             }
         });
-        RowsPanel().Children().Append(
-            telaviva::host::MakeSettingRow(L"", loc("sensors.tls.toggle"), winrt::hstring{}, tlsSwitch_));
+        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.tls.toggle"), winrt::hstring{}, tlsSwitch_));
         tlsNoticeBar_ = xc::InfoBar{};
         tlsNoticeBar_.Severity(xc::InfoBarSeverity::Warning);
         tlsNoticeBar_.IsClosable(false);
         tlsNoticeBar_.Message(loc("sensors.tls.notice"));
         tlsNoticeBar_.IsOpen(!server.tls);
-        RowsPanel().Children().Append(tlsNoticeBar_);
 
         testButton_ = xc::Button{};
         testButton_.Content(winrt::box_value(loc("sensors.test.button")));
         testButton_.Click([this](auto const&, auto const&) { startTest(); });
         testLine_ = telaviva::host::MakeStatusLine(StatusKind::Neutral, winrt::hstring{}, true);
         testLine_.Visibility(xaml::Visibility::Collapsed);
-        RowsPanel().Children().Append(
-            telaviva::host::MakeSettingRow(L"", loc("sensors.test.button"), winrt::hstring{}, testButton_, testLine_));
+        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.test.button"), winrt::hstring{}, testButton_, testLine_));
 
+        removeServerButton_ = xc::Button{};
+        removeServerButton_.Content(winrt::box_value(loc("sensors.server.remove")));
+        removeServerButton_.Click([this](auto const&, auto const&) { onRemoveServer(); });
+        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.server.remove"), winrt::hstring{}, removeServerButton_));
+        RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(serverCard, serverRows));
+
+        // The TLS notice and the connection state follow the card.
+        RowsPanel().Children().Append(tlsNoticeBar_);
         stateLine_ = telaviva::host::MakeStatusLine(StatusKind::Neutral, winrt::hstring{}, false);
         RowsPanel().Children().Append(stateLine_);
         errorLine_ = telaviva::host::MakeStatusLine(StatusKind::Warning, winrt::hstring{}, false);
         errorLine_.Visibility(xaml::Visibility::Collapsed);
         RowsPanel().Children().Append(errorLine_);
-
-        removeServerButton_ = xc::Button{};
-        removeServerButton_.Content(winrt::box_value(loc("sensors.server.remove")));
-        removeServerButton_.Click([this](auto const&, auto const&) { onRemoveServer(); });
-        RowsPanel().Children().Append(
-            telaviva::host::MakeSettingRow(L"", loc("sensors.server.remove"), winrt::hstring{}, removeServerButton_));
 
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("sensors.list.title"), false));
         sensorsPanel_ = xc::StackPanel{};
@@ -360,7 +363,8 @@ namespace winrt::TelaViva::implementation
         }
 
         const bool hostValid = !server.host.empty() && telaviva::isValidMqttHost(server.host);
-        addSensorButton_.IsEnabled(server.enabled);
+        // The Add sensor dialog shares the browse session with the connection test, so it waits for the test to end.
+        addSensorButton_.IsEnabled(server.enabled && !testing_);
         testButton_.IsEnabled(server.enabled && hostValid && !testing_);
         updatePasswordPlaceholder(server);
     }
@@ -375,8 +379,16 @@ namespace winrt::TelaViva::implementation
             return;
         }
         passwordKey_ = key;
-        const bool saved = !server.host.empty() && host_->sensorPasswordSaved(server.host, server.port);
-        passwordBox_.PlaceholderText(saved ? loc("sensors.password.saved") : winrt::hstring{});
+        showPasswordStatus(server.host.empty() ? telaviva::SensorPasswordStatus::Absent
+                                               : host_->sensorPasswordStatus(server.host, server.port));
+    }
+
+    void SensorsPage::showPasswordStatus(telaviva::SensorPasswordStatus status)
+    {
+        passwordBox_.PlaceholderText(
+            status == telaviva::SensorPasswordStatus::Present ? loc("sensors.password.saved") : winrt::hstring{});
+        passwordLine_.Visibility(
+            status == telaviva::SensorPasswordStatus::Unreadable ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
     }
 
     void SensorsPage::buildSensorRows(const telaviva::Snapshot& snapshot)
@@ -407,7 +419,8 @@ namespace winrt::TelaViva::implementation
             details.Children().Append(row.receivedText);
 
             xc::Button renameButton;
-            renameButton.Content(winrt::box_value(loc("sensors.rename")));
+            // The button opens the rename dialog, so its label has an ellipsis. The dialog keeps the plain key.
+            renameButton.Content(winrt::box_value(loc("sensors.renameButton")));
             renameButton.Click([this, id = item.id](auto const&, auto const&) { onRename(id); });
             xc::Button removeButton;
             removeButton.Content(winrt::box_value(loc("sensors.remove.button")));
@@ -420,7 +433,7 @@ namespace winrt::TelaViva::implementation
 
             const winrt::hstring kind =
                 loc(item.kind == telaviva::SensorKind::Boolean ? "sensors.kind.boolean" : "sensors.kind.number");
-            sensorsPanel_.Children().Append(telaviva::host::MakeSettingRow(L"", utf8(item.name), kind, buttons, details));
+            sensorsPanel_.Children().Append(telaviva::host::MakeSettingRow(L"chip", utf8(item.name), kind, buttons, details));
             sensorRows_.push_back(row);
         }
     }
@@ -491,8 +504,9 @@ namespace winrt::TelaViva::implementation
             next->tls == old.tls && next->enabled == old.enabled) {
             return true;
         }
-        if (!old.host.empty() && (next->host != old.host || next->port != old.port)) {
-            host_->forgetSensorPassword(old.host, old.port);
+        // The host erases the password of the old address and port when the rule says so (passwordKeysToErase).
+        host_->sensorServerChanged(old, *next);
+        if (next->host != old.host || next->port != old.port) {
             passwordKey_.clear();
             updatePasswordPlaceholder(*next);
         }
@@ -530,7 +544,10 @@ namespace winrt::TelaViva::implementation
         if (host_->saveSensorPassword(host, static_cast<std::uint16_t>(*port), password)) {
             clearNotice();
             passwordKey_ = host + ":" + std::to_string(*port);
-            passwordBox_.PlaceholderText(loc("sensors.password.saved"));
+            showPasswordStatus(telaviva::SensorPasswordStatus::Present);
+        } else {
+            // The store kept the old entry, if there was one, so the placeholder and the warning stay as they were.
+            showNotice("sensors.password.saveFailed");
         }
     }
 
@@ -541,21 +558,22 @@ namespace winrt::TelaViva::implementation
             return;
         }
         telaviva::SensorSettings sensors = host_->latestSnapshot().settings.sensors;
-        if (!sensors.server.host.empty()) {
-            host_->forgetSensorPassword(sensors.server.host, sensors.server.port);
-        }
+        const telaviva::SensorServerSettings previous = sensors.server;
         sensors.server.enabled = false;
         sensors.server.host.clear();
         sensors.server.username.clear();
+        // Clearing the address is a change of address, so the host erases the password of the old one when the rule says so.
+        host_->sensorServerChanged(previous, sensors.server);
         submitSensors(sensors);
 
         stopTest();
+        addSensorButton_.IsEnabled(false);
         setSwitchQuietly(suppress_, enabledSwitch_, false);
         addressBox_.Text(winrt::hstring{});
         userBox_.Text(winrt::hstring{});
         passwordBox_.Password(winrt::hstring{});
-        passwordBox_.PlaceholderText(winrt::hstring{});
         passwordKey_.clear();
+        showPasswordStatus(telaviva::SensorPasswordStatus::Absent);
         clearNotice();
     }
 
@@ -572,6 +590,7 @@ namespace winrt::TelaViva::implementation
         testing_ = true;
         testTicks_ = 0;
         testButton_.IsEnabled(false);
+        addSensorButton_.IsEnabled(false);
         telaviva::host::UpdateStatusLine(testLine_, StatusKind::Neutral, loc("sensors.test.testing"));
         testLine_.Visibility(xaml::Visibility::Visible);
         host_->startSensorBrowse(*server);
@@ -640,6 +659,8 @@ namespace winrt::TelaViva::implementation
         if (testTimer_) {
             testTimer_.Stop();
         }
+        // Every end of a test comes through here, so the Add sensor button is enabled again whatever ended it.
+        addSensorButton_.IsEnabled(host_ != nullptr && host_->latestSnapshot().settings.sensors.server.enabled);
         if (host_) {
             host_->stopSensorBrowse();
         }

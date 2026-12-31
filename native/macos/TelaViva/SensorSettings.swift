@@ -350,16 +350,19 @@ struct SensorBrowseField: Decodable, Equatable {
     var pair: [String]?
 }
 
-/// One topic that the browse session saw, with its fields and the suggested availability topic.
+/// One topic that the browse session saw, with its fields, the suggested availability topic and, when the core sends it,
+/// the monotonic time (the driver's clock, in milliseconds) of the last message on the topic.
 struct SensorBrowseTopic: Decodable, Equatable {
     var topic: String
     var retained: Bool
     var fields: [SensorBrowseField]
     var availabilityTopic: String?
+    var receivedAtMs: Int?
 
     enum CodingKeys: String, CodingKey {
         case topic, retained, fields
         case availabilityTopic = "availability_topic"
+        case receivedAtMs = "received_at_ms"
     }
 }
 
@@ -373,10 +376,10 @@ struct SensorBrowseResult: Decodable, Equatable {
 
 // MARK: - Editing rules
 
-/// What removing or changing a sensor would affect: the monitors that take their brightness from it, and whether
-/// presence uses it.
+/// What removing or changing a sensor would affect: the monitors that use it for brightness, and whether presence uses it.
 struct SensorUsage: Equatable {
-    /// Monitor IDs whose brightness follows this sensor, sorted. Empty while sensor brightness is off.
+    /// Monitor IDs that take their brightness from this sensor or hold curve points for it, sorted. Counted whatever the
+    /// brightness source is, so removing the sensor asks first.
     var monitorIDs: [String]
     /// True when presence uses this sensor, in the sensor or camera-and-sensor modes.
     var presence: Bool
@@ -480,11 +483,13 @@ extension SensorSettings {
         }
     }
 
-    /// The monitors and the presence decision that use a sensor. Monitors count only while sensor brightness is on.
+    /// The monitors and the presence decision that use a sensor. A monitor uses the sensor when it is the monitor's
+    /// brightness source or holds curve points for it, whether or not sensor brightness is on.
     func usage(of sensorID: String) -> SensorUsage {
-        let monitorIDs = brightnessEnabled
-            ? monitors.filter { $0.value.sensorID == sensorID }.keys.sorted()
-            : []
+        let monitorIDs = monitors
+            .filter { $0.value.sensorID == sensorID || !($0.value.curves[sensorID] ?? []).isEmpty }
+            .keys
+            .sorted()
         let presence = presenceSource != .camera && presenceSensorID == sensorID
         return SensorUsage(monitorIDs: monitorIDs, presence: presence)
     }
@@ -612,11 +617,68 @@ extension SensorSettings {
         return text == "-0" ? "0" : text
     }
 
-    /// A number typed in a field, with a decimal point or a decimal comma. Nil for text that is not a finite number.
-    static func parseNumber(_ text: String) -> Double? {
-        let normalized = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+    /// The grouping separator of a language: pt-BR writes a thousand as "1.000", en-US as "1,000". `language` is the
+    /// resolved app language, "pt-BR" or "en-US" (see `AppText.resolvedLanguage`).
+    static func groupingSeparator(language: String) -> Character {
+        language == "pt-BR" ? "." : ","
+    }
+
+    /// The decimal separator of a language, which the edit fields show: a decimal comma in pt-BR, a point in en-US.
+    static func decimalSeparator(language: String) -> Character {
+        language == "pt-BR" ? "," : "."
+    }
+
+    /// A number as an edit field shows it: the numberText digits with the language's decimal separator, so the text
+    /// parses back with `parseNumber` in the same language.
+    static func editText(_ value: Double, language: String) -> String {
+        let separator = decimalSeparator(language: language)
+        return String(numberText(value).map { $0 == "." ? separator : $0 })
+    }
+
+    /// A number typed in a field. A decimal point or a decimal comma both count, in either language, so "0.125" and
+    /// "142,5" are read the same way. Text that looks like a whole number grouped with the language's grouping separator
+    /// ("1,000" in en-US, "1.000" in pt-BR) is refused, because it is more likely a thousand than a fraction. Nil for
+    /// text that is not a finite number.
+    static func parseNumber(_ text: String, language: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !looksGrouped(trimmed, separator: groupingSeparator(language: language)) else { return nil }
+        let normalized = trimmed.replacingOccurrences(of: ",", with: ".")
         guard let value = Double(normalized), value.isFinite else { return nil }
         return value
+    }
+
+    /// Whether the text has the shape ^-?[1-9]\d{0,2}(S\d{3})+$ for the separator S: a first group of one to three
+    /// digits that does not start with zero, then groups of exactly three digits.
+    static func looksGrouped(_ text: String, separator: Character) -> Bool {
+        let unsigned = text.hasPrefix("-") ? String(text.dropFirst()) : text
+        let groups = unsigned.split(separator: separator, omittingEmptySubsequences: false)
+        guard groups.count >= 2, let first = groups.first, (1...3).contains(first.count), first.first != "0" else {
+            return false
+        }
+        let allDigits = groups.allSatisfy { group in group.allSatisfy { $0.isASCII && $0.isNumber } }
+        return allDigits && groups.dropFirst().allSatisfy { $0.count == 3 }
+    }
+
+    /// Replaces the point whose stored value is exactly `oldValue`: the point is found by that value, not by the text it
+    /// shows. The new value takes the brightness as adding does, so a value already on the curve takes it too. Returns
+    /// false, and changes nothing, when there is no point at `oldValue` or the new point is refused.
+    @discardableResult
+    mutating func replaceCurvePoint(monitorID: String, sensorID: String, oldValue: Double, value: Double,
+                                    brightness: Int) -> Bool {
+        var copy = self
+        guard copy.removeCurvePoint(monitorID: monitorID, sensorID: sensorID, value: oldValue),
+              copy.addCurvePoint(monitorID: monitorID, sensorID: sensorID, value: value, brightness: brightness) else {
+            return false
+        }
+        self = copy
+        return true
+    }
+
+    /// Whether replaceCurvePoint would accept the same change. Changes nothing.
+    func canReplaceCurvePoint(monitorID: String, sensorID: String, oldValue: Double, value: Double, brightness: Int) -> Bool {
+        var copy = self
+        return copy.replaceCurvePoint(monitorID: monitorID, sensorID: sensorID, oldValue: oldValue, value: value,
+                                      brightness: brightness)
     }
 }
 

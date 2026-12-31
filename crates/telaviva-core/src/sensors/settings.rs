@@ -203,6 +203,14 @@ impl ServerSettings {
 }
 
 impl SensorItem {
+    /// A copy with an empty name. Two items that differ only in their names compare equal.
+    pub(crate) fn without_name(&self) -> SensorItem {
+        SensorItem {
+            name: String::new(),
+            ..self.clone()
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         if !valid_item_id(&self.id) {
             return Err("invalid sensor ID".into());

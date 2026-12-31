@@ -14,7 +14,7 @@ Implementation is in progress. The repository contains a Cargo workspace, shared
 - `docs/styleguide.md`: visual language (tokens, controls, popup and Settings anatomy, platform mapping); update it with every UI change on both platforms.
 - `adr/`: permanent architecture decision records.
 - `specs/archived/`: the archived record of each completed feature (specification, design, plan and validation reports). Use `ARCHITECTURE.md`, `api.md` and `adr/` for the current design; the initial application's records are in `specs/archived/external-monitor-control-and-oled-presence-protection/`.
-- `crates/telaviva-core/`: shared policy, settings and native-shell C ABI; the camera lifecycle and controls handles (`src/controls/`: manual-control queue, key policy and DDC dispatch driven by the shells through `tv_controls_*`).
+- `crates/telaviva-core/`: shared policy, settings and native-shell C ABI; the camera lifecycle and controls handles (`src/controls/`: manual-control queue, key policy and DDC dispatch driven by the shells through `tv_controls_*`); the MQTT sensor client (`src/mqtt/`: no I/O, driven by the shells through `tv_mqtt_*`) and the sensor settings, brightness follow and presence rules (`src/sensors/`).
 - `crates/telaviva-inference/`: image quality assessment and local RetinaFace/ONNX detection (YuNet remains only as the benchmark baseline).
 - `native/macos/`: native SwiftUI/AppKit shell and macOS device adapters.
 - `native/windows/`: native WinUI 3 / C++/WinRT shell (`TelaViva/`), the UI-free `Platform/` static library, and `Tests/`.
@@ -44,6 +44,7 @@ The application version has one source of truth and several validated copies. In
 - `crates/telaviva-inference/Cargo.toml` `version`: validated; must equal the core version.
 - `native/macos/TelaViva/Info.plist` `CFBundleShortVersionString` and `CFBundleVersion`: validated; must equal the core version. The macOS About page displays `CFBundleShortVersionString`.
 - `native/windows/TelaViva/app.manifest` `assemblyIdentity` `version`: validated, written in the four-part form `X.Y.Z.0`.
+- `native/windows/TelaViva/TelaViva.rc` version resource: validated. `FILEVERSION` and `PRODUCTVERSION` are the four-part form `X,Y,Z,0`; the `FileVersion` string is `X.Y.Z.0` and the `ProductVersion` string is `X.Y.Z`.
 - `Cargo.lock`: not edited by hand. Cargo updates it after the bump; commit it with the change.
 - `CHANGELOG.md`: rename the `Unreleased` heading to the new version heading and open a new empty `Unreleased` section.
 

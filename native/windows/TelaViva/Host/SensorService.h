@@ -34,12 +34,13 @@ public:
     // no thread and no timer.
     void publish(const SensorSettings& sensors, std::optional<uint64_t> nextTickInMs);
 
-    // UI thread. The stored password for one server, from the credential store or its in-memory copy.
-    bool passwordSaved(const std::string& host, uint16_t port);
+    // UI thread. Whether the store holds a password for one server, or cannot read the entry it holds.
+    telaviva::SensorPasswordStatus passwordStatus(const std::string& host, uint16_t port);
     // Stores the password for one server and applies it to the session. False when the store refuses it or it is empty.
     bool savePassword(const std::string& host, uint16_t port, const std::string& password);
-    // Deletes the stored password for one server and applies the change to the session.
-    void forgetPassword(const std::string& host, uint16_t port);
+    // UI thread. Erases the stored passwords that the change from previous to updated leaves unused (passwordKeysToErase),
+    // and applies the change to the session. Nothing happens when no password is erased.
+    void serverChanged(const telaviva::SensorServerSettings& previous, const telaviva::SensorServerSettings& updated);
 
     // UI thread. Opens the browse session, which is also the connection test, with the stored password.
     void browseStart(const SensorServerSettings& server);
@@ -63,11 +64,11 @@ private:
     // Applies last_ and lastTick_ to the session. Caller holds mutex_.
     void configureLocked();
     // The stored password for one server, cached in memory. Caller holds mutex_.
-    std::optional<std::string> passwordLocked(const std::string& host, uint16_t port);
+    telaviva::SensorPasswordRead passwordLocked(const std::string& host, uint16_t port);
 
     struct CachedPassword {
         std::string key;  // "host:port"
-        std::optional<std::string> password;
+        telaviva::SensorPasswordRead read;
     };
 
     telaviva::UnbiasedInterruptClock clock_;

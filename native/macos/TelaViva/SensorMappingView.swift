@@ -2,66 +2,8 @@ import Combine
 import Foundation
 import SwiftUI
 
-/// The sensor point session. While a point is set at the current light, the point sheet's slider sets the monitor's
-/// brightness and the core is told that the sensor calibration is on. Ending the session restores the brightness the
-/// monitor had before it started (when asked), then turns the core's calibration off. Ending it again does nothing.
-/// Main queue only.
-final class SensorPointController: ObservableObject {
-    private struct Session {
-        let monitor: CoreMonitor
-        /// The brightness before the session, restored when it ends with `restoreBrightness`.
-        let remembered: Int
-        /// The brightness last applied through the slider, so an unchanged level is not sent again.
-        var applied: Int
-    }
-
-    private let core: CoreBridge
-    private let controls: ManualMonitorControls
-    private var session: Session?
-
-    init(core: CoreBridge, controls: ManualMonitorControls) {
-        self.core = core
-        self.controls = controls
-    }
-
-    /// Starts a session for one monitor. Returns the brightness the slider starts from, or nil when the session cannot
-    /// start: another session is open, or the core refused the command.
-    func begin(monitor: CoreMonitor) -> Int? {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard session == nil else { return nil }
-        // A monitor whose brightness is unknown starts from 50, as the Windows page does.
-        let current = controls.displayValue(monitor: monitor, feature: .brightness) ?? monitor.brightness?.value ?? 50
-        let remembered = min(100, max(0, Int(current.rounded())))
-        guard core.submitSensorCalibration(monitorID: monitor.id, active: true) else { return nil }
-        let start = min(100, max(1, remembered))
-        session = Session(monitor: monitor, remembered: remembered, applied: start)
-        return start
-    }
-
-    /// Shows a brightness on the monitor through the popup slider's path. Only while a session is open, and only when the
-    /// level changes.
-    func setBrightness(_ level: Int) {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard var open = session, level != open.applied else { return }
-        open.applied = level
-        session = open
-        controls.setValue(Double(level), monitor: open.monitor, feature: .brightness)
-    }
-
-    /// Ends the session. With `restoreBrightness`, the monitor first gets back the brightness it had before the session;
-    /// then the core's sensor calibration is turned off. Does nothing when no session is open.
-    func end(restoreBrightness: Bool) {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard let open = session else { return }
-        session = nil
-        if restoreBrightness {
-            controls.setValue(Double(open.remembered), monitor: open.monitor, feature: .brightness)
-        }
-        core.submitSensorCalibration(monitorID: open.monitor.id, active: false)
-    }
-}
-
 /// The point sheet to show: one monitor, one numeric sensor, and whether the point is taken at the current light or typed.
+/// `editing` is the saved point a typed sheet changes; nil for a new point.
 struct SensorPointTarget: Identifiable, Equatable {
     enum Mode: Equatable {
         case currentLight
@@ -71,8 +13,12 @@ struct SensorPointTarget: Identifiable, Equatable {
     let monitorID: String
     let sensorID: String
     let mode: Mode
+    var editing: SensorCurvePoint? = nil
 
-    var id: String { "\(monitorID)|\(sensorID)|\(mode)" }
+    var id: String {
+        let edited = editing.map { "\($0.value)|\($0.brightness)" } ?? "new"
+        return "\(monitorID)|\(sensorID)|\(mode)|\(edited)"
+    }
 }
 
 /// A localized text with its "{0}", "{1}" and so on placeholders replaced in order.
@@ -167,10 +113,15 @@ struct SensorMappingView: View {
     private func pointRow(_ point: SensorCurvePoint, monitor: CoreMonitor, sensorID: String) -> some View {
         let text = filledText("ambient.sensor.point", locale: locale, SensorSettings.numberText(point.value), String(point.brightness))
         let removeTitle = AppText.string("calibration.remove", locale: locale)
+        let editTitle = AppText.string("ambient.sensor.edit", locale: locale)
         return HStack {
             Text(text)
                 .monospacedDigit()
             Spacer()
+            Button(editTitle) {
+                pointTarget = SensorPointTarget(monitorID: monitor.id, sensorID: sensorID, mode: .typed, editing: point)
+            }
+            .accessibilityLabel("\(editTitle) \(text)")
             Button(removeTitle) {
                 guard var sensors = core.snapshot.settings?.sensors else { return }
                 sensors.removeCurvePoint(monitorID: monitor.id, sensorID: sensorID, value: point.value)
@@ -227,6 +178,11 @@ struct SensorPointSheet: View {
     @State var brightnessText = "50"
 
     private var isCurrent: Bool { target.mode == .currentLight }
+    /// The title key: a point at the current light, a new typed point, or a saved point being edited.
+    private var titleKey: String {
+        if isCurrent { return "sensorPoint.currentTitle" }
+        return target.editing == nil ? "sensorPoint.typeTitle" : "sensorPoint.editTitle"
+    }
     private var monitor: CoreMonitor? { core.snapshot.monitors?.first(where: { $0.id == target.monitorID }) }
     private var curve: [SensorCurvePoint] {
         core.snapshot.settings?.sensors?.curve(monitorID: target.monitorID, sensorID: target.sensorID) ?? []
@@ -234,7 +190,9 @@ struct SensorPointSheet: View {
     private var liveValue: Double? { core.snapshot.sensors?.numericValue(of: target.sensorID) }
 
     /// The value the point takes: the live reading at the current light, or the typed number.
-    private var pointValue: Double? { isCurrent ? liveValue : SensorSettings.parseNumber(valueText) }
+    private var pointValue: Double? {
+        isCurrent ? liveValue : SensorSettings.parseNumber(valueText, language: AppText.resolvedLanguage(locale))
+    }
 
     /// The brightness the point takes: the slider, or the typed whole number from 1 to 100.
     private var pointBrightness: Int? {
@@ -254,12 +212,16 @@ struct SensorPointSheet: View {
               let sensors = core.snapshot.settings?.sensors else {
             return false
         }
+        if let editing = target.editing {
+            return sensors.canReplaceCurvePoint(monitorID: target.monitorID, sensorID: target.sensorID,
+                                                oldValue: editing.value, value: value, brightness: level)
+        }
         return sensors.canAddCurvePoint(monitorID: target.monitorID, sensorID: target.sensorID, value: value, brightness: level)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(AppText.string(isCurrent ? "sensorPoint.currentTitle" : "sensorPoint.typeTitle", locale: locale))
+            Text(AppText.string(titleKey, locale: locale))
                 .font(.headline)
             Text(AppText.string(isCurrent ? "sensorPoint.currentHelp" : "sensorPoint.typeHelp", locale: locale))
                 .font(.caption).foregroundStyle(.secondary)
@@ -268,7 +230,7 @@ struct SensorPointSheet: View {
             } else {
                 typedFields
             }
-            if curve.count >= SensorSettings.maxPointsPerCurve {
+            if target.editing == nil, curve.count >= SensorSettings.maxPointsPerCurve {
                 Text(AppText.string("sensorPoint.full", locale: locale))
                     .foregroundStyle(.secondary)
             }
@@ -323,6 +285,11 @@ struct SensorPointSheet: View {
 
     /// Starts the calibration session for a point at the current light. When it cannot start, the sheet closes.
     private func begin() {
+        if let editing = target.editing {
+            // A saved point is edited as typed text, in the app language's decimal separator so parseNumber reads it back.
+            valueText = SensorSettings.editText(editing.value, language: AppText.resolvedLanguage(locale))
+            brightnessText = String(editing.brightness)
+        }
         guard isCurrent else { return }
         guard let controller = sensorPoint, let current = monitor, let start = controller.begin(monitor: current) else {
             close()
@@ -337,8 +304,15 @@ struct SensorPointSheet: View {
         guard let value = pointValue, let level = pointBrightness, var sensors = core.snapshot.settings?.sensors else {
             return
         }
-        guard sensors.addCurvePoint(monitorID: target.monitorID, sensorID: target.sensorID, value: value, brightness: level),
-              core.updateSensors(sensors) else {
+        let changed: Bool
+        if let editing = target.editing {
+            changed = sensors.replaceCurvePoint(monitorID: target.monitorID, sensorID: target.sensorID,
+                                                oldValue: editing.value, value: value, brightness: level)
+        } else {
+            changed = sensors.addCurvePoint(monitorID: target.monitorID, sensorID: target.sensorID, value: value,
+                                            brightness: level)
+        }
+        guard changed, core.updateSensors(sensors) else {
             return
         }
         if isCurrent {

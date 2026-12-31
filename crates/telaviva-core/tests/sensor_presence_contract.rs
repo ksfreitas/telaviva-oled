@@ -503,6 +503,8 @@ fn every_cell_of_the_combined_table_decides_as_the_contract_says() {
                 }
                 _ => {}
             }
+            // The state after the camera part and before the sensor part: a "keep" cell keeps it.
+            let before = presence_state(&core.snapshot_value().unwrap()).to_owned();
             // The sensor part last.
             match sensor {
                 "present" => {
@@ -518,7 +520,6 @@ fn every_cell_of_the_combined_table_decides_as_the_contract_says() {
                 _ => {}
             }
             let snapshot = core.snapshot_value().unwrap();
-            let before = presence_state(&snapshot).to_owned();
             let want = match table[row][column] {
                 "keep" => match before.as_str() {
                     "present" | "absent" => before.clone(),
@@ -810,4 +811,165 @@ fn a_sensor_stuck_on_absent_with_dims_does_not_grow_the_queue_on_ticks() {
         let snapshot = tick(&mut core, at_ms);
         assert_eq!(snapshot["pending_actions"], before, "at {at_ms}");
     }
+}
+
+#[test]
+fn an_unlock_does_not_dim_or_lock_again_for_an_absence_seen_before_the_lock() {
+    let mut core = new_core();
+    discover(&mut core, "m1", 50.0);
+    on_ac(&mut core);
+    update(
+        &mut core,
+        json!({"lock_on_absence": true, "lock_delay_s": 5.0}),
+    );
+    configure(&mut core, "camera_and_sensor", 0);
+    set_session(&mut core, true);
+    // The sensor and the camera both confirm an absence.
+    present(&mut core, 1000);
+    absent(&mut core, 2000);
+    camera_sample(&mut core, "present", 1_000);
+    for offset in [1_250, 1_500, 1_750, 2_000] {
+        camera_sample(&mut core, "absent", offset);
+    }
+    acknowledge(&mut core);
+    // The absence came from the camera, so the lock waits for a sensor tick before it arms.
+    let snapshot = core.snapshot_value().unwrap();
+    assert!(dimmed(&snapshot, "m1"));
+    assert_eq!(lock_stage(&snapshot), "idle");
+    let snapshot = tick(&mut core, 3_000);
+    assert_eq!(lock_stage(&snapshot), "armed");
+    acknowledge(&mut core);
+    let snapshot = tick(&mut core, 8_000);
+    assert!(lock_requested(&snapshot));
+    lock_result(&mut core, 1, true);
+
+    set_session(&mut core, false);
+    let snapshot = set_session(&mut core, true);
+    assert_eq!(lock_stage(&snapshot), "idle");
+    assert!(!dimmed(&snapshot, "m1"));
+
+    // Sixty seconds later the sensor ticks: the absence from before the lock never counts again.
+    let snapshot = tick(&mut core, 68_000);
+    assert_eq!(lock_stage(&snapshot), "idle");
+    assert!(!lock_requested(&snapshot));
+    assert!(!dimmed(&snapshot, "m1"));
+    assert_ne!(presence_state(&snapshot), "absent");
+}
+
+#[test]
+fn the_end_of_a_screensaver_lock_does_not_dim_or_lock_again_for_an_absence_seen_before_it() {
+    let mut core = new_core();
+    discover(&mut core, "m1", 50.0);
+    on_ac(&mut core);
+    update(
+        &mut core,
+        json!({"lock_on_absence": true, "lock_delay_s": 5.0, "absence_action": "screensaver"}),
+    );
+    configure(&mut core, "camera_and_sensor", 0);
+    set_session(&mut core, true);
+    present(&mut core, 1000);
+    absent(&mut core, 2000);
+    camera_sample(&mut core, "present", 1_000);
+    for offset in [1_250, 1_500, 1_750, 2_000] {
+        camera_sample(&mut core, "absent", offset);
+    }
+    acknowledge(&mut core);
+    let snapshot = tick(&mut core, 3_000);
+    assert_eq!(lock_stage(&snapshot), "armed");
+    acknowledge(&mut core);
+    let snapshot = tick(&mut core, 8_000);
+    assert!(lock_requested(&snapshot));
+    assert_eq!(snapshot["lock"]["action"], "screensaver");
+    lock_result(&mut core, 1, true);
+
+    send(
+        &mut core,
+        &json!({"type": "screensaver", "state": "active"}),
+    );
+    let snapshot = send(
+        &mut core,
+        &json!({"type": "screensaver", "state": "inactive"}),
+    );
+    assert_eq!(lock_stage(&snapshot), "idle");
+    assert!(!dimmed(&snapshot, "m1"));
+
+    let snapshot = tick(&mut core, 68_000);
+    assert_eq!(lock_stage(&snapshot), "idle");
+    assert!(!lock_requested(&snapshot));
+    assert!(!dimmed(&snapshot, "m1"));
+    assert_ne!(presence_state(&snapshot), "absent");
+}
+
+#[test]
+fn a_camera_absence_long_after_the_last_sensor_command_waits_the_full_lock_delay() {
+    let mut core = new_core();
+    discover(&mut core, "m1", 50.0);
+    on_ac(&mut core);
+    update(
+        &mut core,
+        json!({"lock_on_absence": true, "lock_delay_s": 5.0}),
+    );
+    configure(&mut core, "camera_and_sensor", 0);
+    set_session(&mut core, true);
+    // The last sensor command is at 1 s. The camera alone confirms the absence afterwards.
+    lost(&mut core, 1_000);
+    camera_sample(&mut core, "present", 1_000);
+    for offset in [1_250, 1_500, 1_750, 2_000] {
+        camera_sample(&mut core, "absent", offset);
+    }
+    let snapshot = core.snapshot_value().unwrap();
+    assert!(dimmed(&snapshot, "m1"));
+    assert_eq!(lock_stage(&snapshot), "idle");
+    assert_eq!(snapshot["sensors"]["next_tick_in_ms"], 1);
+    acknowledge(&mut core);
+
+    let snapshot = tick(&mut core, 60_000);
+    assert_eq!(lock_stage(&snapshot), "armed");
+    assert!(!lock_requested(&snapshot));
+    acknowledge(&mut core);
+    let snapshot = tick(&mut core, 64_999);
+    assert_eq!(lock_stage(&snapshot), "armed");
+    assert!(!lock_requested(&snapshot));
+    let snapshot = tick(&mut core, 65_000);
+    assert!(lock_requested(&snapshot));
+    assert_eq!(snapshot["lock"]["token"], 1);
+}
+
+#[test]
+fn a_sensor_source_without_a_chosen_sensor_releases_its_dims() {
+    let desk = json!({"id": DESK, "name": "Desk", "kind": "boolean", "topic": "zigbee/desk",
+                      "field": "/occupancy", "availability_topic": "", "present": "true",
+                      "absent": "false"});
+
+    // The sensor is still listed, and the choice of it is set to none.
+    let mut core = new_core();
+    discover(&mut core, "m1", 50.0);
+    on_ac(&mut core);
+    configure(&mut core, "sensor", 0);
+    present(&mut core, 1000);
+    absent(&mut core, 2000);
+    acknowledge(&mut core);
+    assert!(dimmed(&core.snapshot_value().unwrap(), "m1"));
+    let snapshot = update(
+        &mut core,
+        json!({"sensors": {"items": [desk], "presence_source": "sensor",
+                           "presence_sensor_id": null, "absence_wait_s": 0}}),
+    );
+    assert!(!dimmed(&snapshot, "m1"));
+
+    // The sensor is removed from the list, and its choice goes with it.
+    let mut core = new_core();
+    discover(&mut core, "m1", 50.0);
+    on_ac(&mut core);
+    configure(&mut core, "sensor", 0);
+    present(&mut core, 1000);
+    absent(&mut core, 2000);
+    acknowledge(&mut core);
+    assert!(dimmed(&core.snapshot_value().unwrap(), "m1"));
+    let snapshot = update(
+        &mut core,
+        json!({"sensors": {"items": [], "presence_source": "sensor",
+                           "presence_sensor_id": null, "absence_wait_s": 0}}),
+    );
+    assert!(!dimmed(&snapshot, "m1"));
 }

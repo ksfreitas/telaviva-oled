@@ -148,6 +148,8 @@ impl Follower {
         }
         self.held = true;
         self.held_at = self.filtered;
+        // A hold ends any move in progress: the monitor keeps its value until a release.
+        self.moving = false;
     }
 
     pub(crate) fn held(&self) -> bool {
@@ -177,8 +179,10 @@ impl Follower {
     }
 
     /// Milliseconds until the next tick is due, or `None` when no tick is needed. A lost value
-    /// needs a tick at its fallback. A moving or far-off follower needs one a second, except in
-    /// fallback or while calibrating, where a tick would change nothing.
+    /// needs a tick at its fallback. A moving or far-off follower needs one a second. A held one
+    /// needs it only while a release can still happen, that is while the input is at least
+    /// RELEASE_GAP away from the value held at. Nothing is needed in fallback or while calibrating,
+    /// where a tick would change nothing.
     pub(crate) fn next_tick_in(&self, now: u64) -> Option<u64> {
         let mut next: Option<u64> = None;
         if let (Some(since), false) = (self.lost_since, self.fallback) {
@@ -187,11 +191,19 @@ impl Follower {
                 .max(1);
             next = Some(remaining);
         }
-        let far = match (self.input, self.applied) {
-            (Some(input), Some(applied)) => (input - applied).abs() >= START_GAP,
-            _ => false,
+        let needs_tick = if self.held {
+            match (self.input, self.held_at) {
+                (Some(input), Some(held_at)) => (input - held_at).abs() >= RELEASE_GAP,
+                _ => false,
+            }
+        } else {
+            let far = match (self.input, self.applied) {
+                (Some(input), Some(applied)) => (input - applied).abs() >= START_GAP,
+                _ => false,
+            };
+            self.moving || far
         };
-        if !self.fallback && !self.calibrating && (self.moving || far) {
+        if !self.fallback && !self.calibrating && needs_tick {
             next = Some(next.map_or(TICK_MS, |n| n.min(TICK_MS)));
         }
         next
@@ -552,6 +564,49 @@ mod tests {
         f.step(32_000, None, false, false);
         assert_eq!(f.state(), FollowState::Fallback);
         assert_eq!(f.next_tick_in(32_000), None);
+    }
+
+    #[test]
+    fn a_hold_with_the_input_six_points_away_and_settled_needs_no_tick() {
+        let mut f = Follower::new("s-1", &identity());
+        f.step(1000, Some(40.0), false, false);
+        f.hold(2000);
+        f.step(3000, Some(46.0), false, false);
+        f.step(20_000, Some(46.0), false, false);
+        assert_eq!(f.state(), FollowState::Held);
+        assert_eq!(f.next_tick_in(20_000), None);
+    }
+
+    #[test]
+    fn a_hold_taken_during_a_move_needs_no_tick_while_the_input_is_within_the_release_gap() {
+        let mut f = Follower::new("s-1", &identity());
+        f.step(1000, Some(40.0), false, false);
+        f.step(2000, Some(50.0), false, false);
+        f.step(3000, Some(50.0), false, false);
+        assert_eq!(f.next_tick_in(3000), Some(TICK_MS));
+        f.hold(3000);
+        assert_eq!(f.state(), FollowState::Held);
+        assert_eq!(f.next_tick_in(3000), None);
+        f.step(4000, Some(50.0), false, false);
+        assert_eq!(f.state(), FollowState::Held);
+        assert_eq!(f.next_tick_in(4000), None);
+    }
+
+    #[test]
+    fn a_hold_with_the_input_ten_points_away_releases_and_ticks_until_then() {
+        let mut f = Follower::new("s-1", &identity());
+        f.step(1000, Some(40.0), false, false);
+        f.hold(2000);
+        f.step(3000, Some(52.0), false, false);
+        assert_eq!(f.next_tick_in(3000), Some(TICK_MS));
+        for second in 4..=6u64 {
+            f.step(second * 1000, Some(52.0), false, false);
+            assert_eq!(f.state(), FollowState::Held, "at {second} s");
+            assert_eq!(f.next_tick_in(second * 1000), Some(TICK_MS));
+        }
+        f.step(7000, Some(52.0), false, false);
+        assert_eq!(f.state(), FollowState::Following);
+        assert_eq!(f.next_tick_in(7000), Some(TICK_MS));
     }
 
     #[test]

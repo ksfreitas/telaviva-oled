@@ -86,10 +86,10 @@ void SensorService::publish(const SensorSettings& sensors, std::optional<uint64_
     configureLocked();
 }
 
-bool SensorService::passwordSaved(const std::string& host, uint16_t port)
+telaviva::SensorPasswordStatus SensorService::passwordStatus(const std::string& host, uint16_t port)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return passwordLocked(host, port).has_value();
+    return passwordLocked(host, port).status;
 }
 
 bool SensorService::savePassword(const std::string& host, uint16_t port, const std::string& password)
@@ -98,20 +98,27 @@ bool SensorService::savePassword(const std::string& host, uint16_t port, const s
     if (!accepting_ || password.empty() || !passwords_.save(host, port, password)) {
         return false;
     }
-    cache_ = CachedPassword{passwordKey(host, port), password};
+    cache_ = CachedPassword{ passwordKey(host, port),
+                             telaviva::SensorPasswordRead{ telaviva::SensorPasswordStatus::Present, password } };
     configureLocked();
     return true;
 }
 
-void SensorService::forgetPassword(const std::string& host, uint16_t port)
+void SensorService::serverChanged(const telaviva::SensorServerSettings& previous, const telaviva::SensorServerSettings& updated)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!accepting_) {
         return;
     }
-    passwords_.erase(host, port);
-    if (cache_ && cache_->key == passwordKey(host, port)) {
-        cache_.reset();
+    const std::vector<telaviva::SensorPasswordKey> keys = telaviva::passwordKeysToErase(previous, updated);
+    if (keys.empty()) {
+        return;
+    }
+    for (const telaviva::SensorPasswordKey& key : keys) {
+        passwords_.erase(key.host, key.port);
+        if (cache_ && cache_->key == passwordKey(key.host, key.port)) {
+            cache_.reset();
+        }
     }
     configureLocked();
 }
@@ -123,7 +130,7 @@ void SensorService::browseStart(const SensorServerSettings& server)
         return;
     }
     // The user asked for the connection test, so the session is created here if the snapshot has not yet.
-    const std::string password = passwordLocked(server.host, server.port).value_or(std::string());
+    const std::string password = passwordLocked(server.host, server.port).password;
     ensureSessionLocked().driver().browseStart(server, password);
 }
 
@@ -194,20 +201,19 @@ void SensorService::configureLocked()
     }
     const SensorServerSettings& server = last_->server;
     // A disabled server gets no password: the driver is configured only to disconnect.
-    const std::string password =
-        server.enabled ? passwordLocked(server.host, server.port).value_or(std::string()) : std::string();
+    const std::string password = server.enabled ? passwordLocked(server.host, server.port).password : std::string();
     MqttDriver& driver = session_->driver();
     driver.configure(server, password, last_->items);
     driver.setSensorTick(lastTick_ ? std::optional<int64_t>(static_cast<int64_t>(*lastTick_)) : std::nullopt);
 }
 
-std::optional<std::string> SensorService::passwordLocked(const std::string& host, uint16_t port)
+telaviva::SensorPasswordRead SensorService::passwordLocked(const std::string& host, uint16_t port)
 {
     const std::string key = passwordKey(host, port);
     if (!cache_ || cache_->key != key) {
-        cache_ = CachedPassword{key, passwords_.load(host, port)};
+        cache_ = CachedPassword{ key, passwords_.load(host, port) };
     }
-    return cache_->password;
+    return cache_->read;
 }
 
 }  // namespace telaviva::host

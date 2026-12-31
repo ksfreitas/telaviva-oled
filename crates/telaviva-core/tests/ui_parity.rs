@@ -286,9 +286,6 @@ const MACOS_ONLY: &[&str] = &[
     // Local network permission: macOS asks before the app reaches a server on the local network, and
     // names that refusal. Windows has no such prompt, so it shows the unreachable sentence for the same failure.
     "sensors.error.localNetworkDenied",
-    // Keychain read failure: macOS shows that a saved password cannot be read and asks for it again. The Windows
-    // page has no such state.
-    "sensors.password.unreadable",
     // Unused on macOS (strings_keys.cpp already lists it as dropped); delete it with the next
     // dictionary cleanup, then remove it from this list.
     "presenceUnavailable",

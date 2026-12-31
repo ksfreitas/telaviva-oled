@@ -7,6 +7,7 @@
 #include "Platform/SettingsModel.h"
 
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Windows.Globalization.NumberFormatting.h>
 
 #include <functional>
 #include <string>
@@ -20,6 +21,11 @@ inline constexpr int kLocaleCount = 3;
 
 // Index of a stored locale in kLocales. Empty before the first snapshot, and any unknown value, gives the system choice (0).
 int indexOfLocale(std::string_view locale);
+
+// A decimal formatter for a NumberBox in the app language. localeIndex is an index of kLocales, where 0 is the system choice.
+// Values are rounded to the increment and shown with no more digits than that needs; grouped adds the thousands separators.
+// A formatting failure never throws: the caller gets a plain formatter, or none when even that cannot be built.
+winrt::Windows::Globalization::NumberFormatting::INumberFormatter2 numberFormatterFor(int localeIndex, bool grouped, double increment);
 
 // The string for a Str() key, as an hstring.
 winrt::hstring loc(std::string_view key);

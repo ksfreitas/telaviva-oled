@@ -841,6 +841,7 @@ MqttBrowseTopic parseBrowseTopic(const Object& object)
     topic.topic = stringOr(object, "topic", "");
     topic.retained = boolOr(object, "retained", false);
     topic.availabilityTopic = stringOr(object, "availability_topic", "");
+    topic.receivedAtMs = optionalUnsigned(object, "received_at_ms");
     if (const auto fields = arrayField(object, "fields")) {
         for (uint32_t i = 0; i < fields->Size(); ++i) {
             if (const auto field = asObject(fields->GetAt(i))) {

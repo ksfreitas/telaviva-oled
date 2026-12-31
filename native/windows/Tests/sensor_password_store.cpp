@@ -1,12 +1,16 @@
+#include <windows.h>
+#include <wincred.h>
+
 #include "TestHarness.h"
 
 #include "Platform/SensorPasswordStore.h"
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string>
 
+using telaviva::SensorPasswordRead;
+using telaviva::SensorPasswordStatus;
 using telaviva::SensorPasswordStore;
 
 namespace {
@@ -35,6 +39,23 @@ private:
     uint16_t port_;
 };
 
+// Writes a generic credential under the store's target name with a blob the store itself would refuse. The
+// target name is ASCII in these tests, so each byte is widened as it is.
+bool writeRawEntry(const SensorPasswordStore& store, const std::string& host, uint16_t port, const std::string& blob)
+{
+    std::wstring target;
+    for (const char c : store.targetName(host, port)) {
+        target.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+    }
+    CREDENTIALW credential{};
+    credential.Type = CRED_TYPE_GENERIC;
+    credential.TargetName = target.data();
+    credential.CredentialBlobSize = static_cast<DWORD>(blob.size());
+    credential.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char*>(blob.data()));
+    credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    return CredWriteW(&credential, 0) != FALSE;
+}
+
 }  // namespace
 
 TEST(sensor_password_store_round_trips_a_password_as_utf8)
@@ -42,22 +63,20 @@ TEST(sensor_password_store_round_trips_a_password_as_utf8)
     const SensorPasswordStore store(kTestPrefix);
     const EntryGuard guard(store, kHost, kPort);
 
-    CHECK(!store.load(kHost, kPort).has_value());
+    CHECK(store.load(kHost, kPort).status == SensorPasswordStatus::Absent);
     const std::string password = "p\xc3\xa4ss\xe2\x82\xac" "word";  // "pässword" with a euro sign
     CHECK(store.save(kHost, kPort, password));
-    const std::optional<std::string> loaded = store.load(kHost, kPort);
-    CHECK(loaded.has_value());
-    if (loaded) {
-        CHECK(*loaded == password);
-    }
+    const SensorPasswordRead loaded = store.load(kHost, kPort);
+    CHECK(loaded.status == SensorPasswordStatus::Present);
+    CHECK(loaded.password == password);
 
     // Saving again replaces the password.
     CHECK(store.save(kHost, kPort, "second"));
-    const std::optional<std::string> replaced = store.load(kHost, kPort);
-    CHECK(replaced.has_value() && *replaced == "second");
+    const SensorPasswordRead replaced = store.load(kHost, kPort);
+    CHECK(replaced.status == SensorPasswordStatus::Present && replaced.password == "second");
 
     CHECK(store.erase(kHost, kPort));
-    CHECK(!store.load(kHost, kPort).has_value());
+    CHECK(store.load(kHost, kPort).status == SensorPasswordStatus::Absent);
     // Erasing an entry that is already gone still counts as erased.
     CHECK(store.erase(kHost, kPort));
 }
@@ -69,13 +88,13 @@ TEST(sensor_password_store_accepts_512_bytes_and_refuses_more)
 
     const std::string limit(512, 'x');
     CHECK(store.save(kHost, kPort, limit));
-    const std::optional<std::string> loaded = store.load(kHost, kPort);
-    CHECK(loaded.has_value() && loaded->size() == std::size_t{512});
+    const SensorPasswordRead loaded = store.load(kHost, kPort);
+    CHECK(loaded.status == SensorPasswordStatus::Present && loaded.password.size() == std::size_t{512});
 
     // A refused save leaves the stored password as it was.
     CHECK(!store.save(kHost, kPort, std::string(513, 'y')));
-    const std::optional<std::string> kept = store.load(kHost, kPort);
-    CHECK(kept.has_value() && *kept == limit);
+    const SensorPasswordRead kept = store.load(kHost, kPort);
+    CHECK(kept.status == SensorPasswordStatus::Present && kept.password == limit);
 }
 
 TEST(sensor_password_store_keys_each_entry_by_host_and_port)
@@ -86,10 +105,10 @@ TEST(sensor_password_store_keys_each_entry_by_host_and_port)
 
     CHECK(store.save(kHost, kPort, "first"));
     // Another port or another host never sees this password.
-    CHECK(!store.load(kHost, static_cast<uint16_t>(kPort + 1)).has_value());
-    CHECK(!store.load("other-sensor-store.invalid", kPort).has_value());
-    const std::optional<std::string> loaded = store.load(kHost, kPort);
-    CHECK(loaded.has_value() && *loaded == "first");
+    CHECK(store.load(kHost, static_cast<uint16_t>(kPort + 1)).status == SensorPasswordStatus::Absent);
+    CHECK(store.load("other-sensor-store.invalid", kPort).status == SensorPasswordStatus::Absent);
+    const SensorPasswordRead loaded = store.load(kHost, kPort);
+    CHECK(loaded.status == SensorPasswordStatus::Present && loaded.password == "first");
 }
 
 TEST(sensor_password_store_empty_password_round_trips)
@@ -98,8 +117,36 @@ TEST(sensor_password_store_empty_password_round_trips)
     const EntryGuard guard(store, kHost, kPort);
 
     CHECK(store.save(kHost, kPort, std::string()));
-    const std::optional<std::string> loaded = store.load(kHost, kPort);
-    CHECK(loaded.has_value() && loaded->empty());
+    const SensorPasswordRead loaded = store.load(kHost, kPort);
+    CHECK(loaded.status == SensorPasswordStatus::Present && loaded.password.empty());
+}
+
+TEST(sensor_password_store_reports_an_oversized_entry_as_unreadable)
+{
+    const SensorPasswordStore store(kTestPrefix);
+    const EntryGuard guard(store, kHost, kPort);
+
+    // The store never writes more than 512 bytes, so an entry this large was written by something else.
+    CHECK(writeRawEntry(store, kHost, kPort, std::string(600, 'z')));
+    const SensorPasswordRead read = store.load(kHost, kPort);
+    CHECK(read.status == SensorPasswordStatus::Unreadable);
+    CHECK(read.password.empty());
+
+    // The unreadable entry is still an entry: a new password replaces it and reads back as present.
+    CHECK(store.save(kHost, kPort, "fresh"));
+    const SensorPasswordRead replaced = store.load(kHost, kPort);
+    CHECK(replaced.status == SensorPasswordStatus::Present && replaced.password == "fresh");
+}
+
+TEST(sensor_password_store_reports_a_failed_read_as_unreadable)
+{
+    const SensorPasswordStore store(kTestPrefix);
+    // A target name longer than the credential store accepts fails to read with an error other than "not found".
+    // Nothing is written, so there is no entry to clean up.
+    const std::string longHost(40000, 'h');
+    const SensorPasswordRead read = store.load(longHost, kPort);
+    CHECK(read.status == SensorPasswordStatus::Unreadable);
+    CHECK(read.password.empty());
 }
 
 TEST(sensor_password_store_target_name_is_prefix_host_and_port)

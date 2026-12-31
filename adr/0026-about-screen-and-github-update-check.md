@@ -53,3 +53,7 @@ At the owner's request, remove the About button from the macOS menu-bar popup. T
 ## Amendment 2026-12-08: automatic update check
 
 The decision that there is no check at launch, no timer and no setting is superseded by [ADR 0048](0048-automatic-update-check.md): the check also runs automatically, on by default, with one switch. The statements that nothing is persisted, that there is no background polling, and that it runs only when the About page is open or when the user presses "Check now" are superseded too: the switch and the time of the last automatic attempt are now stored in the app preferences, and the check runs from a timer. Everything else in this decision stands.
+
+## Amendment 2026-12-31: VERSIONINFO resource on Windows
+
+The Consequences line "The exe has no VERSIONINFO resource, as before" describes the build at the time of this decision, and it is kept as written. The Windows `TelaViva.exe` now embeds a VERSIONINFO resource, compiled from `native/windows/TelaViva/TelaViva.rc` (`TelaViva.vcxproj` lists that file). The plist and the manifest are still hand-edited copies of the version, guarded by the consistency test.

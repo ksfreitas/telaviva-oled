@@ -42,6 +42,8 @@ namespace winrt::TelaViva::implementation
         void onPoll();
         void syncServerState(const telaviva::Snapshot& snapshot);
         void updatePasswordPlaceholder(const telaviva::SensorServerSettings& server);
+        // Shows what the store holds for the server: the placeholder for a saved password, and the warning for an unreadable one.
+        void showPasswordStatus(telaviva::SensorPasswordStatus status);
         void buildSensorRows(const telaviva::Snapshot& snapshot);
         void updateSensorRows(const telaviva::Snapshot& snapshot);
 
@@ -91,6 +93,8 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Controls::TextBox portBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBox userBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::PasswordBox passwordBox_{ nullptr };
+        // Warning under the password box while the saved password cannot be read.
+        winrt::Microsoft::UI::Xaml::FrameworkElement passwordLine_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch tlsSwitch_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar tlsNoticeBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button testButton_{ nullptr };

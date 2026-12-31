@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Windows: the executable now carries version information (publisher, product and version).
+
 ## 0.2.0 - 2026-12-31
 
 ### Added

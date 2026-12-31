@@ -7,6 +7,7 @@
 #include "Platform/SensorSettings.h"
 #include "Platform/SettingsModel.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -398,6 +399,108 @@ TEST(sensor_settings_step_output_browse_list_fields)
     CHECK(topic.fields[3].kinds.empty());
 }
 
+TEST(sensor_settings_browse_topic_decodes_received_at_ms_when_present)
+{
+    const telaviva::MqttStepResult r = telaviva::parseMqttStepResult(
+        R"json({"effects":[],"next_deadline_ms":null,"browse":{"state":"connected","error":null,"truncated":false,"topics":[)json"
+        R"json({"topic":"t/x","retained":false,"fields":[],"availability_topic":"","received_at_ms":250},)json"
+        R"json({"topic":"t/y","retained":false,"fields":[],"availability_topic":""}]}})json");
+    CHECK(r.browse.has_value());
+    if (!r.browse || r.browse->topics.size() != 2) {
+        CHECK(false);
+        return;
+    }
+    CHECK(r.browse->topics[0].receivedAtMs.has_value());
+    CHECK_EQ(r.browse->topics[0].receivedAtMs.value_or(0), uint64_t{250});
+    CHECK(!r.browse->topics[1].receivedAtMs.has_value());
+}
+
+namespace {
+
+// One numeric sensor with a curve of three points for monitor m1.
+telaviva::SensorSettings replaceFixture()
+{
+    telaviva::SensorSettings sensors;
+    telaviva::SensorItem item;
+    item.id = "s-lux";
+    item.name = "Lux";
+    item.kind = telaviva::SensorKind::Numeric;
+    item.topic = "t/lux";
+    sensors.items.push_back(item);
+    sensors.monitors["m1"].sensorId = std::string("s-lux");
+    sensors.monitors["m1"].curves["s-lux"] = {telaviva::SensorCurvePoint{5.0, 10.0}, telaviva::SensorCurvePoint{100.0, 50.0},
+                                              telaviva::SensorCurvePoint{800.0, 90.0}};
+    return sensors;
+}
+
+}  // namespace
+
+TEST(sensor_settings_replace_point_moves_it_and_keeps_the_curve_sorted)
+{
+    telaviva::SensorSettings sensors = replaceFixture();
+    CHECK(telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 100.0, 300.0, 60.0));
+    const std::vector<telaviva::SensorCurvePoint> points = telaviva::sensorCurveFor(sensors, "m1", "s-lux");
+    CHECK_EQ(points.size(), std::size_t{3});
+    if (points.size() != 3) {
+        return;
+    }
+    CHECK_EQ(points[0].value, 5.0);
+    CHECK_EQ(points[1].value, 300.0);
+    CHECK_EQ(points[1].brightness, 60.0);
+    CHECK_EQ(points[2].value, 800.0);
+}
+
+TEST(sensor_settings_replace_point_matches_the_stored_value_exactly)
+{
+    telaviva::SensorSettings sensors = replaceFixture();
+    // The display rounds to whole numbers, but the stored value is 100.0 exactly: a near value matches nothing.
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 100.0000001, 300.0, 60.0));
+    CHECK_EQ(telaviva::sensorCurveFor(sensors, "m1", "s-lux").size(), std::size_t{3});
+    CHECK_EQ(telaviva::sensorCurveFor(sensors, "m1", "s-lux")[1].value, 100.0);
+}
+
+TEST(sensor_settings_replace_point_with_the_same_value_changes_only_brightness)
+{
+    telaviva::SensorSettings sensors = replaceFixture();
+    CHECK(telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 100.0, 100.0, 70.0));
+    const std::vector<telaviva::SensorCurvePoint> points = telaviva::sensorCurveFor(sensors, "m1", "s-lux");
+    CHECK_EQ(points.size(), std::size_t{3});
+    if (points.size() == 3) {
+        CHECK_EQ(points[1].value, 100.0);
+        CHECK_EQ(points[1].brightness, 70.0);
+    }
+}
+
+TEST(sensor_settings_replace_point_refuses_a_value_another_point_has_and_changes_nothing)
+{
+    telaviva::SensorSettings sensors = replaceFixture();
+    const telaviva::SensorSettings before = sensors;
+    CHECK(!telaviva::canReplaceSensorCurvePoint(sensors, "m1", "s-lux", 5.0, 800.0, 20.0));
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 5.0, 800.0, 20.0));
+    const std::vector<telaviva::SensorCurvePoint> points = telaviva::sensorCurveFor(sensors, "m1", "s-lux");
+    const std::vector<telaviva::SensorCurvePoint> expected = telaviva::sensorCurveFor(before, "m1", "s-lux");
+    CHECK_EQ(points.size(), expected.size());
+    if (points.size() == expected.size()) {
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            CHECK_EQ(points[i].value, expected[i].value);
+            CHECK_EQ(points[i].brightness, expected[i].brightness);
+        }
+    }
+}
+
+TEST(sensor_settings_replace_point_refuses_bad_input)
+{
+    telaviva::SensorSettings sensors = replaceFixture();
+    // No point at the old value, a brightness out of 1 to 100, a value that is not a number, and an unknown sensor.
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 7.0, 9.0, 20.0));
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 100.0, 300.0, 0.5));
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 100.0, 300.0, 101.0));
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m1", "s-lux", 100.0, std::nan(""), 20.0));
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m1", "s-other", 100.0, 300.0, 20.0));
+    CHECK(!telaviva::replaceSensorCurvePoint(sensors, "m2", "s-lux", 100.0, 300.0, 20.0));
+    CHECK_EQ(telaviva::sensorCurveFor(sensors, "m1", "s-lux")[1].value, 100.0);
+}
+
 TEST(sensor_settings_step_output_browse_error_and_truncated)
 {
     const telaviva::MqttStepResult r = telaviva::parseMqttStepResult(
@@ -639,7 +742,7 @@ TEST(sensor_settings_remove_sensor_keeps_other_presence_sensor_and_source)
 
 // Editing rules: usage
 
-TEST(sensor_settings_usage_lists_monitors_only_while_brightness_is_enabled)
+TEST(sensor_settings_usage_lists_monitors_whatever_the_brightness_source)
 {
     telaviva::SensorSettings settings = twoSensors();
     telaviva::MonitorSensorSettings monitorA;
@@ -650,9 +753,14 @@ TEST(sensor_settings_usage_lists_monitors_only_while_brightness_is_enabled)
     settings.presenceSensorId = "s-a";
     settings.presenceSource = telaviva::PresenceSource::Camera;
 
+    // Brightness from sensors is off, but the monitors still name the sensor, so its removal must still be confirmed.
     settings.brightnessEnabled = false;
     const telaviva::SensorUsage off = telaviva::sensorUsage(settings, "s-a");
-    CHECK(off.monitorIds.empty());
+    CHECK_EQ(off.monitorIds.size(), std::size_t{2});
+    if (off.monitorIds.size() == 2) {
+        CHECK_EQ(off.monitorIds[0], std::string("win-a"));
+        CHECK_EQ(off.monitorIds[1], std::string("win-b"));
+    }
     CHECK(!off.presence);
 
     settings.brightnessEnabled = true;
@@ -685,6 +793,78 @@ TEST(sensor_settings_usage_presence_follows_the_presence_source)
 
     settings.presenceSource = telaviva::PresenceSource::Camera;
     CHECK(!telaviva::sensorUsage(settings, "s-b").presence);
+}
+
+TEST(sensor_settings_usage_counts_a_monitor_with_points_for_the_sensor)
+{
+    telaviva::SensorSettings settings = twoSensors();
+    telaviva::MonitorSensorSettings monitor;
+    monitor.curves["s-b"] = { telaviva::SensorCurvePoint{ 10.0, 40.0 } };
+    settings.monitors = {{"win-c", monitor}};
+
+    // The points stay in the settings whatever the source, so the monitor is listed for s-b and not for s-a.
+    settings.brightnessEnabled = false;
+    const telaviva::SensorUsage usage = telaviva::sensorUsage(settings, "s-b");
+    CHECK_EQ(usage.monitorIds.size(), std::size_t{1});
+    if (usage.monitorIds.size() == 1) {
+        CHECK_EQ(usage.monitorIds[0], std::string("win-c"));
+    }
+    CHECK(telaviva::sensorUsage(settings, "s-a").monitorIds.empty());
+}
+
+// Password keys
+
+TEST(sensor_settings_password_keys_follow_the_address_and_port)
+{
+    telaviva::SensorServerSettings before;
+    before.enabled = true;
+    before.host = "192.168.1.10";
+    before.port = 1883;
+    before.username = "telaviva";
+
+    // Unchanged: a user name, the TLS switch and the enabled switch erase nothing.
+    telaviva::SensorServerSettings sameAddress = before;
+    sameAddress.username = "someone-else";
+    sameAddress.tls = true;
+    sameAddress.enabled = false;
+    CHECK(telaviva::passwordKeysToErase(before, before).empty());
+    CHECK(telaviva::passwordKeysToErase(before, sameAddress).empty());
+
+    // Address change: the password filed under the old address goes.
+    telaviva::SensorServerSettings moved = before;
+    moved.host = "192.168.1.11";
+    const std::vector<telaviva::SensorPasswordKey> addressKeys = telaviva::passwordKeysToErase(before, moved);
+    CHECK_EQ(addressKeys.size(), std::size_t{1});
+    if (addressKeys.size() == 1) {
+        CHECK_EQ(addressKeys[0].host, std::string("192.168.1.10"));
+        CHECK_EQ(addressKeys[0].port, uint16_t{1883});
+    }
+
+    // Port change: the password filed under the old port goes.
+    telaviva::SensorServerSettings repicked = before;
+    repicked.port = 8883;
+    const std::vector<telaviva::SensorPasswordKey> portKeys = telaviva::passwordKeysToErase(before, repicked);
+    CHECK_EQ(portKeys.size(), std::size_t{1});
+    if (portKeys.size() == 1) {
+        CHECK_EQ(portKeys[0].host, std::string("192.168.1.10"));
+        CHECK_EQ(portKeys[0].port, uint16_t{1883});
+    }
+
+    // Server removed: the address is cleared, which counts as a change of address.
+    telaviva::SensorServerSettings removed = before;
+    removed.enabled = false;
+    removed.host.clear();
+    removed.username.clear();
+    const std::vector<telaviva::SensorPasswordKey> removedKeys = telaviva::passwordKeysToErase(before, removed);
+    CHECK_EQ(removedKeys.size(), std::size_t{1});
+    if (removedKeys.size() == 1) {
+        CHECK_EQ(removedKeys[0].host, std::string("192.168.1.10"));
+        CHECK_EQ(removedKeys[0].port, uint16_t{1883});
+    }
+
+    // Nothing is filed under an empty address, so setting a first address erases nothing.
+    const telaviva::SensorServerSettings empty{};
+    CHECK(telaviva::passwordKeysToErase(empty, before).empty());
 }
 
 // Server fields

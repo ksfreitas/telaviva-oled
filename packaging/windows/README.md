@@ -70,16 +70,16 @@ Use Settings > Apps, or run `Uninstall-TelaVivaOLED.ps1` from the install folder
 It stops the app, removes the launch-at-sign-in entry, the Start menu shortcut,
 the Settings > Apps entry and the install folder.
 
-Your settings, calibration and logs are kept. To delete them too, run:
+Your settings, calibration, logs and saved MQTT sensor passwords are kept. To delete them too, run:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\TelaVivaOLED\Uninstall-TelaVivaOLED.ps1" -RemoveUserData
 ```
 
-`-RemoveUserData` also deletes the `HKCU\Software\TelaVivaOLED` registry key, which holds the automatic update check settings. Interactive runs ask you to type `DELETE` before the folder and the key are removed.
+`-RemoveUserData` also deletes the `HKCU\Software\TelaVivaOLED` registry key, which holds the automatic update check settings, and the saved MQTT sensor passwords in Windows Credential Manager (the generic entries named `TelaVivaOLED/mqtt/<host>:<port>`). Interactive runs ask you to type `DELETE` before the folder, the key and the passwords are removed.
 
 For scripts and CI, add `-Quiet`. It never prompts and does not pause at the end.
-With `-Quiet -RemoveUserData` the data folder is deleted without the `DELETE`
+With `-Quiet -RemoveUserData` the data folder, the registry key and the saved passwords are deleted without the `DELETE`
 question, so only pass that pair when you mean it. The exit code is `0` when every
 step succeeded and `1` when one failed; the failed step is named on stderr. Add
 `-WhatIf` to preview the changes without making them.
@@ -99,6 +99,7 @@ against the SHA-256 printed by the build.
 - Launch at sign-in: the `TelaVivaOLED` value under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 - Settings > Apps entry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\TelaVivaOLED`
+- Saved MQTT sensor passwords: generic Windows Credential Manager entries named `TelaVivaOLED/mqtt/<host>:<port>`, one per server. They are not in `settings.json`.
 
 ## Pin the tray icon
 

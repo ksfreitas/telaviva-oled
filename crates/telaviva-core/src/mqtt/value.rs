@@ -27,9 +27,14 @@ pub(crate) fn text_of(payload: &[u8], field: &str) -> Option<String> {
         return Some(text.trim().to_owned());
     }
     let document: Value = serde_json::from_str(text).ok()?;
-    match document.pointer(field)? {
-        Value::String(value) => Some(value.trim().to_owned()),
-        value @ (Value::Number(_) | Value::Bool(_)) => Some(value.to_string()),
+    leaf_text(document.pointer(field)?)
+}
+
+/// The text of a string, number or boolean, with a string trimmed. None for null and containers.
+pub(crate) fn leaf_text(leaf: &Value) -> Option<String> {
+    match leaf {
+        Value::String(text) => Some(text.trim().to_owned()),
+        Value::Number(_) | Value::Bool(_) => Some(leaf.to_string()),
         Value::Null | Value::Object(_) | Value::Array(_) => None,
     }
 }

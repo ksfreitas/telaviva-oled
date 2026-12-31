@@ -66,51 +66,6 @@ constexpr std::int64_t kOneSecondTicks = 10'000'000;
 // Keep-awake status refresh interval, two seconds.
 constexpr std::int64_t kTwoSecondsTicks = 2 * kOneSecondTicks;
 
-// Return interval with up to two decimals, so 1.25 shows as "1.25" (pt-BR "1,25"). Auto uses the user's regional
-// settings; an explicit language passes its tag and region. A formatting failure never throws: the caller gets
-// a plain formatter, or none when even that cannot be built.
-winrt::Windows::Globalization::NumberFormatting::INumberFormatter2 intervalFormatter(int localeIndex)
-{
-    namespace nf = winrt::Windows::Globalization::NumberFormatting;
-    nf::DecimalFormatter formatter;
-    try {
-        if (localeIndex > 0 && localeIndex < kLocaleCount) {
-            const std::string tag = kLocales[localeIndex];
-            // The region is the part after '-', uppercased ("pt-BR" gives "BR"); a tag without one uses the home region.
-            winrt::hstring region;
-            const auto dash = tag.find('-');
-            if (dash != std::string::npos && dash + 1 < tag.size()) {
-                std::string code = tag.substr(dash + 1);
-                for (auto& c : code) {
-                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                }
-                region = utf8(code);
-            }
-            else {
-                region = winrt::Windows::System::UserProfile::GlobalizationPreferences::HomeGeographicRegion();
-            }
-            formatter = nf::DecimalFormatter{ winrt::single_threaded_vector<winrt::hstring>({ utf8(tag) }), region };
-        }
-
-        nf::IncrementNumberRounder rounder;
-        rounder.Increment(0.01);
-        rounder.RoundingAlgorithm(nf::RoundingAlgorithm::RoundHalfUp);
-        formatter.FractionDigits(0);
-        formatter.IsGrouped(false);
-        formatter.NumberRounder(rounder);
-        return formatter.as<nf::INumberFormatter2>();
-    }
-    catch (const winrt::hresult_error&) {
-        // Keep the default formatter; the NumberBox still accepts and shows the value.
-    }
-    try {
-        return nf::DecimalFormatter{}.as<nf::INumberFormatter2>();
-    }
-    catch (const winrt::hresult_error&) {
-        return nullptr;
-    }
-}
-
 // Identity of the connected monitors. A change rebuilds the monitor rows.
 std::string monitorSignature(const telaviva::Snapshot& snapshot)
 {
@@ -445,7 +400,8 @@ namespace winrt::TelaViva::implementation
         auto returnInterval = telaviva::host::MakeNumberBox(kReturnIntervalMin, kReturnIntervalMax,
             settings.return_sampling_interval_s, 0.25, L"s");
         returnInterval.box.LargeChange(2.5);
-        if (const auto formatter = intervalFormatter(localeIndex_)) {
+        // Return interval with up to two decimals, so 1.25 shows as "1.25" (pt-BR "1,25"), in the app language.
+        if (const auto formatter = telaviva::host::numberFormatterFor(localeIndex_, false, 0.01)) {
             returnInterval.box.NumberFormatter(formatter);
         }
         xaml::Automation::AutomationProperties::SetName(returnInterval.box, loc("return"));

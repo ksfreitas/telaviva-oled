@@ -28,7 +28,8 @@ struct AddSensorView: View {
     private var locale: String? { core.snapshot.settings?.locale }
     private var sensorCount: Int { core.snapshot.settings?.sensors?.items.count ?? 0 }
 
-    /// Every topic field the browse list reported, in the order it reported them.
+    /// Every topic field the browse list reported, in the order it reported them. `body` builds it once per redraw and
+    /// hands it to the sections, so no section rebuilds it.
     private var candidates: [SensorCandidate] {
         var result: [SensorCandidate] = []
         for topic in topics.result?.topics ?? [] {
@@ -42,7 +43,8 @@ struct AddSensorView: View {
                     boolean: field.kinds.contains("boolean"),
                     present: pair.count == 2 ? pair[0] : nil,
                     absent: pair.count == 2 ? pair[1] : nil,
-                    availability: topic.availabilityTopic
+                    availability: topic.availabilityTopic,
+                    receivedAtMs: topic.receivedAtMs
                 ))
             }
         }
@@ -50,23 +52,24 @@ struct AddSensorView: View {
     }
 
     /// The candidates whose topic or field contains the search text, ignoring case.
-    private var visibleCandidates: [SensorCandidate] {
-        guard !search.isEmpty else { return candidates }
-        return candidates.filter { candidate in
+    private func visibleCandidates(_ list: [SensorCandidate]) -> [SensorCandidate] {
+        guard !search.isEmpty else { return list }
+        return list.filter { candidate in
             candidate.topic.range(of: search, options: .caseInsensitive) != nil
                 || candidate.field.range(of: search, options: .caseInsensitive) != nil
         }
     }
 
-    private var chosenCandidate: SensorCandidate? {
+    /// The candidate that the chosen source names, found in `list`, or nil.
+    private func chosenCandidate(in list: [SensorCandidate]) -> SensorCandidate? {
         guard let chosen else { return nil }
-        return candidate(topic: chosen.topic, field: chosen.field)
+        return list.first { $0.topic == chosen.topic && $0.field == chosen.field }
     }
 
     /// The kinds the chosen source allows. A field the list knows allows only the kinds its messages fit; a typed one
     /// allows both. The type list shows only these, where the Windows dialog disables the others.
-    private var allowedKinds: [SensorKind] {
-        guard let source = chosenCandidate else { return [.numeric, .boolean] }
+    private func allowedKinds(for source: SensorCandidate?) -> [SensorKind] {
+        guard let source else { return [.numeric, .boolean] }
         var kinds: [SensorKind] = []
         if source.numeric { kinds.append(.numeric) }
         if source.boolean { kinds.append(.boolean) }
@@ -74,7 +77,7 @@ struct AddSensorView: View {
     }
 
     /// Why the list is empty or incomplete, as the Windows listing line says it. Nil when the list is up to date.
-    private var listingNotice: (kind: StatusKind, key: String)? {
+    private func listingNotice(in list: [SensorCandidate]) -> (kind: StatusKind, key: String)? {
         let result = topics.result
         if result?.error == "subscribe_denied" {
             // The server refuses the wildcard subscription that lists topics. The user can still type a topic.
@@ -86,37 +89,34 @@ struct AddSensorView: View {
         if result?.state == "disconnected" {
             return (kind: StatusKind.warning, key: "sensors.state.disconnected")
         }
-        if result?.state != "connected" || candidates.isEmpty {
+        if result?.state != "connected" || list.isEmpty {
             return (kind: StatusKind.neutral, key: "sensors.add.listing")
         }
         return nil
     }
 
-    /// The current value of the chosen field: the last message the browse session saw for it. Nil when there is none.
-    private var currentValueText: String? {
-        guard let text = chosenCandidate?.text, !text.isEmpty else { return nil }
-        return AppText.string("sensors.add.current", locale: locale).replacingOccurrences(of: "{0}", with: text)
-    }
-
     /// Whether Add may save the sensor: the same checks as the Windows dialog, and room left in the list.
-    private var canAdd: Bool {
+    private func canAdd(source: SensorCandidate?) -> Bool {
         guard let chosen, sensorCount < SensorSettings.maxItems else { return false }
         guard SensorSettings.isValidTopic(chosen.topic), SensorSettings.isValidField(chosen.field) else { return false }
-        guard allowedKinds.contains(kind) else { return false }
+        guard allowedKinds(for: source).contains(kind) else { return false }
         guard SensorSettings.isValidAvailabilityTopic(availability), SensorSettings.isValidName(name) else { return false }
         return kind != .boolean || SensorSettings.isValidBooleanPair(presentText, absentText)
     }
 
     var body: some View {
+        // The list is built once per redraw; the sections, the listing notice and the Add button all read these two values.
+        let list = candidates
+        let source = chosenCandidate(in: list)
         VStack(spacing: 0) {
             Text(AppText.string("sensors.add.title", locale: locale))
                 .font(.headline)
                 .padding(.top, 16)
             Form {
-                searchSection
+                searchSection(list)
                 manualSection
                 if chosen != nil {
-                    detailsSection
+                    detailsSection(source)
                 }
             }
             .formStyle(.grouped)
@@ -126,7 +126,7 @@ struct AddSensorView: View {
                     .keyboardShortcut(.cancelAction)
                 Button(AppText.string("sensors.add.confirm", locale: locale)) { add() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!canAdd)
+                    .disabled(!canAdd(source: source))
             }
             .padding(16)
         }
@@ -143,14 +143,14 @@ struct AddSensorView: View {
 
     // MARK: Sections
 
-    private var searchSection: some View {
+    private func searchSection(_ list: [SensorCandidate]) -> some View {
         Section {
             TextField(AppText.string("sensors.add.search", locale: locale), text: $search)
-            if let notice = listingNotice {
+            if let notice = listingNotice(in: list) {
                 StatusLabel(kind: notice.kind, text: AppText.string(notice.key, locale: locale))
                     .font(.caption)
             }
-            List(visibleCandidates, id: \.id, selection: $selectedID) { candidate in
+            List(visibleCandidates(list), id: \.id, selection: $selectedID) { candidate in
                 candidateRow(candidate)
             }
             .frame(height: 200)
@@ -182,10 +182,10 @@ struct AddSensorView: View {
         }
     }
 
-    private var detailsSection: some View {
+    private func detailsSection(_ source: SensorCandidate?) -> some View {
         Section {
             Picker(AppText.string("sensors.add.type", locale: locale), selection: $kind) {
-                ForEach(allowedKinds, id: \.self) { option in
+                ForEach(allowedKinds(for: source), id: \.self) { option in
                     Text(AppText.string(option == .boolean ? "sensors.kind.boolean" : "sensors.kind.number", locale: locale))
                         .tag(option)
                 }
@@ -208,12 +208,28 @@ struct AddSensorView: View {
                 TextField("", text: $availability)
                     .frame(width: 300)
             }
-            if let currentValueText {
-                Text(currentValueText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let source {
+                // The arrival age is read again every second, as the Sensors page reads its "last received" line.
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    currentValue(source)
+                }
             }
         }
+    }
+
+    /// The current value of the chosen field, and when its topic last had a message. The arrival line shows only when the
+    /// core sends the time, so a missing time is never read as "not received yet".
+    private func currentValue(_ source: SensorCandidate) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !source.text.isEmpty {
+                Text(AppText.string("sensors.add.current", locale: locale).replacingOccurrences(of: "{0}", with: source.text))
+            }
+            if let receivedAtMs = source.receivedAtMs {
+                Text(SensorDisplay.receivedText(receivedAtMs: receivedAtMs, nowMs: service.nowMs(), locale: locale))
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 
     private func candidateRow(_ candidate: SensorCandidate) -> some View {
@@ -309,7 +325,8 @@ struct AddSensorView: View {
 
     /// Adds the sensor to the list and sends it. The sheet closes after a successful add.
     private func add() {
-        guard canAdd, let chosen else { return }
+        let source = chosenCandidate(in: candidates)
+        guard canAdd(source: source), let chosen else { return }
         var sensors = core.snapshot.settings?.sensors ?? .defaults
         let boolean = kind == .boolean
         let item = SensorItem(
@@ -329,7 +346,8 @@ struct AddSensorView: View {
     }
 }
 
-/// One topic field the browse list reported, with the kinds its messages fit and the texts it suggests.
+/// One topic field the browse list reported, with the kinds its messages fit, the texts it suggests and the time of the
+/// topic's last message when the core sent it.
 private struct SensorCandidate: Identifiable {
     let topic: String
     let field: String
@@ -339,6 +357,7 @@ private struct SensorCandidate: Identifiable {
     let present: String?
     let absent: String?
     let availability: String?
+    let receivedAtMs: Int?
 
     var id: String { topic + "\n" + field }
 }
@@ -384,7 +403,9 @@ private final class SensorTopicList: ObservableObject {
 
     private func read() {
         service?.browseList { [weak self] list in
-            self?.result = list
+            // Only a changed list is assigned, so an unchanged one does not redraw the sheet each second.
+            guard let self, self.result != list else { return }
+            self.result = list
         }
     }
 }

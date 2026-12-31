@@ -108,6 +108,10 @@ jobs:
         run: tools/tests/test-status-item-menu.sh
       - name: Test sensor settings
         run: tools/tests/test-sensor-settings.sh
+      - name: Test sensor passwords
+        run: tools/tests/test-sensor-password.sh
+      - name: Test sensor point controller
+        run: tools/tests/test-sensor-point-controller.sh
       - name: Install Rust tools and arm64 target
         run: |
           rustup toolchain install stable --profile minimal

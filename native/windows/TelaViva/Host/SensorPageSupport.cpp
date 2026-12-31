@@ -107,7 +107,12 @@ std::wstring receivedText(const SensorValueSnapshot& value, uint64_t nowMs)
     if (!value.receivedAtMs) {
         return Str("sensors.received.none");
     }
-    const uint64_t elapsed = nowMs > *value.receivedAtMs ? nowMs - *value.receivedAtMs : 0;
+    return receivedAgoText(*value.receivedAtMs, nowMs);
+}
+
+std::wstring receivedAgoText(uint64_t receivedAtMs, uint64_t nowMs)
+{
+    const uint64_t elapsed = nowMs > receivedAtMs ? nowMs - receivedAtMs : 0;
     if (elapsed < 60000) {
         return fillPlaceholder(Str("sensors.received.seconds"), L"{0}", std::to_wstring(elapsed / 1000));
     }

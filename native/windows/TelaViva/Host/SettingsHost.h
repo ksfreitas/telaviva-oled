@@ -6,8 +6,12 @@
 #include "Platform/DeviceSelection.h"
 #include "Platform/JsonCodec.h"
 #include "Platform/LaunchAtLogin.h"
+#include "Platform/SensorPasswordStore.h"
+#include "Platform/SensorPointSession.h"
+#include "Platform/SensorSettings.h"
 #include "Platform/UpdateChecker.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -109,10 +113,15 @@ struct ISettingsHost {
     // same path as the flyout slider. Both run on the UI thread. The defaults keep existing implementations compiling.
     virtual std::optional<double> monitorBrightnessPercent(const std::string&) { return std::nullopt; }
     virtual void setMonitorBrightness(const std::string&, double) {}
+    // Starts the "use the current light" session of a monitor: the sensor calibration starts and the brightness is remembered.
+    // The controller keeps the session and ends it at shutdown; the dialog ends it on Save, Cancel or close. The default
+    // gives none, and the dialog then only shows the slider.
+    virtual std::shared_ptr<telaviva::SensorPointSession> beginSensorPoint(const std::string&) { return nullptr; }
     virtual uint64_t sensorNowMs() { return 0; }
-    virtual bool sensorPasswordSaved(const std::string&, uint16_t) { return false; }
+    virtual telaviva::SensorPasswordStatus sensorPasswordStatus(const std::string&, uint16_t) { return telaviva::SensorPasswordStatus::Absent; }
     virtual bool saveSensorPassword(const std::string&, uint16_t, const std::string&) { return false; }
-    virtual void forgetSensorPassword(const std::string&, uint16_t) {}
+    // Erases the stored passwords the change from previous to updated leaves unused (see passwordKeysToErase).
+    virtual void sensorServerChanged(const telaviva::SensorServerSettings&, const telaviva::SensorServerSettings&) {}
     virtual void startSensorBrowse(const telaviva::SensorServerSettings&) {}
     virtual void stopSensorBrowse() {}
     virtual void listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)>) {}

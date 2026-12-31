@@ -168,6 +168,9 @@ pub struct Core {
     sensors: SensorRuntime,
     // Presence from the boolean sensor and the verdict it last reported. Runtime only.
     sensor_presence: SensorPresence,
+    // An absence could arm the lock, but the command was not a sensor command, and only those move the
+    // sensor clock. The shell is asked for a sensor tick until the next sensor command. Runtime only.
+    lock_arm_needs_tick: bool,
 }
 
 impl Core {
@@ -228,6 +231,7 @@ impl Core {
             last_accepted_ms: 0,
             sensors,
             sensor_presence: SensorPresence::new(),
+            lock_arm_needs_tick: false,
         })
     }
 
@@ -293,6 +297,8 @@ impl Core {
         if self.closed && kind != "hardware_result" {
             return Err("core is shut down".into());
         }
+        // Only the sensor commands move the sensor clock, so only they may arm the lock on an absence.
+        let sensor_command = matches!(kind, "sensor_state" | "sensor_tick");
         match kind {
             "monitor_discovered" => self.discover(&value)?,
             "monitor_disconnected" => self.disconnect(&value)?,
@@ -392,7 +398,7 @@ impl Core {
                 let leaving_active = self.saver_state == "active" && state != "active";
                 self.saver_state = state;
                 if leaving_active {
-                    self.sensor_presence.note_someone_here();
+                    self.note_someone_here_after_hold()?;
                 }
                 self.reconcile_all()?;
             }
@@ -428,11 +434,15 @@ impl Core {
             "shutdown" => self.shutdown_policy()?,
             _ => return Err(format!("unknown command type: {kind}")),
         }
+        if sensor_command {
+            // The sensor clock has been read for this command, so a later absence may arm the lock.
+            self.lock_arm_needs_tick = false;
+        }
         // The sensor state comes first, since the camera mode and the threshold gate depend on it. The
         // verdict then sets the dims, keep awake and lock progress before the lock is synced.
         self.sync_sensor_presence();
         self.sync_brightness_gate();
-        self.apply_sensor_presence()?;
+        self.apply_sensor_presence(sensor_command)?;
         self.sync_lock();
         self.sync_builtin_diagnostics();
         self.revision = self.revision.saturating_add(1);
@@ -1011,7 +1021,7 @@ impl Core {
         }
         self.session_active = active;
         if unlocked {
-            self.sensor_presence.note_someone_here();
+            self.note_someone_here_after_hold()?;
         }
         if !self.settings.keep_awake_with_presence {
             self.reconcile_camera();
@@ -1243,22 +1253,28 @@ impl Core {
         if !self.brightness_presence_active() {
             return Ok(());
         }
+        self.apply_absence_effects(ts, true)
+    }
+
+    // The dims and lock progress of a sensor verdict of absence, at the sensor clock value. The lock
+    // arms only on a sensor command (see apply_sensor_presence).
+    fn apply_sensor_absence(&mut self, at_ms: u64, sensor_command: bool) -> Result<(), String> {
+        if !self.sensor_protection_active() {
+            return Ok(());
+        }
+        // A stage that already runs is progressed as before; only an Idle stage waits for a sensor command.
+        let may_arm = sensor_command || self.lock.stage() != LockStage::Idle;
+        self.apply_absence_effects(at_ms, may_arm)
+    }
+
+    // Shared body of an absence: dims the monitors, then progresses the lock at the clock value of the
+    // absence. `may_arm` false leaves an Idle stage alone.
+    fn apply_absence_effects(&mut self, ts: u64, may_arm: bool) -> Result<(), String> {
         self.set_absence_dims();
         // Queues the dim writes of this sample first, so presence_dims_settled() sees them
         // when the lock facts are built in observe_lock_absence().
         self.reconcile_all()?;
-        self.observe_lock_absence(ts);
-        Ok(())
-    }
-
-    // The dims and lock progress of a sensor verdict of absence, at the sensor clock value.
-    fn apply_sensor_absence(&mut self, at_ms: u64) -> Result<(), String> {
-        if !self.sensor_protection_active() {
-            return Ok(());
-        }
-        self.set_absence_dims();
-        self.reconcile_all()?;
-        self.observe_lock_absence(at_ms);
+        self.observe_lock_absence(ts, may_arm);
         Ok(())
     }
 
@@ -1287,8 +1303,16 @@ impl Core {
 
     // Arms or requests the lock on an absence at this clock value. The stage arms on the absent
     // sample that produced the dim, then requests after the configured delay.
-    fn observe_lock_absence(&mut self, ts: u64) {
+    fn observe_lock_absence(&mut self, ts: u64, may_arm: bool) {
         let before = self.lock.stage();
+        if !may_arm && before == LockStage::Idle {
+            // The clock of a non-sensor command is stale, so arming waits for the next sensor command.
+            // The tick is asked for only while the option is on, so it is not requested forever.
+            if self.settings.lock_on_absence {
+                self.lock_arm_needs_tick = true;
+            }
+            return;
+        }
         let delay_ms = (self.settings.lock_delay_s * 1000.0) as u64;
         let facts = self.lock_facts();
         self.lock.observe_absent(ts, delay_ms, facts);
@@ -1312,6 +1336,21 @@ impl Core {
             clear_presence_dim(&mut self.diagnostics, m);
         }
         self.builtin.clear_presence();
+    }
+
+    // Someone is here again after an unlock or the end of a screensaver. The sensor needs a new present
+    // first. With a sensor that decides, its dims go and the camera's old result is forgotten, so an
+    // absence seen before the hold cannot dim or lock again.
+    fn note_someone_here_after_hold(&mut self) -> Result<(), String> {
+        self.sensor_presence.note_someone_here();
+        if self.sensor_decides() {
+            self.release_presence_dims();
+            self.last_presence = None;
+            self.last_presence_sensor = None;
+            self.misses_since_face = None;
+            self.reconcile_all()?;
+        }
+        Ok(())
     }
 
     // Clears the presence dims after a present sample or verdict. A manual change is kept only while
@@ -1400,8 +1439,17 @@ impl Core {
 
     // Applies the sensor verdict to the dims, the keep-awake evidence and the lock progress, then logs
     // a change of the reported state or problem.
-    fn apply_sensor_presence(&mut self) -> Result<(), String> {
+    fn apply_sensor_presence(&mut self, sensor_command: bool) -> Result<(), String> {
         if !self.sensor_decides() {
+            // The sensor source with no sensor chosen has no verdict, so its dims and keep-awake
+            // evidence go. The camera source keeps its own handling.
+            if self.settings.sensors.presence_source == PresenceSource::Sensor {
+                self.keep_awake_presence.invalidate();
+                if self.any_presence_dimmed() {
+                    self.release_presence_dims();
+                    self.reconcile_all()?;
+                }
+            }
             return Ok(());
         }
         let verdict = presence::verdict(
@@ -1419,7 +1467,7 @@ impl Core {
                     self.reconcile_all()?;
                 }
             }
-            Verdict::Absent => self.apply_sensor_absence(at_ms)?,
+            Verdict::Absent => self.apply_sensor_absence(at_ms, sensor_command)?,
             Verdict::Unknown => {
                 if self.any_presence_dimmed() {
                     self.release_presence_dims();
@@ -1427,7 +1475,9 @@ impl Core {
                 }
             }
             // A kept absence keeps its dims and lock progress, for example while the camera restarts.
-            Verdict::Keep if shown == "absent" => self.apply_sensor_absence(at_ms)?,
+            Verdict::Keep if shown == "absent" => {
+                self.apply_sensor_absence(at_ms, sensor_command)?
+            }
             Verdict::Keep | Verdict::Waiting => {}
         }
         self.sensor_keep_awake(at_ms);
@@ -1527,8 +1577,8 @@ impl Core {
         })
     }
 
-    // Milliseconds until the sensor needs a tick: the absence wait, the armed lock stage and the
-    // keep-awake renewal. None for the camera source.
+    // Milliseconds until the sensor needs a tick: the absence wait, the armed lock stage, the lock arm
+    // that waits for the sensor clock and the keep-awake renewal. None for the camera source.
     fn presence_tick_ms(&self) -> Option<u64> {
         if !self.sensor_decides() {
             return None;
@@ -1540,7 +1590,9 @@ impl Core {
         let renewal = self
             .keep_awake_held_by_sensor()
             .then(|| self.sensor_presence.renewal_remaining_ms(now));
-        [wait, armed, renewal].into_iter().flatten().min()
+        // An absence waiting to arm the lock needs a sensor tick at once; see observe_lock_absence.
+        let arm = (self.lock_arm_needs_tick && self.settings.lock_on_absence).then_some(1);
+        [wait, armed, renewal, arm].into_iter().flatten().min()
     }
 
     // Applies the shell's report of the infrared sensor for the selected camera. It never changes

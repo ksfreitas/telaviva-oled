@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -38,6 +39,25 @@ namespace winrt::TelaViva::implementation
             std::vector<telaviva::SensorKind> kinds;
             std::optional<std::pair<std::string, std::string>> pair;
             std::string availabilityTopic;
+            // Monotonic milliseconds of the last message on the topic, when the list carries it.
+            std::optional<uint64_t> receivedAtMs;
+
+            // Every field equal. Compared field by field, so a changed value makes the list differ.
+            bool sameAs(const Candidate& other) const
+            {
+                return topic == other.topic && field == other.field && text == other.text && kinds == other.kinds &&
+                       pair == other.pair && availabilityTopic == other.availabilityTopic && receivedAtMs == other.receivedAtMs;
+            }
+        };
+
+        // One row of the topic list. A row is identified by its topic and field; its value text is kept in valueText.
+        struct Row
+        {
+            std::string topic;
+            std::string field;
+            std::string text;
+            winrt::Microsoft::UI::Xaml::Controls::StackPanel item{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::TextBlock valueText{ nullptr };
         };
 
         // The texts the dialog suggests for the chosen source.
@@ -51,13 +71,24 @@ namespace winrt::TelaViva::implementation
 
         // Asks the browse session for its topics. The answer arrives on the UI thread.
         void requestList();
-        // Applies one answer: rebuilds the rows when the topics changed, otherwise only updates their values.
+        // Applies one answer. An answer equal to the last one does nothing; otherwise the rows follow the candidates.
         void onList(const telaviva::MqttBrowseSnapshot& snapshot);
         // Shows the listing state: a refusal, a connection error, or that the topics are still being listed.
         void updateListing();
-        // Rebuilds the rows for the search text and the candidates, and keeps the chosen source selected.
+        // Brings the rows in line with the candidates: kept rows stay in place, new ones are inserted at their position, and
+        // only a removed or reordered row makes it rebuild every row.
+        void syncRows();
+        // Rebuilds every row for the search text and the candidates, and keeps the chosen source selected.
         void rebuildList();
-        void updateValueTexts();
+        // The candidate indexes that pass the search text, in list order.
+        std::vector<std::size_t> visibleCandidates();
+        // The row of one candidate, with its value text.
+        Row makeRow(const Candidate& candidate);
+        // Sets a row's value text when it changed.
+        static void setRowText(Row& row, const std::string& text);
+        static bool sameRow(const Row& row, const Candidate& candidate);
+        // Selects the chosen source's row, or clears the selection when no row is the choice.
+        void selectChosen();
         // Chooses the list row at this position.
         void onPick(std::size_t row);
         // Reads the typed topic and field. A valid pair becomes the source; anything else clears the choice.
@@ -67,8 +98,10 @@ namespace winrt::TelaViva::implementation
         void chooseSource(const std::string& topic, const std::string& field, bool fromList);
         void onKindChanged();
         const AddSensorDialog::Candidate* findCandidate(const std::string& topic, const std::string& field) const;
-        // Shows the details of the chosen source: the boolean texts, the current value and the Add button state.
+        // Shows the details of the chosen source: the boolean texts, the current value, when it arrived and the Add button state.
         void updateDetails();
+        // Refreshes the arrival line of the chosen source, which counts up with the clock. Writes the text only when it changed.
+        void updateArrivalText();
         bool isBoolean();
         // The Add button rule: a chosen source, a type it allows, a valid topic, field and availability topic, a name,
         // valid boolean texts for a boolean sensor, and room in the sensor list.
@@ -87,11 +120,8 @@ namespace winrt::TelaViva::implementation
         bool truncated_ = false;
 
         std::vector<Candidate> candidates_;
-        // Identifies the rows: the topic, field and kinds of each candidate, in order.
-        std::string listKey_;
-        // The candidate index of each row, and the value text of each row, in row order.
-        std::vector<std::size_t> visible_;
-        std::vector<winrt::Microsoft::UI::Xaml::Controls::TextBlock> valueTexts_;
+        // The rows in list order, one per visible candidate.
+        std::vector<Row> rows_;
 
         // The chosen source. hasChoice_ is false until a valid topic and field are chosen.
         bool hasChoice_ = false;

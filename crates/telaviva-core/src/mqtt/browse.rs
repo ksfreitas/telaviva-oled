@@ -27,6 +27,8 @@ struct Entry {
     retained: bool,
     is_availability: bool,
     fields: Vec<Field>,
+    /// Time of the last message on this topic, on the handle's clock.
+    received_at_ms: u64,
 }
 
 struct Field {
@@ -37,9 +39,9 @@ struct Field {
 }
 
 impl Browser {
-    /// Replaces what is known about `topic` with this message. A new topic is ignored when the
-    /// list is full, and a topic or field that the settings cannot store is skipped.
-    pub(crate) fn add(&mut self, topic: &str, payload: &[u8], retain: bool) {
+    /// Replaces what is known about `topic` with this message, received at `now`. A new topic is
+    /// ignored when the list is full, and a topic or field that the settings cannot store is skipped.
+    pub(crate) fn add(&mut self, now: u64, topic: &str, payload: &[u8], retain: bool) {
         if topic.len() > MAX_STORED_BYTES {
             self.truncated = true;
             return;
@@ -59,6 +61,7 @@ impl Browser {
                 retained: retain,
                 is_availability,
                 fields,
+                received_at_ms: now,
             },
         );
     }
@@ -71,7 +74,8 @@ impl Browser {
         self.truncated
     }
 
-    /// Every listed topic in topic order, with its fields and suggested availability topic.
+    /// Every listed topic in topic order, with its fields, its suggested availability topic and the
+    /// time its last message arrived.
     pub(crate) fn topics(&self) -> Vec<Value> {
         self.topics
             .iter()
@@ -81,6 +85,7 @@ impl Browser {
                     "retained": entry.retained,
                     "fields": entry.fields.iter().map(field_json).collect::<Vec<Value>>(),
                     "availability_topic": self.availability_topic(topic),
+                    "received_at_ms": entry.received_at_ms,
                 })
             })
             .collect()
@@ -180,19 +185,10 @@ fn collect_child(
         Value::String(_) | Value::Number(_) | Value::Bool(_) => {
             if depth > MAX_DEPTH {
                 *truncated = true;
-            } else if let Some(text) = leaf_text(child) {
+            } else if let Some(text) = value::leaf_text(child) {
                 push_field(fields, pointer, &text, truncated);
             }
         }
-    }
-}
-
-/// The text of a string, number or boolean. A string is trimmed, as in `value::text_of`.
-fn leaf_text(leaf: &Value) -> Option<String> {
-    match leaf {
-        Value::String(text) => Some(text.trim().to_owned()),
-        Value::Number(_) | Value::Bool(_) => Some(leaf.to_string()),
-        Value::Null | Value::Object(_) | Value::Array(_) => None,
     }
 }
 
@@ -278,21 +274,22 @@ mod tests {
     /// The first field listed for a single message on topic "t".
     fn first_field(payload: &[u8]) -> Value {
         let mut browser = Browser::default();
-        browser.add("t", payload, false);
+        browser.add(0, "t", payload, false);
         topic_json(&browser, "t")["fields"][0].clone()
     }
 
     #[test]
     fn plain_text_is_one_field_with_an_empty_pointer() {
         let mut browser = Browser::default();
-        browser.add("sensor/temp", b" 22.5 \n", false);
+        browser.add(0, "sensor/temp", b" 22.5 \n", false);
         assert_eq!(
             browser.topics(),
             vec![json!({
                 "topic": "sensor/temp",
                 "retained": false,
                 "fields": [{"field": "", "text": "22.5", "kinds": ["numeric"]}],
-                "availability_topic": ""
+                "availability_topic": "",
+                "received_at_ms": 0
             })]
         );
         assert!(!browser.truncated());
@@ -302,6 +299,7 @@ mod tests {
     fn json_object_leaves_are_fields_with_pointers() {
         let mut browser = Browser::default();
         browser.add(
+            0,
             "zigbee2mqtt/office",
             br#"{"illuminance": 142, "occupancy": true}"#,
             true,
@@ -316,7 +314,8 @@ mod tests {
                     {"field": "/occupancy", "text": "true", "kinds": ["boolean"],
                      "pair": ["true", "false"]}
                 ],
-                "availability_topic": ""
+                "availability_topic": "",
+                "received_at_ms": 0
             })]
         );
     }
@@ -324,8 +323,9 @@ mod tests {
     #[test]
     fn zigbee2mqtt_device_suggests_its_availability_topic() {
         let mut browser = Browser::default();
-        browser.add("zigbee2mqtt/office", br#"{"illuminance": 142}"#, true);
+        browser.add(0, "zigbee2mqtt/office", br#"{"illuminance": 142}"#, true);
         browser.add(
+            0,
             "zigbee2mqtt/office/availability",
             br#"{"state":"online"}"#,
             false,
@@ -337,13 +337,15 @@ mod tests {
                     "topic": "zigbee2mqtt/office",
                     "retained": true,
                     "fields": [{"field": "/illuminance", "text": "142", "kinds": ["numeric"]}],
-                    "availability_topic": "zigbee2mqtt/office/availability"
+                    "availability_topic": "zigbee2mqtt/office/availability",
+                    "received_at_ms": 0
                 }),
                 json!({
                     "topic": "zigbee2mqtt/office/availability",
                     "retained": false,
                     "fields": [{"field": "/state", "text": "online", "kinds": []}],
-                    "availability_topic": ""
+                    "availability_topic": "",
+                    "received_at_ms": 0
                 }),
             ]
         );
@@ -352,8 +354,8 @@ mod tests {
     #[test]
     fn esphome_sensor_suggests_the_device_status_topic() {
         let mut browser = Browser::default();
-        browser.add("room/sensor/lux/state", b"142.5", true);
-        browser.add("room/status", b"online", true);
+        browser.add(0, "room/sensor/lux/state", b"142.5", true);
+        browser.add(0, "room/status", b"online", true);
         assert_eq!(
             topic_json(&browser, "room/sensor/lux/state")["availability_topic"],
             "room/status"
@@ -367,15 +369,16 @@ mod tests {
     #[test]
     fn tasmota_telemetry_suggests_the_lwt_topic() {
         let mut browser = Browser::default();
-        browser.add("tele/plug/SENSOR", br#"{"ENERGY":{"Power":5.5}}"#, false);
-        browser.add("tele/plug/LWT", b"Online", true);
+        browser.add(0, "tele/plug/SENSOR", br#"{"ENERGY":{"Power":5.5}}"#, false);
+        browser.add(0, "tele/plug/LWT", b"Online", true);
         assert_eq!(
             topic_json(&browser, "tele/plug/SENSOR"),
             json!({
                 "topic": "tele/plug/SENSOR",
                 "retained": false,
                 "fields": [{"field": "/ENERGY/Power", "text": "5.5", "kinds": ["numeric"]}],
-                "availability_topic": "tele/plug/LWT"
+                "availability_topic": "tele/plug/LWT",
+                "received_at_ms": 0
             })
         );
         // A topic is never its own availability topic.
@@ -388,8 +391,8 @@ mod tests {
     #[test]
     fn tasmota_state_topic_suggests_the_lwt_topic() {
         let mut browser = Browser::default();
-        browser.add("tele/plug/STATE", br#"{"POWER":"ON"}"#, false);
-        browser.add("tele/plug/LWT", b"Online", true);
+        browser.add(0, "tele/plug/STATE", br#"{"POWER":"ON"}"#, false);
+        browser.add(0, "tele/plug/LWT", b"Online", true);
         assert_eq!(
             topic_json(&browser, "tele/plug/STATE")["availability_topic"],
             "tele/plug/LWT"
@@ -399,9 +402,9 @@ mod tests {
     #[test]
     fn suggestion_skips_listed_topics_that_are_not_availability_messages() {
         let mut browser = Browser::default();
-        browser.add("zigbee2mqtt/office", br#"{"illuminance": 142}"#, true);
-        browser.add("zigbee2mqtt/office/availability", b"hello", false);
-        browser.add("zigbee2mqtt/status", b"offline", true);
+        browser.add(0, "zigbee2mqtt/office", br#"{"illuminance": 142}"#, true);
+        browser.add(0, "zigbee2mqtt/office/availability", b"hello", false);
+        browser.add(0, "zigbee2mqtt/status", b"offline", true);
         assert_eq!(
             topic_json(&browser, "zigbee2mqtt/office")["availability_topic"],
             "zigbee2mqtt/status"
@@ -411,9 +414,9 @@ mod tests {
     #[test]
     fn own_availability_topic_comes_before_the_parents() {
         let mut browser = Browser::default();
-        browser.add("x/y", b"1", false);
-        browser.add("x/y/availability", b"online", false);
-        browser.add("x/availability", b"online", false);
+        browser.add(0, "x/y", b"1", false);
+        browser.add(0, "x/y/availability", b"online", false);
+        browser.add(0, "x/availability", b"online", false);
         assert_eq!(
             topic_json(&browser, "x/y")["availability_topic"],
             "x/y/availability"
@@ -423,9 +426,9 @@ mod tests {
     #[test]
     fn nearest_parent_comes_before_further_ones() {
         let mut browser = Browser::default();
-        browser.add("a/b/c", b"1", false);
-        browser.add("a/status", b"online", false);
-        browser.add("a/b/availability", b"online", false);
+        browser.add(0, "a/b/c", b"1", false);
+        browser.add(0, "a/status", b"online", false);
+        browser.add(0, "a/b/availability", b"online", false);
         assert_eq!(
             topic_json(&browser, "a/b/c")["availability_topic"],
             "a/b/availability"
@@ -435,9 +438,9 @@ mod tests {
     #[test]
     fn parent_suffixes_are_tried_in_order() {
         let mut browser = Browser::default();
-        browser.add("a/b", b"1", false);
-        browser.add("a/LWT", b"online", false);
-        browser.add("a/status", b"offline", false);
+        browser.add(0, "a/b", b"1", false);
+        browser.add(0, "a/LWT", b"online", false);
+        browser.add(0, "a/status", b"offline", false);
         assert_eq!(
             topic_json(&browser, "a/b")["availability_topic"],
             "a/status"
@@ -447,28 +450,28 @@ mod tests {
     #[test]
     fn a_topic_is_not_suggested_as_its_own_availability_topic() {
         let mut browser = Browser::default();
-        browser.add("a/LWT", b"online", false);
+        browser.add(0, "a/LWT", b"online", false);
         assert_eq!(topic_json(&browser, "a/LWT")["availability_topic"], "");
     }
 
     #[test]
     fn a_suggestion_must_be_listed() {
         let mut browser = Browser::default();
-        browser.add("x/y", b"1", false);
+        browser.add(0, "x/y", b"1", false);
         assert_eq!(topic_json(&browser, "x/y")["availability_topic"], "");
     }
 
     #[test]
     fn pointer_escapes_tilde_and_slash() {
         let mut browser = Browser::default();
-        browser.add("t", br#"{"a/b": 1, "m~n": 2}"#, false);
+        browser.add(0, "t", br#"{"a/b": 1, "m~n": 2}"#, false);
         assert_eq!(field_names(&browser, "t"), vec!["/a~1b", "/m~0n"]);
     }
 
     #[test]
     fn arrays_use_indices_and_nulls_are_skipped() {
         let mut browser = Browser::default();
-        browser.add("t", br#"[10, null, "x", true]"#, false);
+        browser.add(0, "t", br#"[10, null, "x", true]"#, false);
         assert_eq!(
             topic_json(&browser, "t")["fields"],
             json!([
@@ -483,7 +486,7 @@ mod tests {
     #[test]
     fn empty_object_has_no_fields_and_is_not_truncated() {
         let mut browser = Browser::default();
-        browser.add("t", b"{}", false);
+        browser.add(0, "t", b"{}", false);
         assert!(field_names(&browser, "t").is_empty());
         assert!(!browser.truncated());
     }
@@ -504,7 +507,7 @@ mod tests {
     #[test]
     fn leaves_nested_four_levels_are_kept() {
         let mut browser = Browser::default();
-        browser.add("t", br#"{"a":{"b":{"c":{"d":1}}}}"#, false);
+        browser.add(0, "t", br#"{"a":{"b":{"c":{"d":1}}}}"#, false);
         assert_eq!(field_names(&browser, "t"), vec!["/a/b/c/d"]);
         assert!(!browser.truncated());
     }
@@ -512,7 +515,7 @@ mod tests {
     #[test]
     fn leaves_deeper_than_four_levels_are_dropped_and_truncate() {
         let mut browser = Browser::default();
-        browser.add("t", br#"{"a":{"b":{"c":{"d":7,"e":{"f":2}}}}}"#, false);
+        browser.add(0, "t", br#"{"a":{"b":{"c":{"d":7,"e":{"f":2}}}}}"#, false);
         assert_eq!(
             topic_json(&browser, "t")["fields"],
             json!([{"field": "/a/b/c/d", "text": "7", "kinds": ["numeric"]}])
@@ -523,7 +526,7 @@ mod tests {
     #[test]
     fn deep_containers_without_leaves_do_not_truncate() {
         let mut browser = Browser::default();
-        browser.add("t", br#"{"a":{"b":{"c":{"d":{"e":null}}}}}"#, false);
+        browser.add(0, "t", br#"{"a":{"b":{"c":{"d":{"e":null}}}}}"#, false);
         assert!(field_names(&browser, "t").is_empty());
         assert!(!browser.truncated());
     }
@@ -572,7 +575,7 @@ mod tests {
     fn kinds_are_decided_on_the_full_text_while_the_text_is_cut() {
         let text = format!("1{}", "0".repeat(99));
         let mut browser = Browser::default();
-        browser.add("t", text.as_bytes(), false);
+        browser.add(0, "t", text.as_bytes(), false);
         let field = topic_json(&browser, "t")["fields"][0].clone();
         assert_eq!(field["kinds"], json!(["numeric"]));
         assert_eq!(field["text"].as_str().map(|s| s.chars().count()), Some(64));
@@ -583,7 +586,7 @@ mod tests {
     fn shown_text_is_cut_to_64_characters_at_a_char_boundary() {
         let text = "é".repeat(70);
         let mut browser = Browser::default();
-        browser.add("t", text.as_bytes(), false);
+        browser.add(0, "t", text.as_bytes(), false);
         let field = topic_json(&browser, "t")["fields"][0].clone();
         assert_eq!(field["text"], "é".repeat(64).as_str());
         assert_eq!(field["kinds"], json!([]));
@@ -594,7 +597,7 @@ mod tests {
     fn shown_text_of_exactly_64_characters_is_not_truncated() {
         let text = "a".repeat(64);
         let mut browser = Browser::default();
-        browser.add("t", text.as_bytes(), false);
+        browser.add(0, "t", text.as_bytes(), false);
         assert!(!browser.truncated());
     }
 
@@ -604,7 +607,7 @@ mod tests {
             .map(|index| (format!("k{index:02}"), json!(index)))
             .collect();
         let mut browser = Browser::default();
-        browser.add("t", Value::Object(object).to_string().as_bytes(), false);
+        browser.add(0, "t", Value::Object(object).to_string().as_bytes(), false);
         let names = field_names(&browser, "t");
         assert_eq!(names.len(), MAX_FIELDS);
         assert_eq!(names.last().map(String::as_str), Some("/k63"));
@@ -619,14 +622,14 @@ mod tests {
         let mut browser = Browser::default();
         let mut object = Map::new();
         object.insert(fits.clone(), json!(1));
-        browser.add("t", Value::Object(object).to_string().as_bytes(), false);
+        browser.add(0, "t", Value::Object(object).to_string().as_bytes(), false);
         assert_eq!(field_names(&browser, "t"), vec![format!("/{fits}")]);
         assert!(!browser.truncated());
 
         let mut browser = Browser::default();
         let mut object = Map::new();
         object.insert(too_long, json!(1));
-        browser.add("t", Value::Object(object).to_string().as_bytes(), false);
+        browser.add(0, "t", Value::Object(object).to_string().as_bytes(), false);
         assert!(field_names(&browser, "t").is_empty());
         assert!(browser.truncated());
     }
@@ -634,12 +637,12 @@ mod tests {
     #[test]
     fn topic_longer_than_256_bytes_is_skipped() {
         let mut browser = Browser::default();
-        browser.add(&"a".repeat(257), b"1", false);
+        browser.add(0, &"a".repeat(257), b"1", false);
         assert!(browser.topics().is_empty());
         assert!(browser.truncated());
 
         browser.clear();
-        browser.add(&"a".repeat(256), b"1", false);
+        browser.add(0, &"a".repeat(256), b"1", false);
         assert_eq!(browser.topics().len(), 1);
         assert!(!browser.truncated());
     }
@@ -647,14 +650,15 @@ mod tests {
     #[test]
     fn non_utf8_payload_lists_the_topic_without_fields() {
         let mut browser = Browser::default();
-        browser.add("bin/x", &[0xC3, 0x28], true);
+        browser.add(0, "bin/x", &[0xC3, 0x28], true);
         assert_eq!(
             browser.topics(),
             vec![json!({
                 "topic": "bin/x",
                 "retained": true,
                 "fields": [],
-                "availability_topic": ""
+                "availability_topic": "",
+                "received_at_ms": 0
             })]
         );
         assert!(!browser.truncated());
@@ -665,12 +669,12 @@ mod tests {
         let mut payload = b"12".to_vec();
         payload.resize(MAX_MESSAGE, b' ');
         let mut browser = Browser::default();
-        browser.add("big/x", &payload, false);
+        browser.add(0, "big/x", &payload, false);
         assert_eq!(field_names(&browser, "big/x"), vec![""]);
         assert!(!browser.truncated());
 
         payload.push(b' ');
-        browser.add("big/x", &payload, false);
+        browser.add(0, "big/x", &payload, false);
         assert!(field_names(&browser, "big/x").is_empty());
         assert_eq!(topic_json(&browser, "big/x")["topic"], "big/x");
         assert!(browser.truncated());
@@ -680,16 +684,16 @@ mod tests {
     fn new_topics_stop_at_the_limit_but_known_topics_still_update() {
         let mut browser = Browser::default();
         for index in 0..MAX_TOPICS {
-            browser.add(&format!("t/{index}"), b"1", false);
+            browser.add(0, &format!("t/{index}"), b"1", false);
         }
         assert!(!browser.truncated());
 
-        browser.add("t/extra", b"1", false);
+        browser.add(0, "t/extra", b"1", false);
         assert!(browser.truncated());
         assert_eq!(browser.topics().len(), MAX_TOPICS);
         assert!(topic_json(&browser, "t/extra").is_null());
 
-        browser.add("t/0", b"2", true);
+        browser.add(0, "t/0", b"2", true);
         assert_eq!(browser.topics().len(), MAX_TOPICS);
         assert_eq!(
             topic_json(&browser, "t/0"),
@@ -697,7 +701,8 @@ mod tests {
                 "topic": "t/0",
                 "retained": true,
                 "fields": [{"field": "", "text": "2", "kinds": ["numeric"]}],
-                "availability_topic": ""
+                "availability_topic": "",
+                "received_at_ms": 0
             })
         );
     }
@@ -705,15 +710,16 @@ mod tests {
     #[test]
     fn a_new_message_replaces_the_previous_one() {
         let mut browser = Browser::default();
-        browser.add("t/x", b"1", true);
-        browser.add("t/x", b"two", false);
+        browser.add(0, "t/x", b"1", true);
+        browser.add(0, "t/x", b"two", false);
         assert_eq!(
             browser.topics(),
             vec![json!({
                 "topic": "t/x",
                 "retained": false,
                 "fields": [{"field": "", "text": "two", "kinds": []}],
-                "availability_topic": ""
+                "availability_topic": "",
+                "received_at_ms": 0
             })]
         );
     }
@@ -721,9 +727,9 @@ mod tests {
     #[test]
     fn topics_are_sorted_by_topic() {
         let mut browser = Browser::default();
-        browser.add("b/x", b"1", false);
-        browser.add("a/x", b"1", false);
-        browser.add("c/x", b"1", false);
+        browser.add(0, "b/x", b"1", false);
+        browser.add(0, "a/x", b"1", false);
+        browser.add(0, "c/x", b"1", false);
         let order: Vec<Value> = browser
             .topics()
             .iter()
@@ -733,10 +739,20 @@ mod tests {
     }
 
     #[test]
+    fn received_at_ms_is_the_time_of_the_last_message_on_the_topic() {
+        let mut browser = Browser::default();
+        browser.add(100, "t/x", b"1", false);
+        browser.add(250, "t/x", b"2", false);
+        browser.add(300, "t/y", b"3", false);
+        assert_eq!(topic_json(&browser, "t/x")["received_at_ms"], 250);
+        assert_eq!(topic_json(&browser, "t/y")["received_at_ms"], 300);
+    }
+
+    #[test]
     fn clear_forgets_topics_and_truncated() {
         let mut browser = Browser::default();
-        browser.add(&"a".repeat(300), b"1", false);
-        browser.add("t", b"1", false);
+        browser.add(0, &"a".repeat(300), b"1", false);
+        browser.add(0, "t", b"1", false);
         assert!(browser.truncated());
         browser.clear();
         assert!(browser.topics().is_empty());

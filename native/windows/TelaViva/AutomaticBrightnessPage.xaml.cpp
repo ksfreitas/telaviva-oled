@@ -575,17 +575,36 @@ namespace winrt::TelaViva::implementation
                                                                         const telaviva::SensorCurvePoint& point)
     {
         const winrt::hstring title = pointText(point);
+        const std::wstring valueText = telaviva::host::formatSensorNumber(point.value);
+
+        // Edit opens the dialog prefilled with this point. Save matches the point by its stored value, not by the rounded text.
+        const winrt::hstring editTitle = loc("ambient.sensor.edit");
+        xc::Button editButton;
+        editButton.Content(winrt::box_value(editTitle));
+        std::wstring editName = loc("sensorPoint.editTitle").c_str();
+        editName += L" " + valueText;
+        xaml::Automation::AutomationProperties::SetName(editButton, winrt::hstring{ editName });
+        editButton.Click([this, monitorId, sensorId, point](auto const&, auto const&) {
+            showSensorPointDialog(monitorId, sensorId, false, point);
+        });
+
         const winrt::hstring removeTitle = loc("calibration.remove");
         xc::Button removeButton;
         removeButton.Content(winrt::box_value(removeTitle));
         std::wstring removeName = removeTitle.c_str();
-        removeName += L" " + telaviva::host::formatSensorNumber(point.value);
+        removeName += L" " + valueText;
         xaml::Automation::AutomationProperties::SetName(removeButton, winrt::hstring{ removeName });
         const double value = point.value;
         removeButton.Click([this, monitorId, sensorId, value](auto const&, auto const&) {
             removeSensorPoint(monitorId, sensorId, value);
         });
-        return telaviva::host::MakeChildRow(title, winrt::hstring{}, removeButton);
+
+        xc::StackPanel controls;
+        controls.Orientation(xc::Orientation::Horizontal);
+        controls.Spacing(8);
+        controls.Children().Append(editButton);
+        controls.Children().Append(removeButton);
+        return telaviva::host::MakeChildRow(title, winrt::hstring{}, controls);
     }
 
     xaml::FrameworkElement AutomaticBrightnessPage::buildSensorAddRow(const std::string& monitorId,
@@ -650,13 +669,14 @@ namespace winrt::TelaViva::implementation
         }
     }
 
-    void AutomaticBrightnessPage::showSensorPointDialog(const std::string& monitorId, const std::string& sensorId, bool currentLight)
+    void AutomaticBrightnessPage::showSensorPointDialog(const std::string& monitorId, const std::string& sensorId, bool currentLight,
+                                                        std::optional<telaviva::SensorCurvePoint> editing)
     {
         if (!host_) {
             return;
         }
         auto dialog = winrt::make<winrt::TelaViva::implementation::SensorPointDialog>();
-        winrt::get_self<winrt::TelaViva::implementation::SensorPointDialog>(dialog)->Start(host_, monitorId, sensorId, currentLight);
+        winrt::get_self<winrt::TelaViva::implementation::SensorPointDialog>(dialog)->Start(host_, monitorId, sensorId, currentLight, editing);
         dialog.XamlRoot(XamlRoot());
         sensorPoint_ = dialog;
         dialog.ShowAsync();

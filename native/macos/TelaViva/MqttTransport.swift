@@ -57,7 +57,7 @@ final class NetworkMqttTransport: MqttTransport {
             onClosed?(id, "unreachable")
             return
         }
-        let parameters = tls ? NWParameters.tls : NWParameters.tcp
+        let parameters = tls ? NetworkMqttTransport.tlsParameters() : NWParameters.tcp
         let nwConnection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: parameters)
         connections[id] = nwConnection
         nwConnection.stateUpdateHandler = { [weak self, weak nwConnection] state in
@@ -65,6 +65,14 @@ final class NetworkMqttTransport: MqttTransport {
             self.handleState(state, connection: nwConnection, id: id)
         }
         nwConnection.start(queue: queue)
+    }
+
+    /// TLS parameters with the system's certificate checks and a minimum protocol version of TLS 1.2, so an older version
+    /// is never negotiated. Certificate checks are not relaxed.
+    static func tlsParameters() -> NWParameters {
+        let tlsOptions = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
+        return NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
     }
 
     /// Runs on `queue`. A connection that is waiting or has failed ends its attempt with the mapped code.

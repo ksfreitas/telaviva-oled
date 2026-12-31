@@ -8,8 +8,9 @@ mod session;
 pub(crate) mod value;
 
 use self::browse::Browser;
-use self::session::{Numbers, Purpose, Reading, SensorReading, Session, State};
+use self::session::{Numbers, Purpose, SensorReading, Session, State};
 use crate::sensors::settings::{SensorItem, SensorSettings, ServerSettings};
+use crate::sensors::SensorValue;
 use crate::strict_json::parse_object;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -213,11 +214,13 @@ impl Mqtt {
         effects
     }
 
-    /// The earliest deadline of either session.
+    /// The earliest deadline of either session, or of a sensor_state change that waits for its
+    /// second.
     fn next_deadline(&self) -> Option<u64> {
         [
             self.main.next_deadline(),
             self.browse.as_ref().and_then(Session::next_deadline),
+            self.sensor_state_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -251,22 +254,18 @@ impl Mqtt {
         .to_string()
     }
 
-    /// The sensor_state to submit now, if one is due. A change of the connection, the error, or
-    /// a sensor's status, value or live flag is due at once. A change of received_at_ms alone is
-    /// due only a second after the last emission.
+    /// The sensor_state to submit now, if one is due. A change of the connection, the error, or a
+    /// sensor's status, live flag or boolean value is due at once. A change of a numeric value, or
+    /// of received_at_ms alone, is due only a second after the last emission.
     fn sensor_state(&mut self, now: u64) -> Option<Effect> {
         if !self.configured {
             return None;
         }
-        let snapshot = SensorSnapshot {
-            connection: self.main.state(),
-            error: self.main.error(),
-            values: self.main.sensor_readings(),
-        };
+        let snapshot = self.snapshot();
         let due = match &self.last_emitted {
             None => true,
             Some(last) => {
-                last.snapshot.differs_beyond_receipt(&snapshot)
+                last.snapshot.differs_at_once(&snapshot)
                     || (last.snapshot != snapshot
                         && now.saturating_sub(last.at_ms) >= RECEIVED_AT_INTERVAL_MS)
             }
@@ -281,6 +280,23 @@ impl Mqtt {
         });
         Some(Effect::SubmitCommand { command })
     }
+
+    /// The sensor state as it stands now, without its time.
+    fn snapshot(&self) -> SensorSnapshot {
+        SensorSnapshot {
+            connection: self.main.state(),
+            error: self.main.error(),
+            values: self.main.sensor_readings(),
+        }
+    }
+
+    /// When a sensor_state change that is not sent at once becomes due: a second after the last
+    /// emission. None when the last emission is still current.
+    fn sensor_state_deadline(&self) -> Option<u64> {
+        let last = self.last_emitted.as_ref()?;
+        (last.snapshot != self.snapshot())
+            .then(|| last.at_ms.saturating_add(RECEIVED_AT_INTERVAL_MS))
+    }
 }
 
 /// What a sensor_state carried, without its time.
@@ -292,16 +308,28 @@ struct SensorSnapshot {
 }
 
 impl SensorSnapshot {
-    /// True when the two differ in something other than the time of a message: the connection,
-    /// the error, or a sensor's status, value or live flag.
-    fn differs_beyond_receipt(&self, other: &Self) -> bool {
+    /// True when the two differ in something that is sent at once: the connection, the error, or
+    /// a sensor's status, live flag or boolean value. A numeric value and received_at_ms do not
+    /// count here.
+    fn differs_at_once(&self, other: &Self) -> bool {
         self.connection != other.connection
             || self.error != other.error
             || self.values.len() != other.values.len()
             || self.values.iter().zip(&other.values).any(|(a, b)| {
-                a.id != b.id || a.status != b.status || a.value != b.value || a.live != b.live
+                a.id != b.id
+                    || a.status != b.status
+                    || a.live != b.live
+                    || (a.value != b.value && !both_numbers(a.value, b.value))
             })
     }
+}
+
+/// True when both values are numbers. A change between two numbers is sent a second apart at most.
+fn both_numbers(a: Option<SensorValue>, b: Option<SensorValue>) -> bool {
+    matches!(
+        (a, b),
+        (Some(SensorValue::Number(_)), Some(SensorValue::Number(_)))
+    )
 }
 
 /// The last sensor_state submitted, and the time it was submitted.
@@ -324,19 +352,10 @@ fn sensor_json(reading: &SensorReading) -> Value {
     json!({
         "id": reading.id,
         "status": reading.status.as_str(),
-        "value": reading.value.map(Reading::to_json),
+        "value": reading.value.map(SensorValue::to_json),
         "live": reading.live,
         "received_at_ms": reading.received_at_ms,
     })
-}
-
-impl Reading {
-    fn to_json(self) -> Value {
-        match self {
-            Reading::Number(number) => json!(number),
-            Reading::Boolean(flag) => json!(flag),
-        }
-    }
 }
 
 /// What the shell must do, in order.
@@ -1053,6 +1072,7 @@ mod tests {
             &publish("zigbee/office", br#"{"illuminance": 142}"#, false),
         );
         assert!(of_type(&out, "submit_command").is_empty());
+        assert_eq!(deadline(&out), Some(2_000));
         let out = step(&mut mqtt, tick(1_999));
         assert!(of_type(&out, "submit_command").is_empty());
         // At 2000 ms a second has passed since the emission at 1000 ms, so the newer time goes out.
@@ -1064,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_value_or_status_is_emitted_at_once_within_a_second() {
+    fn a_numeric_change_within_a_second_waits_and_a_status_change_is_sent_at_once() {
         let mut mqtt = Mqtt::new();
         let connection = connect_main(&mut mqtt, 0, office());
         receive(
@@ -1073,25 +1093,109 @@ mod tests {
             1_000,
             &publish("zigbee/office", br#"{"illuminance": 142}"#, false),
         );
+        // 100 ms after the emission at 1000 ms, a numeric change waits until 2000 ms.
         let out = receive(
             &mut mqtt,
             connection,
             1_100,
             &publish("zigbee/office", br#"{"illuminance": 150}"#, false),
         );
-        let value = last_state(&out).expect("state")["values"][0].clone();
-        assert_eq!(value["value"], 150.0);
-        assert_eq!(value["received_at_ms"], 1_100);
+        assert!(of_type(&out, "submit_command").is_empty());
+        assert_eq!(deadline(&out), Some(2_000));
+        // A status change is sent at once, and it carries the latest value.
         let out = receive(
             &mut mqtt,
             connection,
             1_200,
             &publish("zigbee/office/availability", b"offline", true),
         );
-        assert_eq!(
-            last_state(&out).expect("state")["values"][0]["status"],
-            "offline"
+        let state = last_state(&out).expect("state");
+        assert_eq!(state["values"][0]["status"], "offline");
+        assert_eq!(state["values"][0]["received_at_ms"], 1_100);
+    }
+
+    #[test]
+    fn a_burst_of_numeric_changes_is_sent_at_once_and_then_once_a_second_later_with_the_last_value()
+    {
+        let mut mqtt = Mqtt::new();
+        let connection = connect_main(&mut mqtt, 0, office());
+        // The first reading is a status change: it is sent at once and starts the second.
+        receive(
+            &mut mqtt,
+            connection,
+            1_000,
+            &publish("zigbee/office", br#"{"illuminance": 142}"#, false),
         );
+        // Two seconds later, a numeric change is sent at once.
+        let out = receive(
+            &mut mqtt,
+            connection,
+            3_000,
+            &publish("zigbee/office", br#"{"illuminance": 150}"#, false),
+        );
+        assert_eq!(
+            last_state(&out).expect("state")["values"][0]["value"],
+            150.0
+        );
+        // The rest of the burst falls within a second of that emission, so it waits until 4000 ms.
+        for (now, lux) in [(3_100, 160), (3_200, 170)] {
+            let payload = format!(r#"{{"illuminance": {lux}}}"#);
+            let out = receive(
+                &mut mqtt,
+                connection,
+                now,
+                &publish("zigbee/office", payload.as_bytes(), false),
+            );
+            assert!(of_type(&out, "submit_command").is_empty(), "at {now} ms");
+            assert_eq!(deadline(&out), Some(4_000), "at {now} ms");
+        }
+        let out = step(&mut mqtt, tick(3_999));
+        assert!(of_type(&out, "submit_command").is_empty());
+        let out = step(&mut mqtt, tick(4_000));
+        assert_eq!(of_type(&out, "submit_command").len(), 1);
+        assert_eq!(
+            last_state(&out).expect("state")["values"][0]["value"],
+            170.0
+        );
+    }
+
+    #[test]
+    fn a_boolean_change_is_sent_at_once_within_a_second() {
+        let mut mqtt = Mqtt::new();
+        let desk = json!({
+            "id": "p-1", "name": "Desk", "kind": "boolean", "topic": "zigbee/desk",
+            "field": "/occupancy", "availability_topic": "", "present": "true", "absent": "false"
+        });
+        let connection = connect_main(&mut mqtt, 0, vec![desk]);
+        receive(
+            &mut mqtt,
+            connection,
+            1_000,
+            &publish("zigbee/desk", br#"{"occupancy": true}"#, false),
+        );
+        let out = receive(
+            &mut mqtt,
+            connection,
+            1_100,
+            &publish("zigbee/desk", br#"{"occupancy": false}"#, false),
+        );
+        let value = last_state(&out).expect("state")["values"][0].clone();
+        assert_eq!(value["value"], false);
+        assert_eq!(value["live"], true);
+    }
+
+    #[test]
+    fn a_refused_availability_topic_makes_its_sensor_invalid_and_keeps_the_connection() {
+        let mut mqtt = Mqtt::new();
+        let connection = open_main(&mut mqtt, 0, office());
+        receive(&mut mqtt, connection, 0, &connack(0));
+        // Filters in order: zigbee/office, zigbee/office/availability.
+        let out = receive(&mut mqtt, connection, 0, &suback(1, &[0x00, 0x80]));
+        let state = last_state(&out).expect("state");
+        assert_eq!(state["connection"], "connected");
+        assert_eq!(state["error"], "subscribe_denied");
+        assert_eq!(state["values"][0]["status"], "invalid");
+        assert!(closes(&out).is_empty());
     }
 
     #[test]
@@ -1245,6 +1349,7 @@ mod tests {
         assert_eq!(out["browse"]["topics"][0]["topic"], "zigbee/lux");
         assert_eq!(out["browse"]["topics"][0]["fields"][0]["field"], "/lux");
         assert_eq!(out["browse"]["topics"][0]["retained"], true);
+        assert_eq!(out["browse"]["topics"][0]["received_at_ms"], 200);
         let out = step(&mut mqtt, json!({"type": "browse_stop", "now_ms": 400}));
         assert_eq!(closes(&out), vec![connection]);
         assert!(sends(&out).contains(&vec![0xE0, 0x00]));

@@ -118,10 +118,12 @@ public:
     // The sensor point dialog reads and sets a monitor's brightness. Both run on the UI thread.
     std::optional<double> monitorBrightnessPercent(const std::string& monitorId) override;
     void setMonitorBrightness(const std::string& monitorId, double value) override;
+    // Starts the monitor's trial session for the dialog. A session still open is ended first; shutdown ends the last one.
+    std::shared_ptr<telaviva::SensorPointSession> beginSensorPoint(const std::string& monitorId) override;
     uint64_t sensorNowMs() override;
-    bool sensorPasswordSaved(const std::string& host, uint16_t port) override;
+    telaviva::SensorPasswordStatus sensorPasswordStatus(const std::string& host, uint16_t port) override;
     bool saveSensorPassword(const std::string& host, uint16_t port, const std::string& password) override;
-    void forgetSensorPassword(const std::string& host, uint16_t port) override;
+    void sensorServerChanged(const telaviva::SensorServerSettings& previous, const telaviva::SensorServerSettings& updated) override;
     void startSensorBrowse(const telaviva::SensorServerSettings& server) override;
     void stopSensorBrowse() override;
     void listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)> onResult) override;

@@ -215,6 +215,9 @@ public:
         std::string username;
         std::string password;
         bool denyWildcard = false;
+        // Serve TLS with this certificate and key. Both or neither.
+        std::filesystem::path tlsCert;
+        std::filesystem::path tlsKey;
     };
 
     E2eServer() = default;
@@ -379,6 +382,9 @@ E2eServer::Start E2eServer::start(const std::filesystem::path& script, uint16_t 
     if (options.denyWildcard) {
         commandLine += L" --deny-wildcard";
     }
+    if (!options.tlsCert.empty() && !options.tlsKey.empty()) {
+        commandLine += L" --tls-cert \"" + options.tlsCert.wstring() + L"\" --tls-key \"" + options.tlsKey.wstring() + L"\"";
+    }
 
     PROCESS_INFORMATION info{};
     const BOOL created = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
@@ -433,7 +439,7 @@ bool launchServer(E2eServer& server, uint16_t port, const E2eServer::Options& op
     }
     const E2eServer::Start started = server.start(script, port, options);
     if (started == E2eServer::Start::NotInstalled) {
-        std::printf("mqtt_e2e: node is not on PATH, so the end-to-end checks were skipped\n");
+        MISSING_TOOL("mqtt_e2e: node is not on PATH, so the end-to-end checks were skipped");
         return false;
     }
     CHECK(started == E2eServer::Start::Started);
@@ -450,6 +456,126 @@ void expectCleanQuit(E2eServer& server)
     CHECK(errors.find("client published") == std::string::npos);
     CHECK(errors.find("bad command") == std::string::npos);
 }
+
+// ---------------------------------------------------------------------------
+// A self-signed certificate for the TLS check
+// ---------------------------------------------------------------------------
+
+// The openssl on PATH, or Git's copy. PATH is searched entry by entry, so a file in the working folder is never run.
+std::optional<std::filesystem::path> findOpenssl()
+{
+    wchar_t* pathValue = nullptr;
+    size_t length = 0;
+    if (_wdupenv_s(&pathValue, &length, L"PATH") == 0 && pathValue != nullptr) {
+        const std::wstring path(pathValue);
+        std::free(pathValue);
+        std::size_t start = 0;
+        while (start <= path.size()) {
+            std::size_t end = path.find(L';', start);
+            if (end == std::wstring::npos) {
+                end = path.size();
+            }
+            if (end > start) {
+                const std::filesystem::path candidate = std::filesystem::path(path.substr(start, end - start)) / L"openssl.exe";
+                std::error_code ec;
+                if (std::filesystem::exists(candidate, ec)) {
+                    return candidate;
+                }
+            }
+            start = end + 1;
+        }
+    }
+    const std::filesystem::path gitCopy = L"C:\\Program Files\\Git\\usr\\bin\\openssl.exe";
+    std::error_code ec;
+    if (std::filesystem::exists(gitCopy, ec)) {
+        return gitCopy;
+    }
+    return std::nullopt;
+}
+
+// Runs a console program with its output discarded and waits for it. True when it exits with 0 within a minute.
+bool runQuietly(std::wstring commandLine)
+{
+    SECURITY_ATTRIBUTES inheritable{};
+    inheritable.nLength = sizeof(inheritable);
+    inheritable.bInheritHandle = TRUE;
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                             OPEN_EXISTING, 0, nullptr);
+    if (nul == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = nul;
+    startup.hStdOutput = nul;
+    startup.hStdError = nul;
+    PROCESS_INFORMATION info{};
+    const BOOL created = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                        nullptr, &startup, &info);
+    CloseHandle(nul);
+    if (created == FALSE) {
+        return false;
+    }
+    CloseHandle(info.hThread);
+    bool ok = false;
+    if (WaitForSingleObject(info.hProcess, 60000) == WAIT_OBJECT_0) {
+        DWORD code = 1;
+        ok = GetExitCodeProcess(info.hProcess, &code) != FALSE && code == 0;
+    } else {
+        TerminateProcess(info.hProcess, 1);
+    }
+    CloseHandle(info.hProcess);
+    return ok;
+}
+
+// A self-signed certificate for 127.0.0.1, made with openssl in a folder of its own. The folder, the key and the
+// certificate are removed when the object goes, so the key is never kept.
+class SelfSignedCertificate {
+public:
+    enum class Result { Made, ToolMissing, Failed };
+
+    SelfSignedCertificate()
+        : dir_(std::filesystem::temp_directory_path() / (L"telaviva-e2e-tls-" + std::to_wstring(GetTickCount64()))),
+          cert_(dir_ / L"cert.pem"),
+          key_(dir_ / L"key.pem")
+    {
+    }
+
+    ~SelfSignedCertificate()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(dir_, ignored);
+    }
+
+    SelfSignedCertificate(const SelfSignedCertificate&) = delete;
+    SelfSignedCertificate& operator=(const SelfSignedCertificate&) = delete;
+
+    Result make()
+    {
+        const std::optional<std::filesystem::path> openssl = findOpenssl();
+        if (!openssl) {
+            return Result::ToolMissing;
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(dir_, ec);
+        if (ec) {
+            return Result::Failed;
+        }
+        const std::wstring command = L"\"" + openssl->wstring() + L"\" req -x509 -newkey rsa:2048 -nodes -days 2 -keyout \"" +
+                                     key_.wstring() + L"\" -out \"" + cert_.wstring() +
+                                     L"\" -subj \"/CN=127.0.0.1\" -addext \"subjectAltName=IP:127.0.0.1\"";
+        return runQuietly(command) ? Result::Made : Result::Failed;
+    }
+
+    const std::filesystem::path& cert() const { return cert_; }
+    const std::filesystem::path& key() const { return key_; }
+
+private:
+    std::filesystem::path dir_;
+    std::filesystem::path cert_;
+    std::filesystem::path key_;
+};
 
 // ---------------------------------------------------------------------------
 // The Rust core through its C ABI
@@ -608,6 +734,13 @@ bool statusIs(const Look& look, const char* id, SensorStatus status)
 {
     const SensorValueSnapshot* value = findValue(look, id);
     return value != nullptr && value->status == status;
+}
+
+// The last message was not usable: the status is invalid and the sensor holds no value at all.
+bool invalidWithoutValue(const Look& look, const char* id)
+{
+    const SensorValueSnapshot* value = findValue(look, id);
+    return value != nullptr && value->status == SensorStatus::Invalid && !value->number && !value->flag;
 }
 
 // A retained absence: the sensor reads false, but the message is not live.
@@ -1287,4 +1420,57 @@ TEST(mqtt_e2e_diagnostics_and_settings_hold_no_secrets)
     const auto holds = [&settings](const char* text) { return settings.find(text) != std::string::npos ? "yes" : "no"; };
     std::printf("mqtt_e2e secrets: %zu diagnostic lines checked; settings file holds the address %s, the user %s, the topics %s, the sensor names %s; the password is absent\n",
                 rig.diagnostics().size(), holds(kHost), holds(kUser), holds(kLuxTopic), holds(kLuxName));
+}
+
+// Scenario 11: a text on a numeric topic is not a value. The sensor is invalid with no value, and the next number makes it ok.
+TEST(mqtt_e2e_unreadable_text_on_a_numeric_topic_is_invalid_until_a_number_arrives)
+{
+    initApartment();
+    E2eServer server;
+    if (!launchServer(server, 0, {})) {
+        return;
+    }
+    E2eRig rig(L"unreadable");
+    rig.begin(sensorsFor(server.port()), kPassword);
+    CHECK(rig.waitFor(connectedLook, 15s));
+    CHECK(server.publish(kLuxTopic, "not a number", true));
+    CHECK(rig.waitFor([](const Look& l) { return invalidWithoutValue(l, "lux"); }, 15s));
+    CHECK(server.publish(kLuxTopic, "142", true));
+    CHECK(rig.waitFor(lux142, 15s));
+    expectCleanQuit(server);
+}
+
+// Scenario 12: a self-signed certificate is refused as untrusted. No CONNECT reaches the server, and the window after the
+// refusal shows no plaintext retry: the error stays tls_untrusted and the link stays down.
+TEST(mqtt_e2e_self_signed_certificate_is_refused_as_untrusted_without_a_connect)
+{
+    initApartment();
+    SelfSignedCertificate certificate;
+    const SelfSignedCertificate::Result made = certificate.make();
+    if (made == SelfSignedCertificate::Result::ToolMissing) {
+        MISSING_TOOL("mqtt_e2e: openssl is not on PATH and not in Git's usr\\bin, so the TLS check was skipped");
+        return;
+    }
+    CHECK(made == SelfSignedCertificate::Result::Made);
+    if (made != SelfSignedCertificate::Result::Made) {
+        return;
+    }
+    E2eServer::Options options;
+    options.tlsCert = certificate.cert();
+    options.tlsKey = certificate.key();
+    E2eServer server;
+    if (!launchServer(server, 0, options)) {
+        return;
+    }
+    E2eRig rig(L"tls");
+    SensorSettings sensors = sensorsFor(server.port());
+    sensors.server.tls = true;
+    rig.begin(sensors, kPassword);
+    CHECK(rig.waitFor([](const Look& l) { return errorIs(l, "tls_untrusted"); }, 30s));
+    CHECK(rig.holdWhile([](const Look& l) { return errorIs(l, "tls_untrusted") && disconnectedLook(l); }, 8s));
+    CHECK(server.connectTimes().empty());
+    const Look look = rig.look();
+    CHECK(disconnectedLook(look));
+    CHECK(look.parsed && look.snap.sensors.error == std::optional<std::string>("tls_untrusted"));
+    expectCleanQuit(server);
 }

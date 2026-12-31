@@ -734,10 +734,16 @@
     <value>{0} → {1}%</value>
   </data>
   <data name="ambient.sensor.useLight" xml:space="preserve">
-    <value>Usar a luz atual</value>
+    <value>Usar a luz atual…</value>
   </data>
   <data name="ambient.sensor.addValue" xml:space="preserve">
-    <value>Adicionar um valor</value>
+    <value>Adicionar um valor…</value>
+  </data>
+  <data name="ambient.sensor.edit" xml:space="preserve">
+    <value>Editar…</value>
+  </data>
+  <data name="sensorPoint.editTitle" xml:space="preserve">
+    <value>Editar um valor</value>
   </data>
   <data name="ambient.sensorStatus.notConfigured" xml:space="preserve">
     <value>Escolha um sensor e adicione pelo menos dois pontos</value>
@@ -1009,6 +1015,12 @@
   <data name="sensors.password.saved" xml:space="preserve">
     <value>Salva. Digite para substituir.</value>
   </data>
+  <data name="sensors.password.saveFailed" xml:space="preserve">
+    <value>Não foi possível salvar a senha.</value>
+  </data>
+  <data name="sensors.password.unreadable" xml:space="preserve">
+    <value>Não foi possível ler a senha salva. Digite-a novamente.</value>
+  </data>
   <data name="sensors.tls.toggle" xml:space="preserve">
     <value>Criptografar a conexão (TLS)</value>
   </data>
@@ -1087,6 +1099,9 @@
   <data name="sensors.rename" xml:space="preserve">
     <value>Renomear</value>
   </data>
+  <data name="sensors.renameButton" xml:space="preserve">
+    <value>Renomear…</value>
+  </data>
   <data name="sensors.remove.button" xml:space="preserve">
     <value>Remover</value>
   </data>
@@ -1127,7 +1142,7 @@
     <value>Remover “{0}”?</value>
   </data>
   <data name="sensors.remove.confirm.brightness" xml:space="preserve">
-    <value>O brilho automático destes monitores deixa de usá-lo: {0}.</value>
+    <value>Estes monitores perdem as configurações de brilho deste sensor: {0}.</value>
   </data>
   <data name="sensors.remove.confirm.presence" xml:space="preserve">
     <value>A detecção de presença pelo sensor para.</value>

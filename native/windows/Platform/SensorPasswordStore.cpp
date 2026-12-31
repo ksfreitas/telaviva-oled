@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 
@@ -71,27 +70,32 @@ bool SensorPasswordStore::save(const std::string& host, uint16_t port, const std
     return CredWriteW(&credential, 0) != FALSE;
 }
 
-std::optional<std::string> SensorPasswordStore::load(const std::string& host, uint16_t port) const
+SensorPasswordRead SensorPasswordStore::load(const std::string& host, uint16_t port) const
 {
+    SensorPasswordRead read;
     const std::wstring target = toWide(targetName(host, port));
     if (target.empty()) {
-        return std::nullopt;
+        read.status = SensorPasswordStatus::Unreadable;
+        return read;
     }
 
     PCREDENTIALW raw = nullptr;
     if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw)) {
-        return std::nullopt;
+        // Only a missing entry is absent. Any other failure means the store did not give the entry back.
+        read.status = GetLastError() == ERROR_NOT_FOUND ? SensorPasswordStatus::Absent : SensorPasswordStatus::Unreadable;
+        return read;
     }
     const CredentialHandle credential(raw);
 
     if (credential->CredentialBlobSize > kMaxPasswordBytes) {
-        return std::nullopt;
+        read.status = SensorPasswordStatus::Unreadable;
+        return read;
     }
-    std::string password;
+    read.status = SensorPasswordStatus::Present;
     if (credential->CredentialBlobSize > 0 && credential->CredentialBlob != nullptr) {
-        password.assign(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
+        read.password.assign(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
     }
-    return password;
+    return read;
 }
 
 bool SensorPasswordStore::erase(const std::string& host, uint16_t port) const

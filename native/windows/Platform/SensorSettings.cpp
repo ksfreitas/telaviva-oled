@@ -290,16 +290,29 @@ void removeSensor(SensorSettings& settings, const std::string& id)
 SensorUsage sensorUsage(const SensorSettings& settings, const std::string& sensorId)
 {
     SensorUsage usage;
-    if (settings.brightnessEnabled) {
-        for (const auto& [monitorId, monitor] : settings.monitors) {
-            if (monitor.sensorId && *monitor.sensorId == sensorId) {
-                usage.monitorIds.push_back(monitorId);
-            }
+    // The brightness source is not checked: a monitor that names the sensor or keeps points for it is a user of it
+    // even when the source is elsewhere, so removing the sensor still asks first and still clears those references.
+    for (const auto& [monitorId, monitor] : settings.monitors) {
+        const auto curve = monitor.curves.find(sensorId);
+        const bool hasPoints = curve != monitor.curves.end() && !curve->second.empty();
+        if ((monitor.sensorId && *monitor.sensorId == sensorId) || hasPoints) {
+            usage.monitorIds.push_back(monitorId);
         }
     }
     usage.presence = settings.presenceSource != PresenceSource::Camera && settings.presenceSensorId &&
                      *settings.presenceSensorId == sensorId;
     return usage;
+}
+
+std::vector<SensorPasswordKey> passwordKeysToErase(const SensorServerSettings& previous, const SensorServerSettings& updated)
+{
+    if (previous.host.empty()) {
+        return {};
+    }
+    if (previous.host == updated.host && previous.port == updated.port) {
+        return {};
+    }
+    return { SensorPasswordKey{ previous.host, previous.port } };
 }
 
 bool isValidMqttHost(std::string_view host)
@@ -542,6 +555,44 @@ bool removeSensorCurvePoint(SensorSettings& settings, const std::string& monitor
         settings.monitors.erase(monitorIt);
     }
     return true;
+}
+
+bool replaceSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double oldValue,
+                             double newValue, double brightness)
+{
+    // Every check runs before anything changes, so a refused change leaves the curve as it was.
+    if (!isSensorOfKind(settings, sensorId, SensorKind::Numeric) || !std::isfinite(newValue) || !isCurveBrightness(brightness)) {
+        return false;
+    }
+    const auto monitorIt = settings.monitors.find(monitorId);
+    if (monitorIt == settings.monitors.end()) {
+        return false;
+    }
+    const auto curveIt = monitorIt->second.curves.find(sensorId);
+    if (curveIt == monitorIt->second.curves.end()) {
+        return false;
+    }
+    std::vector<SensorCurvePoint>& points = curveIt->second;
+    const auto old = findPointWithValue(points, oldValue);
+    if (old == points.end()) {
+        return false;
+    }
+    // A value already on the curve, other than the point being replaced, would be a second point with the same value.
+    if (newValue != oldValue && findPointWithValue(points, newValue) != points.end()) {
+        return false;
+    }
+    points.erase(old);
+    const auto at = std::upper_bound(points.begin(), points.end(), newValue,
+                                     [](double v, const SensorCurvePoint& point) { return v < point.value; });
+    points.insert(at, SensorCurvePoint{ newValue, brightness });
+    return true;
+}
+
+bool canReplaceSensorCurvePoint(const SensorSettings& settings, const std::string& monitorId, const std::string& sensorId,
+                                double oldValue, double newValue, double brightness)
+{
+    SensorSettings copy = settings;
+    return replaceSensorCurvePoint(copy, monitorId, sensorId, oldValue, newValue, brightness);
 }
 
 std::vector<SensorItem> sensorsOfKind(const SensorSettings& settings, SensorKind kind)

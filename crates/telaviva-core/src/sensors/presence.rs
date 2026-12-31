@@ -198,10 +198,13 @@ impl SensorPresence {
     }
 
     /// Someone is here, so an absence counts again only after presence is reported (FR-027a): after
-    /// an unlock or the end of a screensaver.
+    /// an unlock or the end of a screensaver. The last verdict is forgotten too, so a kept absence
+    /// from before the hold cannot be reported as absent again.
     pub(crate) fn note_someone_here(&mut self) {
         self.need_present = true;
         self.state = State::Unknown;
+        self.last = None;
+        self.shown = "unknown";
     }
 
     pub(crate) fn state(&self) -> State {

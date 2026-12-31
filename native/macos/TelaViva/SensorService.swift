@@ -141,6 +141,14 @@ final class SensorService: ObservableObject {
         passwordStatus = SensorPasswordStatus(key: key, state: .absent)
     }
 
+    /// Erases the passwords that a change of the server leaves behind: the old address's, when its address or port changes
+    /// or the server is removed (`newServer` nil). The rule is `SensorPasswordStore.addressesToForget`.
+    func forgetPasswords(oldServer: SensorServer, newServer: SensorServer?) {
+        for address in SensorPasswordStore.addressesToForget(oldServer: oldServer, newServer: newServer) {
+            forgetPassword(host: address.host, port: address.port)
+        }
+    }
+
     // MARK: Private
 
     /// Sends the latest settings to the driver with the password of the configured server, and the next tick. While

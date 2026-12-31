@@ -74,7 +74,9 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::FrameworkElement makeAddSensorLink();
         void setMonitorSensor(const std::string& monitorId, const std::optional<std::string>& sensorId);
         void removeSensorPoint(const std::string& monitorId, const std::string& sensorId, double value);
-        void showSensorPointDialog(const std::string& monitorId, const std::string& sensorId, bool currentLight);
+        // Opens the sensor point dialog. editing is the stored point to edit; none adds a point.
+        void showSensorPointDialog(const std::string& monitorId, const std::string& sensorId, bool currentLight,
+                                   std::optional<telaviva::SensorCurvePoint> editing = std::nullopt);
 
         telaviva::host::ISettingsHost* host_ = nullptr;
         // Revision the rows were built from; 0 until the first snapshot has arrived.

@@ -3,6 +3,7 @@
 // counted and printed without aborting the test, so one run shows them all.
 // CHECK_EQ needs operator<< for both operands.
 #include <cstdio>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -55,6 +56,29 @@ void checkEqual(const A& a, const B& b, const char* exprA, const char* exprB, co
     ++failedChecks();
 }
 
+// True when TELAVIVA_REQUIRE_NODE is "1". CI sets it, so a missing tool (node, openssl) fails the tests that need it.
+inline bool toolsRequired()
+{
+    char* value = nullptr;
+    size_t length = 0;
+    const bool required =
+        _dupenv_s(&value, &length, "TELAVIVA_REQUIRE_NODE") == 0 && value != nullptr && std::string(value) == "1";
+    std::free(value);
+    return required;
+}
+
+// Called where a test finds a tool it needs missing. Prints the notice; when tools are required it counts a failed check
+// instead. The caller returns at once either way.
+inline void missingTool(const char* notice, const char* file, int line)
+{
+    if (toolsRequired()) {
+        std::printf("%s:%d: %s (TELAVIVA_REQUIRE_NODE is 1)\n", file, line, notice);
+        ++failedChecks();
+        return;
+    }
+    std::printf("%s\n", notice);
+}
+
 // Runs tests whose name contains filter (empty runs all) and returns the exit code.
 inline int runTests(const std::string& filter, bool listOnly)
 {
@@ -94,3 +118,5 @@ inline int runTests(const std::string& filter, bool listOnly)
 #define CHECK(expr) ::telaviva_test::checkTrue((expr), #expr, __FILE__, __LINE__)
 
 #define CHECK_EQ(a, b) ::telaviva_test::checkEqual((a), (b), #a, #b, __FILE__, __LINE__)
+
+#define MISSING_TOOL(notice) ::telaviva_test::missingTool((notice), __FILE__, __LINE__)

@@ -93,11 +93,11 @@ The brightness source of the user interface maps to two switches:
 
 - `connection`: `disabled`, `connecting`, `connected`, `disconnected`.
 - `error`: null, or a code of the [error table](#connection-errors).
-- `status`: `ok`, `waiting` (no message since this connection), `offline` (the availability topic says so), `invalid` (last message not usable).
+- `status`: `ok`, `waiting` (no message since this connection), `offline` (the availability topic says so), `invalid` (last message not usable, or the server refused its value topic or its availability topic).
 - `value`: a number for numeric sensors and a boolean for boolean ones when `ok`, otherwise null.
 - `live`: false when the last message was a retained one.
 - `received_at_ms`: the time, on the same clock as `at_ms`, of the last message received on the sensor's own topic in this connection; null when none.
-- Emission (sent by the core, not by the shell): a `sensor_state` is sent at once when anything other than `at_ms` and `received_at_ms` differs from the last one sent. When only `received_at_ms` values differ, it is sent only if at least 1000 ms have passed since the last one.
+- Emission (sent by the core, not by the shell): a `sensor_state` is sent at once when the connection, the error, or a sensor's status, `live` or boolean `value` differs from the last one sent. A change of a numeric `value` or of `received_at_ms` alone is sent only if at least 1000 ms have passed since the last one; while such a change waits, the core reports that time as its `next_deadline_ms`, so a tick sends the latest values. The first `sensor_state` is always sent at once.
 - A sensor that is not listed, or an unknown id, is accepted and counts as `waiting` or is ignored.
 
 **`sensor_tick`** — `{ "type": "sensor_tick", "at_ms": 121500 }`. Sent when the snapshot's `sensors.next_tick_in_ms` elapses.
@@ -176,8 +176,10 @@ Same rules as `tv_controls_*`: no thread, no callback, no I/O, the caller serial
   "topics": [ { "topic": "zigbee2mqtt/office", "retained": true,
     "fields": [ { "field": "/illuminance", "text": "142", "kinds": ["numeric"] },
                 { "field": "/occupancy", "text": "true", "kinds": ["boolean"], "pair": ["true", "false"] } ],
-    "availability_topic": "zigbee2mqtt/office/availability" } ] }
+    "availability_topic": "zigbee2mqtt/office/availability", "received_at_ms": 120400 } ] }
 ```
+
+Each topic has `received_at_ms`: the time, on the same clock as `at_ms`, of the last message received on that topic in the browse session.
 
 Limits: 500 topics, 64 fields per topic, 4 levels of nesting, 64 characters per shown text. `truncated` is true when any was reached.
 
@@ -213,7 +215,7 @@ The suggested availability topic is the first of these that was listed with an o
 | `tls_failed` | transport: other TLS failure | slow |
 | `auth` | `CONNACK` 4 or 5 | slow |
 | `rejected` | `CONNACK` 1, 2 or 3 | slow |
-| `subscribe_denied` | `SUBACK` 0x80 | the connection stays; only affected sensors are `invalid`, or the list is refused |
+| `subscribe_denied` | `SUBACK` 0x80 | the connection stays; a sensor whose value topic or availability topic is refused is `invalid`, and the browse list is refused |
 | `protocol` | malformed or oversized packet | normal |
 | `closed` | the server closed, or stopped answering | normal |
 

@@ -20,8 +20,6 @@ struct MqttResult: Equatable {
     /// The topic list after `browse_list`; nil in every other reply.
     var browse: SensorBrowseResult?
 
-    static let empty = MqttResult()
-
     /// Decodes one reply. Returns nil when the JSON is malformed, an effect is unknown or incomplete, or a hex payload
     /// is not valid hex.
     static func decode(_ data: Data) -> MqttResult? {

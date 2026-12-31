@@ -5,8 +5,9 @@ Removes TelaViva OLED for the current user.
 .DESCRIPTION
 Stops TelaViva.exe only when it runs from the install folder. Then it removes the HKCU Run
 value that launch at login writes, the Start menu shortcut, the Settings > Apps entry and the
-install folder. The settings, calibration and logs folder (%LOCALAPPDATA%\TelaVivaOLED) and the
-HKCU\Software\TelaVivaOLED registry key are kept unless -RemoveUserData is given. Nothing else is changed.
+install folder. The settings, calibration and logs folder (%LOCALAPPDATA%\TelaVivaOLED), the
+HKCU\Software\TelaVivaOLED registry key and the saved MQTT sensor passwords (generic Credential Manager
+entries named TelaVivaOLED/mqtt/...) are kept unless -RemoveUserData is given. Nothing else is changed.
 
 When this script runs from inside the install folder, it copies itself to %TEMP%, runs that
 copy, waits for it and returns its exit code. The install folder can then be deleted.
@@ -19,7 +20,8 @@ Install folder. Default: the folder this script is in, when it contains TelaViva
 otherwise %LOCALAPPDATA%\Programs\TelaVivaOLED.
 
 .PARAMETER RemoveUserData
-Also delete %LOCALAPPDATA%\TelaVivaOLED and the HKCU\Software\TelaVivaOLED registry key.
+Also delete %LOCALAPPDATA%\TelaVivaOLED, the HKCU\Software\TelaVivaOLED registry key and the saved
+MQTT sensor passwords (Credential Manager entries whose name starts with TelaVivaOLED/mqtt/).
 Interactive runs ask for a typed DELETE first.
 With -Quiet the switch pair is the consent, and nothing is asked.
 
@@ -53,6 +55,100 @@ $uninstallKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\T
 $shortcutName = 'TelaViva OLED.lnk'
 # The app's per-user settings key (AppController writes it under HKCU\Software\TelaVivaOLED). Only -RemoveUserData deletes it.
 $userKeyPath = 'HKCU:\Software\TelaVivaOLED'
+# The saved MQTT passwords: one generic Credential Manager entry per server, named <prefix><host>:<port>
+# (native/windows/Platform/SensorPasswordStore.h). They are listed with CredEnumerateW, not cmdkey, so the
+# match does not depend on the language of cmdkey's output.
+$credentialPrefix = 'TelaVivaOLED/mqtt/'
+$credentialNativeSource = @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace TelaVivaOLED
+{
+    // Generic Credential Manager entries of the current user (CRED_TYPE_GENERIC is 1).
+    public static class CredentialNative
+    {
+        private const uint CredTypeGeneric = 1;
+        private const int ErrorNotFound = 1168;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct NativeCredential
+        {
+            public uint Flags;
+            public uint Type;
+            public IntPtr TargetName;
+            public IntPtr Comment;
+            public long LastWritten;
+            public uint CredentialBlobSize;
+            public IntPtr CredentialBlob;
+            public uint Persist;
+            public uint AttributeCount;
+            public IntPtr Attributes;
+            public IntPtr TargetAlias;
+            public IntPtr UserName;
+        }
+
+        [DllImport("advapi32.dll", EntryPoint = "CredEnumerateW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CredEnumerate(string filter, uint flags, out uint count, out IntPtr credentials);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern void CredFree(IntPtr buffer);
+
+        [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CredDelete(string target, uint type, uint flags);
+
+        // The target names of the generic credentials whose name starts with the prefix.
+        public static List<string> ListGenericTargets(string prefix)
+        {
+            var names = new List<string>();
+            uint count;
+            IntPtr list;
+            if (!CredEnumerate(prefix + "*", 0, out count, out list))
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (error == ErrorNotFound)
+                {
+                    return names;
+                }
+                throw new Win32Exception(error);
+            }
+            try
+            {
+                int total = (int)count;
+                for (int i = 0; i < total; i++)
+                {
+                    IntPtr entry = Marshal.ReadIntPtr(list, i * IntPtr.Size);
+                    NativeCredential credential = (NativeCredential)Marshal.PtrToStructure(entry, typeof(NativeCredential));
+                    if (credential.Type != CredTypeGeneric)
+                    {
+                        continue;
+                    }
+                    string name = Marshal.PtrToStringUni(credential.TargetName);
+                    if (name != null && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        names.Add(name);
+                    }
+                }
+            }
+            finally
+            {
+                CredFree(list);
+            }
+            return names;
+        }
+
+        public static void DeleteGeneric(string target)
+        {
+            if (!CredDelete(target, CredTypeGeneric, 0))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+        }
+    }
+}
+'@
 
 # Removal steps keep going after a failure, so one run reports every step that failed.
 $failures = New-Object System.Collections.Generic.List[string]
@@ -67,6 +163,20 @@ function Add-Failure {
     param([string]$Step, [string]$Message)
     $script:failures.Add("$Step ($Message)")
     [Console]::Error.WriteLine("ERROR: $Step failed: $Message")
+}
+
+# Target names of the saved MQTT passwords. Throws when the Credential Manager cannot be listed.
+function Get-SavedMqttPasswordTargets {
+    if (-not ('TelaVivaOLED.CredentialNative' -as [type])) {
+        Add-Type -TypeDefinition $credentialNativeSource -Language CSharp
+    }
+    return [TelaVivaOLED.CredentialNative]::ListGenericTargets($credentialPrefix)
+}
+
+# Deletes one saved MQTT password by its target name. Throws when the entry cannot be deleted.
+function Remove-SavedMqttPassword {
+    param([string]$Target)
+    [TelaVivaOLED.CredentialNative]::DeleteGeneric($Target)
 }
 
 function Test-IsUnder {
@@ -221,16 +331,25 @@ try {
         }
     }
 
-    # The per-user data is the settings, calibration and logs folder and the registry key. -RemoveUserData
-    # deletes both after one consent (a typed DELETE, or the Quiet pair). Each deletion is its own step, so a
-    # failure in one does not skip the other. An item that is absent is skipped without a message.
+    # The per-user data is the settings, calibration and logs folder, the registry key and the saved MQTT passwords.
+    # -RemoveUserData deletes all of them after one consent (a typed DELETE, or the Quiet pair). Each deletion is its
+    # own step, so a failure in one does not skip the others. An item that is absent is skipped without a message.
     $dataDir = Join-Path $env:LOCALAPPDATA 'TelaVivaOLED'
+    $mqttTargets = @()
+    try {
+        $mqttTargets = @(Get-SavedMqttPasswordTargets)
+    }
+    catch {
+        Add-Failure 'List the saved MQTT passwords' $_.Exception.Message
+    }
     try {
         $userDataItems = @()
         if (Test-Path -LiteralPath $dataDir -PathType Container) { $userDataItems += $dataDir }
         if (Test-Path -LiteralPath $userKeyPath) { $userDataItems += $userKeyPath }
-        $userDataList = $userDataItems -join ' and '
-        if ($RemoveUserData -and $userDataItems.Count -gt 0) {
+        $userDataParts = @($userDataItems)
+        if ($mqttTargets.Count -gt 0) { $userDataParts += "$($mqttTargets.Count) saved MQTT password(s) in Credential Manager" }
+        $userDataList = $userDataParts -join ' and '
+        if ($RemoveUserData -and $userDataParts.Count -gt 0) {
             if ($WhatIfPreference) {
                 Write-Host "What if: would delete $userDataList"
             }
@@ -250,18 +369,27 @@ try {
                             Add-Failure "Remove $item" $_.Exception.Message
                         }
                     }
+                    foreach ($target in $mqttTargets) {
+                        try {
+                            Remove-SavedMqttPassword -Target $target
+                            Write-Host 'Deleted: a saved MQTT password'
+                        }
+                        catch {
+                            Add-Failure 'Remove a saved MQTT password' $_.Exception.Message
+                        }
+                    }
                 }
                 else {
                     Write-Host "Kept: $userDataList"
                 }
             }
         }
-        elseif ($userDataItems.Count -gt 0) {
+        elseif ($userDataParts.Count -gt 0) {
             Write-Host "Kept: $userDataList (pass -RemoveUserData to delete them)"
         }
     }
     catch {
-        Add-Failure 'Remove the settings, logs and registry key' $_.Exception.Message
+        Add-Failure 'Remove the user data' $_.Exception.Message
     }
 
     Write-Host ''

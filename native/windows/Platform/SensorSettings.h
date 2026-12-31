@@ -109,6 +109,8 @@ struct MqttBrowseTopic {
     bool retained = false;
     std::vector<MqttBrowseField> fields;
     std::string availabilityTopic;
+    // Monotonic milliseconds of the last message on the topic, on the clock of sensorNowMs. Empty when the list does not carry it.
+    std::optional<uint64_t> receivedAtMs;
 };
 
 // The browse value of the MQTT step output: the topics the temporary session has seen.
@@ -146,9 +148,15 @@ struct MqttStepResult {
 
 // Which monitors take their brightness from a sensor, and whether presence uses it.
 struct SensorUsage {
-    // Empty unless brightness from sensors is enabled.
+    // Every monitor that names the sensor or keeps curve points for it, in monitor id order, whatever the brightness source.
     std::vector<std::string> monitorIds;
     bool presence = false;
+};
+
+// The address and port a stored MQTT password is filed under.
+struct SensorPasswordKey {
+    std::string host;
+    uint16_t port = 0;
 };
 
 // Returns the settings.sensors object as the core accepts it. Numeric items never carry present or
@@ -173,6 +181,11 @@ void removeSensor(SensorSettings& settings, const std::string& id);
 
 // Reports which monitors and presence use a sensor, as the Settings UI shows before a removal.
 SensorUsage sensorUsage(const SensorSettings& settings, const std::string& sensorId);
+
+// Returns the stored passwords to erase when the server changes from previous to updated: the entry of the previous address
+// and port, when that address is set and either the address or the port changes. Removing the server clears the address, so
+// it counts as a change. A change of user name, TLS or the enabled switch erases nothing, and neither does an empty previous address.
+std::vector<SensorPasswordKey> passwordKeysToErase(const SensorServerSettings& previous, const SensorServerSettings& updated);
 
 // Returns the name trimmed of surrounding ASCII whitespace, or nullopt when it is not 1 to 64
 // characters (UTF-8 code points) or contains a control character.
@@ -247,6 +260,16 @@ bool canAddSensorCurvePoint(const SensorSettings& settings, const std::string& m
 // Removes the point with this value from one sensor's curve. An emptied curve is dropped, and so is a monitor entry left
 // with neither a sensor nor curves. Returns false when there is no such point.
 bool removeSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double value);
+
+// Replaces the point whose value is oldValue with newValue and brightness, keeping the curve sorted by value. The old point is
+// matched by its stored value, exactly. Returns false, and changes nothing, when there is no point with oldValue, when another
+// point already has newValue, when the sensor is not a numeric item, or when newValue or brightness is out of range.
+bool replaceSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double oldValue,
+                             double newValue, double brightness);
+
+// Whether replaceSensorCurvePoint would accept the same change. Changes nothing.
+bool canReplaceSensorCurvePoint(const SensorSettings& settings, const std::string& monitorId, const std::string& sensorId,
+                                double oldValue, double newValue, double brightness);
 
 // The sensors of one kind, in list order.
 std::vector<SensorItem> sensorsOfKind(const SensorSettings& settings, SensorKind kind);

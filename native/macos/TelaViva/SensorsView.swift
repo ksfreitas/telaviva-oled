@@ -310,8 +310,9 @@ struct SensorsView: View {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 sensorRows
             }
+            // The Add sensor sheet and the connection test share one browse session, so Add waits while a test runs.
             Button(AppText.string("sensors.add.open", locale: locale)) { openAddSheet() }
-                .disabled(!server.enabled)
+                .disabled(!server.enabled || connectionTest.isRunning)
         } header: {
             Text(AppText.string("sensors.list.title", locale: locale))
         }
@@ -402,9 +403,7 @@ struct SensorsView: View {
         guard loaded, let next = readServerDraft() else { return }
         let old = server
         guard next != old else { return }
-        if !old.host.isEmpty && (next.host != old.host || next.port != old.port) {
-            service.forgetPassword(host: old.host, port: old.port)
-        }
+        service.forgetPasswords(oldServer: old, newServer: next)
         var sensors = sensorSettings
         sensors.server = next
         core.updateSensors(sensors)
@@ -430,6 +429,8 @@ struct SensorsView: View {
         }
         if service.savePassword(host: host, port: parsedPort, password: password) {
             notice = nil
+        } else {
+            notice = AppText.string("sensors.password.saveFailed", locale: locale)
         }
     }
 
@@ -438,9 +439,7 @@ struct SensorsView: View {
         guard loaded else { return }
         let old = server
         connectionTest.stop()
-        if !old.host.isEmpty {
-            service.forgetPassword(host: old.host, port: old.port)
-        }
+        service.forgetPasswords(oldServer: old, newServer: nil)
         var sensors = sensorSettings
         sensors.server.enabled = false
         sensors.server.host = ""
@@ -540,7 +539,7 @@ private struct SensorRowView: View {
             }
             Spacer()
             HStack(spacing: 8) {
-                Button(AppText.string("sensors.rename", locale: locale), action: rename)
+                Button(AppText.string("sensors.renameButton", locale: locale), action: rename)
                 Button(AppText.string("sensors.remove.button", locale: locale), action: remove)
             }
         }

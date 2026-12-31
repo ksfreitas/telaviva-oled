@@ -564,6 +564,8 @@ The strict command `{"type":"keep_awake_session","active":true}` reports native 
 
 The additive `keep_awake` snapshot contains `enabled`, `requested`, `observation_id`, `generation`, `valid_for_ms` and `reason`. `requested` means current-generation positive evidence with an unexpired monotonic lease, not proof of OS acceptance. `observation_id` is the accepted positive capture timestamp (zero without evidence); pair it with camera `generation`. A positive sample grants the normal sampling interval plus 15000 ms, capped at 315000 ms. `valid_for_ms` reports only the remaining duration. Snapshot reads never renew it. A confirmed absence, not a single no-face check, revokes the request, as do low light, unavailable detection, generation invalidation, disabled setting or inactive session. `usable_light` alone cannot grant it.
 
+With a sensor source (`presence_source` `sensor` or `camera_and_sensor`, see [mqtt-sensor-sources](#mqtt-sensor-sources)), the core renews this evidence itself, every 10 s on the sensor clock, while the sensor state is `present`, or `waiting` after a `present`. The camera light does not apply. Silence is not a failure: a sensor that last reported `present` keeps the evidence, with no time bound, until its state becomes `absent` or `unknown`. `unknown` covers a status other than `ok`, an unreadable value and a lost server connection.
+
 Native drivers mirror the remaining lease with independent monotonic expiry and cannot extend it from a repeated token. They own temporary energy requests and guarded activity pulses, stop on explicit session/saver/power transitions, and expose local permission/policy status. These do not change global OS settings or the ABI version. The Windows shell consumes the same settings key, `keep_awake` snapshot and `keep_awake_session` command; it uses `SetThreadExecutionState` and zero-displacement `SendInput` mouse moves, reports a policy-blocked status when synthetic input resets are blocked, and is covered by native fake-backend tests. See [ADR 0040](adr/0040-presence-driven-idle-inhibition.md) and the [detailed contracts](specs/archived/keep-awake-with-presence/contracts.md).
 
 ## lock-on-absence — 2026-10-29
@@ -584,7 +586,7 @@ All three keys are whitelisted in `update_settings` and default when absent from
 {"type":"update_settings","settings":{"lock_on_absence":true,"absence_action":"screensaver","lock_delay_s":120}}
 ```
 
-The lock stage runs only while `lock_on_absence` is true, presence protection is on, a display is presence-dimmed, the session is active and the camera is in face mode. These conditions are the same for both actions. `lock_delay_s` is the time between arming (the absent sample that dimmed the display) and the confirming absent sample. Insufficient light, a present sample, an unavailable camera or a disabled option return the stage to `idle`, so no action is requested in unfavorable light. For `screensaver`, the request can come later than the delay; see [Screensaver action](#screensaver-action).
+The lock stage runs only while `lock_on_absence` is true, presence protection is on, a display is presence-dimmed, the session is active and the camera is in face mode. With a sensor source, the presence verdict takes the place of the camera's face mode and light check: the stage runs only while the verdict is a confirmed absence. These conditions are the same for both actions. `lock_delay_s` is the time between arming (the absent sample that dimmed the display) and the confirming absent sample. Insufficient light, a present sample, an unavailable camera or a disabled option return the stage to `idle`, so no action is requested in unfavorable light. For `screensaver`, the request can come later than the delay; see [Screensaver action](#screensaver-action).
 
 ### Snapshot `lock`
 
@@ -651,7 +653,7 @@ With `absence_action` set to `screensaver`, the trigger is the same as for the l
 
 ### Session state reporting
 
-When `lock_on_absence` or `keep_awake_with_presence` is on, each shell reports `{"type":"keep_awake_session","active":<bool>}` on every session lock, unlock, fast user switch and screensaver change. `active` is `false` while the session is locked. The core relies on this report to suspend the camera while locked and to resume after unlock.
+When `lock_on_absence` or `keep_awake_with_presence` is on, each shell reports `{"type":"keep_awake_session","active":<bool>}` on every session lock, unlock, fast user switch and screensaver change. `active` is `false` while the session is locked. The core relies on this report to suspend the camera while locked and to resume after unlock. With a sensor that decides presence (`presence_source` `sensor` or `camera_and_sensor`), an unlock or the end of a screensaver also releases the presence dims and forgets the last camera result and the last verdict, so an earlier absence is discarded: the sensor's absence counts again only after the sensor reports presence.
 
 ### Compatibility
 
@@ -760,7 +762,7 @@ Result of `tv_mqtt_step` and `tv_mqtt_receive`:
 - `browse` is null except after `browse_list`.
 - `tv_mqtt_receive` ignores bytes for a connection that is not current or has not been reported `opened`.
 - The core sends only CONNECT, SUBSCRIBE, PINGREQ and DISCONNECT. It never sends an MQTT PUBLISH and sets no last will.
-- A result can end with a `submit_command` carrying a `sensor_state`, when one is due: at once when the connection, the error, or a sensor's status, value or `live` changed; when only `received_at_ms` changed, one second after the last one. Nothing is reported before the first `configure`.
+- A result can end with a `submit_command` carrying a `sensor_state`, when one is due: at once when the connection, the error, or a sensor's status, `live` flag or boolean value changed; a numeric value or a `received_at_ms` change is sent at most once a second (see `sensor_state` under Core commands). Nothing is reported before the first `configure`.
 - `now_ms` and the `at_ms` of the sensor commands must come from the same monotonic millisecond clock, which does not advance while the computer sleeps.
 
 ### Connection
@@ -797,7 +799,7 @@ Normal retries wait 1, 2, 5, 10 and 20 s, then 30 s. Slow retries wait 300 s. A 
 
 ```json
 { "state": "connected", "error": null, "truncated": false,
-  "topics": [ { "topic": "zigbee2mqtt/office", "retained": true,
+  "topics": [ { "topic": "zigbee2mqtt/office", "retained": true, "received_at_ms": 120500,
     "fields": [ { "field": "/illuminance", "text": "142", "kinds": ["numeric"] },
                 { "field": "/occupancy", "text": "true", "kinds": ["boolean"], "pair": ["true", "false"] } ],
     "availability_topic": "zigbee2mqtt/office/availability" } ] }
@@ -805,6 +807,7 @@ Normal retries wait 1, 2, 5, 10 and 20 s, then 30 s. Slow retries wait 300 s. A 
 
 - Topics are sorted. A plain-text message has one field with an empty pointer. Leaves of a JSON message are fields, with JSON Pointers that escape `~` and `/`; nulls are skipped.
 - `kinds` lists `numeric` for a finite number, and `boolean` for a value that matches one of the pairs offered when adding a sensor: on/off, true/false, 1/0, yes/no, occupied/clear, detected/clear, home/not_home, present/absent. `pair` is given for those.
+- Each topic has `received_at_ms`: the time its last message arrived, on the same monotonic millisecond clock as the `now_ms` passed to the handle.
 - Limits: 500 topics, 64 fields per topic, 4 levels of nesting, 64 characters of shown text. A message over 64 KiB lists its topic without fields. `truncated` is true when a limit was reached.
 - `availability_topic` suggests the first listed topic that carries an online or offline message, tried in this order: `<topic>/availability`; then, for each parent, nearest first, `/availability`, `/status` and `/LWT`; for `tele/<device>/SENSOR` or `/STATE`, `tele/<device>/LWT`.
 
@@ -813,6 +816,7 @@ Normal retries wait 1, 2, 5, 10 and 20 s, then 30 s. Slow retries wait 300 s. A 
 `tv_submit` accepts three sensor commands. None is persisted. A rejected command returns `TV_INVALID_ARGUMENT` and changes nothing.
 
 - `sensor_state`: `{ "type": "sensor_state", "at_ms": 120500, "connection": "connected", "error": null, "values": [ { "id": "s-1f3a", "status": "ok", "value": 142.0, "live": true, "received_at_ms": 120400 } ] }`. `connection` is `disabled`, `connecting`, `connected` or `disconnected`. `error` is null or a connection error code. `values` has at most 32 entries, each with `id`, `status` (`ok`, `waiting`, `offline` or `invalid`), `value` (a number or boolean exactly when `ok`, otherwise null), `live` and `received_at_ms` (null or an unsigned integer); all are required. A configured sensor that is not listed counts as `waiting`, and unknown ids are ignored.
+- Emission: a `sensor_state` is sent at once when the connection, the error, or a sensor's status, `live` flag or boolean value changes. A numeric value, or a `received_at_ms` change alone, is sent only once a second has passed since the last `sensor_state` sent; while such a change waits, the result's `next_deadline_ms` is the time it is due.
 - `sensor_tick`: `{ "type": "sensor_tick", "at_ms": 121500 }`. Sent when `sensors.next_tick_in_ms` elapses.
 - `sensor_calibration`: `{ "type": "sensor_calibration", "monitor_id": "...", "active": true }`. While active, a configured monitor gets no target from the sensor and its `sensor_follow` is `calibrating`; `false` resumes following. Any monitor id is accepted, and at most 64 are kept as calibrating at once.
 - The sensor clock, shared by `sensor_state` and `sensor_tick`, moves forward only. Follow changes happen only while `sensors.brightness_enabled` is true.

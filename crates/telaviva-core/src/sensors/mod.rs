@@ -83,14 +83,15 @@ impl Default for Reading {
     }
 }
 
+/// A value of a numeric or boolean sensor. Shared with the MQTT session, which reads the values.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum SensorValue {
+pub(crate) enum SensorValue {
     Number(f64),
     Boolean(bool),
 }
 
 impl SensorValue {
-    fn to_json(self) -> Value {
+    pub(crate) fn to_json(self) -> Value {
         match self {
             SensorValue::Number(number) => json!(number),
             SensorValue::Boolean(flag) => json!(flag),
@@ -383,14 +384,7 @@ fn reading_value(slots: &[Slot], connection: &str, sensor_id: &str) -> Option<f6
 
 /// True when two configurations name the same sensor and differ in nothing but the name.
 fn same_sensor(before: &SensorItem, after: &SensorItem) -> bool {
-    before.id == after.id && without_name(before) == without_name(after)
-}
-
-fn without_name(item: &SensorItem) -> SensorItem {
-    SensorItem {
-        name: String::new(),
-        ..item.clone()
-    }
+    before.id == after.id && before.without_name() == after.without_name()
 }
 
 /// The entry of `allowed` that equals `text`, so that a stored word is always a listed name.
