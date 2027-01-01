@@ -1,6 +1,6 @@
 # Tasks: Home Assistant sensors
 
-**Branch**: home-assistant-sensors **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: In Progress ⏰
+**Branch**: home-assistant-sensors **Specs**: [spec.md](spec.md) **Architecture**: [architecture.md](architecture.md) **Contracts**: [contracts.md](contracts.md) **Status**: Completed ✅
 
 ## Phase 1: Core ✅
 
@@ -16,18 +16,18 @@
 
 **Checkpoint**: fmt, clippy and workspace tests pass (UI parity may wait for Phase 2).
 
-## Phase 2: Shells ⏰
+## Phase 2: Shells ✅
 
 - [x] T008 [P] [US1] Windows `Platform/`, `Host/`: transport, driver, token store, settings mirror.
 - [x] T009 [US2] Windows pages, add-sensor dialog and strings.
 - [x] T010 Windows tests (driver, transport, end to end, settings, token store, strings).
-- [ ] T011 [P] [US1] macOS transport, driver, token store, settings mirror.
-- [ ] T012 [US2] macOS views and strings.
-- [ ] T013 macOS tests and `tools/tests/*.sh`.
+- [x] T011 [P] [US1] macOS transport, driver, token store, settings mirror.
+- [x] T012 [US2] macOS views and strings.
+- [x] T013 macOS tests and `tools/tests/*.sh`.
 
 **Checkpoint**: Windows build and tests pass; macOS CI passes.
 
-macOS code written; compile and tests pending on macOS CI.
+Passed on 2027-01-01: Windows build with 1269 tests, macOS CI run 53166205023. Screens and the real server are checked by the owner (`validation/hardware-checklist.md`).
 
 ## Phase 3: Polish ✅
 
