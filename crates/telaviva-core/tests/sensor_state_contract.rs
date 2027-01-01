@@ -1,5 +1,6 @@
 //! Contract tests for the `sensor_state` and `sensor_tick` commands and the `sensors` key of the
-//! snapshot, through the public `Core` API. The rules follow specs/mqtt-sensor-sources/contracts.md.
+//! snapshot, through the public `Core` API. The rules follow
+//! specs/archived/mqtt-sensor-sources/contracts.md.
 
 use serde_json::{json, Value};
 use telaviva_core::{Core, CoreOptions};

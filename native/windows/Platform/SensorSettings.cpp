@@ -15,7 +15,7 @@
 namespace telaviva {
 namespace {
 
-// Mirror the limits in specs/mqtt-sensor-sources/contracts.md and sensors/settings.rs.
+// Mirror the limits in specs/archived/mqtt-sensor-sources/contracts.md and sensors/settings.rs.
 constexpr std::size_t kMaxItems = 32;
 constexpr std::size_t kMaxNameChars = 64;
 constexpr std::size_t kMaxHostBytes = 253;

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// Limits of the sensors object, from specs/mqtt-sensor-sources/contracts.md (Data Models).
+// Limits of the sensors object, from specs/archived/mqtt-sensor-sources/contracts.md (Data Models).
 const MAX_SERVER_HOST_BYTES: usize = 253;
 const MAX_USERNAME_BYTES: usize = 128;
 const MAX_ITEMS: usize = 32;

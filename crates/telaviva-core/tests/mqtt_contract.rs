@@ -1,6 +1,6 @@
 //! Contract tests for the MQTT handle's C ABI: `tv_mqtt_create`, `tv_mqtt_step`,
 //! `tv_mqtt_receive` and `tv_mqtt_destroy`. The result shapes follow
-//! specs/mqtt-sensor-sources/contracts.md.
+//! specs/archived/mqtt-sensor-sources/contracts.md.
 
 use serde_json::{json, Value};
 use std::ptr;

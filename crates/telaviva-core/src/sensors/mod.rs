@@ -10,7 +10,7 @@ use self::settings::{SensorItem, SensorPoint, SensorSettings};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-// Limits and words of the sensor commands, from specs/mqtt-sensor-sources/contracts.md.
+// Limits and words of the sensor commands, from specs/archived/mqtt-sensor-sources/contracts.md.
 const MAX_STATE_VALUES: usize = 32;
 // Monitors that may be calibrating at once. A calibration for another monitor is accepted, unstored.
 const MAX_CALIBRATING: usize = 64;

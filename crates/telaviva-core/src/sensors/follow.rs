@@ -1,6 +1,6 @@
 //! Follow state of one monitor under the sensor source: mapping, smoothing, hold, loss and
 //! fallback. Pure: the clock is passed in, in milliseconds of the sensor clock. The rules follow
-//! specs/mqtt-sensor-sources/architecture.md (Decision 4) and spec.md (FR-016 to FR-021).
+//! specs/archived/mqtt-sensor-sources/architecture.md (Decision 4) and spec.md (FR-016 to FR-021).
 
 use crate::sensors::settings::SensorPoint;
 

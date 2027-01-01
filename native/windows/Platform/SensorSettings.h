@@ -1,8 +1,9 @@
 #pragma once
 // MQTT sensor models: the settings.sensors object the core stores, the sensor state and browse
 // list read back in the snapshot, the output of the MQTT step, and the pure editing rules the
-// Settings UI applies before it saves. The limits mirror specs/mqtt-sensor-sources/contracts.md
-// and crates/telaviva-core/src/sensors/settings.rs. Parsing lives in JsonCodec.cpp.
+// Settings UI applies before it saves. The limits mirror
+// specs/archived/mqtt-sensor-sources/contracts.md and crates/telaviva-core/src/sensors/settings.rs.
+// Parsing lives in JsonCodec.cpp.
 #include <cstddef>
 #include <cstdint>
 #include <functional>

@@ -699,7 +699,7 @@ Both additions are additive: `TV_CORE_ABI_VERSION` stays `1` and settings schema
 
 ## mqtt-sensor-sources
 
-MQTT sensors as brightness and presence sources. The design reference is [specs/mqtt-sensor-sources/contracts.md](specs/mqtt-sensor-sources/contracts.md), and the hardware status is in [validation/hardware-checklist.md](specs/mqtt-sensor-sources/validation/hardware-checklist.md). Everything here is additive to ABI version 1 and settings schema 1.
+MQTT sensors as brightness and presence sources. The design reference is [specs/archived/mqtt-sensor-sources/contracts.md](specs/archived/mqtt-sensor-sources/contracts.md), and the hardware status is in [validation/hardware-checklist.md](specs/archived/mqtt-sensor-sources/validation/hardware-checklist.md). Everything here is additive to ABI version 1 and settings schema 1.
 
 ### Native shell MQTT ABI
 

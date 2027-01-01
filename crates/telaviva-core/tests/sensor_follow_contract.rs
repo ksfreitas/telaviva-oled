@@ -1,5 +1,5 @@
 //! Contract tests for monitors that follow a light sensor, through the public `Core` API. The rules
-//! follow specs/mqtt-sensor-sources/architecture.md (Decision 4) and contracts.md.
+//! follow specs/archived/mqtt-sensor-sources/architecture.md (Decision 4) and contracts.md.
 
 use serde_json::{json, Value};
 use telaviva_core::{Core, CoreOptions};

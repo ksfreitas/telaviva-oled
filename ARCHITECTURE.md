@@ -589,7 +589,7 @@ Status: the transition is implemented on macOS and Windows, and the camera order
 
 ## mqtt-sensor-sources — 2026-12-30
 
-[ADR 0060](adr/0060-mqtt-sensor-sources.md) records the decision; the working specification is in [specs/mqtt-sensor-sources/](specs/mqtt-sensor-sources/).
+[ADR 0060](adr/0060-mqtt-sensor-sources.md) records the decision; the archived specification is in [specs/archived/mqtt-sensor-sources/](specs/archived/mqtt-sensor-sources/).
 
 What changed in the architecture:
 
@@ -597,4 +597,4 @@ What changed in the architecture:
 - **Shell-owned I/O.** Each shell owns only the socket (`NWConnection` on macOS, `StreamSocket` on Windows), the timers and the password store.
 - **Network and dependencies.** This is the second network use: off by default and read only, never a publish. No new third-party dependency.
 
-Status: implemented on macOS and Windows; checked by automated tests and CI only. The screens have not been checked by hand, and there is no hardware verification (see [the validation results](specs/mqtt-sensor-sources/validation/results.md)).
+Status: implemented on macOS and Windows; checked by automated tests and CI only. The screens have not been checked by hand, and there is no hardware verification (see [the validation results](specs/archived/mqtt-sensor-sources/validation/results.md)). The feature was not released; the owner decided to replace the MQTT transport with a Home Assistant integration.

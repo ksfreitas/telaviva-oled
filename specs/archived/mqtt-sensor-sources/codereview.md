@@ -1,6 +1,6 @@
 # Tasks: Code review — mqtt-sensor-sources
 
-**Branch**: mqtt-sensor-sources **Context**: specs/mqtt-sensor-sources/ (spec.md, architecture.md, contracts.md, plan.md) **Target**: branch mqtt-sensor-sources, 146 files **Base**: main @ 9a2123e **Head**: 9c547ff **Reviewed**: 2026-12-30 **Status**: Completed ✅
+**Branch**: mqtt-sensor-sources **Context**: specs/archived/mqtt-sensor-sources/ (spec.md, architecture.md, contracts.md, plan.md) **Target**: branch mqtt-sensor-sources, 146 files **Base**: main @ 9a2123e **Head**: 9c547ff **Reviewed**: 2026-12-30 **Status**: Completed ✅
 
 ## Summary
 

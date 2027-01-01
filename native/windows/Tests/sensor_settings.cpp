@@ -25,9 +25,9 @@
 
 namespace {
 
-// The contract's settings.sensors example (specs/mqtt-sensor-sources/contracts.md), with a real
-// monitor id in place of the placeholder. The encoder writes keys in this order, so the example is
-// also the exact expected encoding.
+// The contract's settings.sensors example (specs/archived/mqtt-sensor-sources/contracts.md), with a
+// real monitor id in place of the placeholder. The encoder writes keys in this order, so the
+// example is also the exact expected encoding.
 const char* const kContractSensors =
     R"json({"server":{"enabled":true,"host":"192.168.1.10","port":1883,"username":"telaviva","tls":false},)json"
     R"json("items":[{"id":"s-1f3a","name":"Office light","kind":"numeric","topic":"zigbee2mqtt/office","field":"/illuminance","availability_topic":"zigbee2mqtt/office/availability"},)json"

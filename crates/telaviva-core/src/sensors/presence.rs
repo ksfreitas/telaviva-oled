@@ -1,6 +1,7 @@
 //! Presence from a boolean MQTT sensor, alone or with the camera. Pure: the clock is passed in, in
-//! milliseconds of the sensor clock. The rules follow specs/mqtt-sensor-sources/contracts.md (State
-//! Transitions and the combined verdict table) and architecture.md (Decisions 5 and 7).
+//! milliseconds of the sensor clock. The rules follow
+//! specs/archived/mqtt-sensor-sources/contracts.md (State Transitions and the combined verdict
+//! table) and architecture.md (Decisions 5 and 7).
 
 use crate::sensors::settings::{PresenceSource, SensorSettings};
 

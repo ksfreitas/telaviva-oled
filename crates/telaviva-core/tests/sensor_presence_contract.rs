@@ -1,6 +1,6 @@
 //! Contract tests for presence from a boolean MQTT sensor, alone or with the camera, through the
-//! public `Core` API. The rules follow specs/mqtt-sensor-sources/contracts.md (State Transitions and
-//! the combined verdict table) and architecture.md (Decisions 5 and 7).
+//! public `Core` API. The rules follow specs/archived/mqtt-sensor-sources/contracts.md (State
+//! Transitions and the combined verdict table) and architecture.md (Decisions 5 and 7).
 
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};

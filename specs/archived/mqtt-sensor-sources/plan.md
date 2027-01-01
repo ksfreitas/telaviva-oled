@@ -23,7 +23,7 @@ Rules for every phase:
 - [x] T001 [P] Write `adr/0060-mqtt-sensor-sources.md`: the second network use, protocol in the core and sockets in the shells, rejected alternatives, password storage, and the credible-absence rule. AGENTS.md requires it before any network code.
 - [x] T002 [P] Create `tools/tests/mqtt-test-server.mjs`, Node built-in modules only: accepts `CONNECT` with optional user and password, answers `SUBSCRIBE` and `PINGREQ`, sends scripted retained and live messages read from standard input, can refuse `#` with 0x80, stop answering, and serve TLS with a given certificate. It exits with an error if a client sends `PUBLISH`.
 - [x] T003 Check `StreamSocket` in a throwaway console program outside the repository, built like the app (unpackaged): plain connection, TLS to a public server, TLS with an untrusted certificate, unknown host, refused port, and closing during a pending read. Record the error codes in the notes below.
-- [x] T004 [P] Create `specs/mqtt-sensor-sources/validation/hardware-checklist.md` for the owner, with SC-001 to SC-012 on both platforms, plus these macOS checks: local network prompt, Keychain prompt after a rebuild, and TLS with a certificate added to the system.
+- [x] T004 [P] Create `specs/archived/mqtt-sensor-sources/validation/hardware-checklist.md` for the owner, with SC-001 to SC-012 on both platforms, plus these macOS checks: local network prompt, Keychain prompt after a rebuild, and TLS with a certificate added to the system.
 
 **Checkpoint**: ✋ T003 confirms `StreamSocket`. If it fails, switch the Windows transport to WinSock with SChannel behind the same interface before Phase 3.
 

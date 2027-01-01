@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-30
 **Feature:** mqtt-sensor-sources
-**Spec:** [Spec](../specs/mqtt-sensor-sources/spec.md), [Architecture](../specs/mqtt-sensor-sources/architecture.md), [Contracts](../specs/mqtt-sensor-sources/contracts.md)
+**Spec:** [Spec](../specs/archived/mqtt-sensor-sources/spec.md), [Architecture](../specs/archived/mqtt-sensor-sources/architecture.md), [Contracts](../specs/archived/mqtt-sensor-sources/contracts.md)
 
 ## Context
 

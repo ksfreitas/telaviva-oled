@@ -80,8 +80,9 @@ void tv_controls_destroy(TvControls *controls);
 /* MQTT sensor sessions, additive to ABI version 1. The handle opens no socket and starts no
  * thread: the shell reports its socket events, passes "now" in milliseconds from its own
  * monotonic clock, and performs the returned effects in order. The event and result formats are
- * in specs/mqtt-sensor-sources/contracts.md. The caller serializes calls on one handle. A handle
- * poisoned by an earlier panic returns TV_INTERNAL. Free every written buffer with tv_buffer_free. */
+ * in specs/archived/mqtt-sensor-sources/contracts.md. The caller serializes calls on one handle. A
+ * handle poisoned by an earlier panic returns TV_INTERNAL. Free every written buffer with
+ * tv_buffer_free. */
 /* Creates an idle MQTT handle. Returns TV_ABI_MISMATCH when abi_version is not 1 and
  * TV_INVALID_ARGUMENT when out_mqtt is NULL. */
 int32_t tv_mqtt_create(uint32_t abi_version, TvMqtt **out_mqtt);
