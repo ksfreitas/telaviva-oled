@@ -1,6 +1,6 @@
 # GitHub often has no Apple Silicon runner free and drops a macOS job after 15 minutes without running it
 # (actions/runner-images#15291). This re-runs only those jobs, up to three times. A job that ran and failed is not
-# re-run.
+# re-run, and this workflow then succeeds: the CI run already reports it.
 name: macOS runner retry
 on:
   workflow_run:
@@ -41,8 +41,9 @@ jobs:
             for job in $jobs; do
               notes=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
               if ! grep -q "not acquired by Runner" <<< "$notes"; then
-                echo "Job $job ran and did not pass; not re-running."
-                exit 1
+                # The CI run already reports this failure; failing here too would only report it twice.
+                echo "::notice::Job $job ran and did not pass; not re-running."
+                exit 0
               fi
             done
             echo "Retry $attempt of 3."
