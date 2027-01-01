@@ -7,19 +7,24 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    MinWidth="520"
-    MaxWidth="640"
     DefaultButton="Primary">
 
-    <!-- Text, headers and button labels are set in code from Str(key) (ADR 0015). -->
-    <ScrollViewer MaxHeight="560" VerticalScrollBarVisibility="Auto">
+    <ContentDialog.Resources>
+        <!-- The template's width limits, 640 DIP: wide enough for the entity rows, and it fits the Settings window's 760 DIP minimum.
+             Set here, not as MinWidth/MaxWidth on the dialog, which would cap the whole overlay. -->
+        <x:Double x:Key="ContentDialogMinWidth">640</x:Double>
+        <x:Double x:Key="ContentDialogMaxWidth">640</x:Double>
+    </ContentDialog.Resources>
+
+    <!-- Text, headers and button labels are set in code from Str(key) (ADR 0015). The list and the body are sized in code to the
+         window (fitToRoot): the list keeps about 400 DIP while the window has room for it. -->
+    <ScrollViewer x:Name="BodyScroll" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="12">
             <TextBox x:Name="SearchBox" />
             <CheckBox x:Name="ShowAllBox" />
             <InfoBar x:Name="ListingBar" IsClosable="False" IsOpen="False" />
-            <ListView x:Name="EntityList" SelectionMode="Single" MaxHeight="260" />
-            <TextBlock x:Name="TruncatedText" TextWrapping="Wrap" Visibility="Collapsed"
-                       Style="{StaticResource CaptionTextBlockStyle}" />
+            <ListView x:Name="EntityList" SelectionMode="Single" />
+            <InfoBar x:Name="TruncatedBar" IsClosable="False" IsOpen="False" />
             <Button x:Name="ManualButton" HorizontalAlignment="Left" />
             <StackPanel x:Name="ManualPanel" Spacing="8" Visibility="Collapsed">
                 <TextBox x:Name="EntityBox" />

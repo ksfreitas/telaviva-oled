@@ -937,6 +937,31 @@ fn a_camera_absence_long_after_the_last_sensor_command_waits_the_full_lock_delay
 }
 
 #[test]
+fn an_armed_lock_from_the_sensor_restarts_when_the_presence_source_changes_to_the_camera() {
+    // T011: the sensor arms the lock on the sensor clock, and the camera samples carry wall-clock
+    // times. An armed stage that survives the source change would compare the two clocks, so one
+    // camera absence inside the delay would request the lock at once.
+    let mut core = new_core();
+    discover(&mut core, "m1", 50.0);
+    on_ac(&mut core);
+    update(
+        &mut core,
+        json!({"lock_on_absence": true, "lock_delay_s": 5.0}),
+    );
+    configure(&mut core, "sensor", 0);
+    present(&mut core, 1000);
+    let snapshot = absent(&mut core, 2000);
+    assert_eq!(lock_stage(&snapshot), "armed");
+    acknowledge(&mut core);
+
+    // Within the delay the source moves to the camera, and the camera reports one absence.
+    configure(&mut core, "camera", 0);
+    let snapshot = camera_sample(&mut core, "absent", 1_000);
+    assert!(!lock_requested(&snapshot));
+    assert_eq!(lock_stage(&snapshot), "armed");
+}
+
+#[test]
 fn a_sensor_source_without_a_chosen_sensor_releases_its_dims() {
     let desk = json!({"id": DESK, "name": "Desk", "kind": "boolean",
                       "entity_id": "binary_sensor.desk"});

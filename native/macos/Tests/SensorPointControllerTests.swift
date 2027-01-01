@@ -58,6 +58,7 @@ private struct SensorPointControllerTests {
         saveEndsCalibrationWithoutRestoring()
         endWithoutSessionDoesNothing()
         sessionRulesHold()
+        unknownBrightnessStartsNoSession()
         print("Sensor point controller tests passed")
     }
 
@@ -125,5 +126,18 @@ private struct SensorPointControllerTests {
         expect(refusing.begin(monitor: makeMonitor()) == nil, "a refused core starts no session")
         refusing.setBrightness(70)
         expect(refusedLog.events == ["calibration on"], "no level is written without a session")
+    }
+
+    /// A monitor whose brightness is unknown cannot use the current light: no session starts, and nothing is sent, so Cancel
+    /// never has an unknown level to restore. A known brightness from the controls allows the session.
+    private static func unknownBrightnessStartsNoSession() {
+        let log = EventLog()
+        let unknown = makeController(log: log, shownValue: nil)
+        expect(!unknown.hasKnownBrightness(monitor: makeMonitor()), "a monitor with no known brightness cannot use the current light")
+        expect(unknown.begin(monitor: makeMonitor()) == nil, "no session starts without a known brightness")
+        expect(log.events.isEmpty, "no calibration switch or level is sent for an unknown brightness")
+
+        let known = makeController(log: log, shownValue: 30)
+        expect(known.hasKnownBrightness(monitor: makeMonitor()), "a shown brightness is known")
     }
 }

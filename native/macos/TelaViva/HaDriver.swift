@@ -37,6 +37,8 @@ final class HaDriver {
 
     // Everything below is read and written on `queue` only.
     private var stopped = false
+    /// Set when shutdown starts. From then on a reply runs its close effects only, so nothing opens, sends or submits.
+    private var closing = false
     private var lastConfiguration: Configuration?
     /// Connections opened and not yet closed. Effects and events for any other connection are ignored.
     private var openConnections = Set<UInt64>()
@@ -188,6 +190,9 @@ final class HaDriver {
 
     private func shutdownNow() {
         guard !stopped else { return }
+        // The replies to the two events below run their close effects only, as on Windows: the disabling configure
+        // also returns a sensor_state, which must not be submitted while the driver stops.
+        closing = true
         dispatch("browse_stop")
         // The main session is disabled through the core, so the core closes its own sockets.
         var disabled = lastConfiguration ?? Configuration(server: .defaults, token: "", items: [])
@@ -223,6 +228,8 @@ final class HaDriver {
     private func execute(_ result: HaResult) {
         for effect in result.effects {
             guard !stopped else { return }
+            // While shutdown runs, only the close effects run.
+            if closing && !effect.isClose { continue }
             switch effect {
             case .open(let connection, let url):
                 // A reused id closes the old socket first, so the transport never holds two for one connection.
@@ -283,14 +290,10 @@ final class HaDriver {
 
     private func transportReceived(_ connection: UInt64, _ data: Data) {
         guard !stopped, openConnections.contains(connection) else { return }
-        // A message the core cannot take is refused here, so the core never sees it. A message above 16 MiB closes the
-        // connection as closed. An empty message is not JSON, so it closes as a protocol error.
+        // A message above 16 MiB is refused here, so the core never sees it, and the connection closes as closed. Any other
+        // message, an empty one included, goes to the core, which closes a message that is not JSON as a protocol error.
         if data.count > HaBridge.maximumMessageBytes {
             endRefused(connection, code: "closed")
-            return
-        }
-        if data.isEmpty {
-            endRefused(connection, code: "protocol")
             return
         }
         guard let result = bridge.receive(connection: connection, nowMs: nowMs(), data: data) else { return }

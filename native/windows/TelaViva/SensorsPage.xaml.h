@@ -60,6 +60,8 @@ namespace winrt::TelaViva::implementation
         void onTestResult(const telaviva::HaBrowseSnapshot& result);
         void finishTest(bool succeeded, std::string_view errorKey);
         void stopTest();
+        // While a test runs, a spinner stands in for the status dot of the test line, as on the About page.
+        void setTestBusy(bool busy);
 
         void showNotice(std::string_view key);
         void clearNotice();
@@ -98,6 +100,8 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::FrameworkElement tokenLine_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button testButton_{ nullptr };
         winrt::Microsoft::UI::Xaml::FrameworkElement testLine_{ nullptr };
+        // The spinner inside the test line, shown only while the test runs.
+        winrt::Microsoft::UI::Xaml::Controls::ProgressRing testRing_{ nullptr };
         winrt::Microsoft::UI::Xaml::FrameworkElement stateLine_{ nullptr };
         winrt::Microsoft::UI::Xaml::FrameworkElement errorLine_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button removeServerButton_{ nullptr };

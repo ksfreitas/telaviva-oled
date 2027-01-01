@@ -68,10 +68,15 @@ namespace winrt::TelaViva::implementation
             const std::string& monitorId, const telaviva::SensorSettings& sensors, const std::vector<telaviva::SensorItem>& numeric);
         winrt::Microsoft::UI::Xaml::FrameworkElement buildSensorPointRow(const std::string& monitorId, const std::string& sensorId,
                                                                          const telaviva::SensorCurvePoint& point);
-        // The two buttons that add a point. Both are disabled without a chosen sensor; the value button also when the curve is full.
+        // The two buttons that add a point. Both are disabled without a chosen sensor; the value button also when the curve is full,
+        // and "Use the current light" also while the monitor's brightness is unknown.
         winrt::Microsoft::UI::Xaml::FrameworkElement buildSensorAddRow(const std::string& monitorId,
-                                                                       const std::optional<std::string>& sensorId, std::size_t pointCount);
+                                                                       const std::optional<std::string>& sensorId, std::size_t pointCount,
+                                                                       bool brightnessKnown);
         winrt::Microsoft::UI::Xaml::FrameworkElement makeAddSensorLink();
+        // Sets the text of every reading line from the snapshot: the number, or the status text. Called on each poll; it
+        // changes the text only, so the rows and the open picker stay as they are.
+        void updateSensorReadings(const telaviva::Snapshot& snapshot);
         void setMonitorSensor(const std::string& monitorId, const std::optional<std::string>& sensorId);
         void removeSensorPoint(const std::string& monitorId, const std::string& sensorId, double value);
         // Opens the sensor point dialog. editing is the stored point to edit; none adds a point.
@@ -94,6 +99,14 @@ namespace winrt::TelaViva::implementation
         // so the state is kept here and applied after each build.
         std::set<std::string> collapsedMonitors_;
         std::function<void()> onOpenSensors_;
+        // The reading line under the light sensor picker of each monitor that has a sensor chosen. The rows are rebuilt
+        // with the page, which clears this list.
+        struct SensorReadingLine {
+            std::string monitorId;
+            std::string sensorId;
+            winrt::Microsoft::UI::Xaml::Controls::TextBlock text{ nullptr };
+        };
+        std::vector<SensorReadingLine> sensorReadings_;
 
         winrt::Microsoft::UI::Xaml::Controls::ComboBox sourceBox_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar availabilityBar_{ nullptr };

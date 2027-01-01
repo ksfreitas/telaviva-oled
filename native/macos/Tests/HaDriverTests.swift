@@ -213,6 +213,7 @@ private struct HaDriverTests {
         sendAndCloseFollowTheOpenConnections()
         transportEventsStopAtTheConnectionTheCoreClosed()
         refusedMessagesCloseTheConnection()
+        emptyMessageIsAProtocolErrorInTheCore()
         deadlineArmsOneTimerAndTicksAtIt()
         unchangedDeadlineKeepsItsTimer()
         suspendAndResumeAreForwarded()
@@ -221,6 +222,7 @@ private struct HaDriverTests {
         earlierPendingSensorTickIsKept()
         browseSessionAndListReachTheMainQueue()
         shutdownStopsEverything()
+        shutdownRunsOnlyCloseEffects()
         nowMsFollowsTheClock()
         defaultConfigurationOpensNoSocket()
         print("Home Assistant driver tests passed")
@@ -298,11 +300,9 @@ private struct HaDriverTests {
                "events for a connection the core closed are dropped")
     }
 
-    /// A message the driver cannot pass on closes its connection before the core sees it: an empty message is a protocol
-    /// error, and a message above 16 MiB is closed as closed.
+    /// A message above 16 MiB closes its connection as closed, before the core sees it.
     private static func refusedMessagesCloseTheConnection() {
         let refusals: [(Data, String)] = [
-            (Data(), "protocol"),
             (Data(count: HaBridge.maximumMessageBytes + 1), "closed")
         ]
         for (message, code) in refusals {
@@ -320,6 +320,49 @@ private struct HaDriverTests {
             h.settle()
             expect(h.bridge.receives.isEmpty, "a connection closed for a refused message takes no more messages")
         }
+    }
+
+    /// With the real core, an empty message reaches the core, which refuses it as a protocol error: the core closes the
+    /// connection, and the driver takes no more messages on it.
+    private static func emptyMessageIsAProtocolErrorInTheCore() {
+        #if TELAVIVA_CORE
+        let recorder = Recorder()
+        let transport = TestTransport(recorder: recorder)
+        let driver = HaDriver(bridge: HaBridge(), transport: transport, submit: { _ in },
+                              clock: { 1_000 }, scheduler: { _, _ in return {} })
+        driver.configure(server: SensorServer(enabled: true, url: "http://127.0.0.1:8123"), token: "test-token", items: [])
+        driver.flush()
+        let fields = (recorder.entries.first ?? "").split(separator: " ")
+        expect(fields.count >= 2 && fields[0] == "open", "the enabled server opens one socket")
+        guard fields.count >= 2, let connection = UInt64(fields[1]) else { return }
+        transport.onOpened?(connection)
+        driver.flush()
+        transport.onReceived?(connection, Data())
+        driver.flush()
+        expect(recorder.entries.last == "close \(connection)", "an empty message closes its connection as a protocol error")
+        transport.onReceived?(connection, Data("{}".utf8))
+        driver.flush()
+        expect(recorder.entries.last == "close \(connection)", "a connection closed for an empty message takes no more messages")
+        driver.shutdown()
+        driver.flush()
+        #endif
+    }
+
+    /// Shutdown runs only the close effects of the replies. The disabling configure also returns a sensor_state and an open:
+    /// the close runs, and neither the command nor the open does.
+    private static func shutdownRunsOnlyCloseEffects() {
+        let h = Harness()
+        h.bridge.scriptedEffects = [[.open(connection: 7, url: testURL)]]
+        h.driver.configure(server: testServer, token: "", items: [])
+        h.settle()
+        // The first reply answers browse_stop, the second answers the disabling configure.
+        h.bridge.scriptedEffects = [[], [.close(connection: 7),
+                                         .submitCommand(json: "{\"type\":\"sensor_state\"}"),
+                                         .open(connection: 8, url: testURL)]]
+        h.driver.shutdown()
+        h.settle()
+        expect(h.recorder.entries == ["open 7 \(testURL)", "close 7"], "shutdown runs the close effect and no other effect")
+        expect(h.recorder.submits.isEmpty, "no command is submitted while the driver shuts down")
     }
 
     /// One deadline arms one timer, which sends `tick` at that time, and a nil deadline leaves no timer.

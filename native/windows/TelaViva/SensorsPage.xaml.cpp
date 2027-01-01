@@ -246,6 +246,15 @@ namespace winrt::TelaViva::implementation
         testButton_.Click([this](auto const&, auto const&) { startTest(); });
         testLine_ = telaviva::host::MakeStatusLine(StatusKind::Neutral, winrt::hstring{}, true);
         testLine_.Visibility(xaml::Visibility::Collapsed);
+        // The spinner sits in the dot's column of the line. It is shown, and the dot hidden, only while the test runs.
+        testRing_ = xc::ProgressRing{};
+        testRing_.Width(16);
+        testRing_.Height(16);
+        testRing_.IsActive(false);
+        testRing_.Visibility(xaml::Visibility::Collapsed);
+        xaml::Automation::AutomationProperties::SetAccessibilityView(testRing_, xaml::Automation::Peers::AccessibilityView::Raw);
+        testLine_.as<xc::Grid>().Children().Append(testRing_);
+        xc::Grid::SetColumn(testRing_, 0);
         serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.test.button"), winrt::hstring{}, testButton_, testLine_));
 
         removeServerButton_ = xc::Button{};
@@ -380,7 +389,7 @@ namespace winrt::TelaViva::implementation
             SensorRow row;
             row.id = item.id;
             row.valueLine = telaviva::host::MakeStatusLine(
-                statusKindFor(value.status), winrt::hstring{ telaviva::host::sensorValueText(value, item.kind) }, true);
+                statusKindFor(value.status), winrt::hstring{ telaviva::host::sensorValueText(value, item.kind, snapshot.settings.locale) }, true);
             row.receivedText = xc::TextBlock{};
             row.receivedText.Text(winrt::hstring{ telaviva::host::receivedText(value, now) });
             row.receivedText.Style(captionStyle());
@@ -418,13 +427,14 @@ namespace winrt::TelaViva::implementation
         for (std::size_t i = 0; i < sensorRows_.size() && i < items.size(); ++i) {
             const telaviva::SensorValueSnapshot value = valueOf(snapshot, items[i].id);
             telaviva::host::UpdateStatusLine(sensorRows_[i].valueLine, statusKindFor(value.status),
-                winrt::hstring{ telaviva::host::sensorValueText(value, items[i].kind) });
+                winrt::hstring{ telaviva::host::sensorValueText(value, items[i].kind, snapshot.settings.locale) });
             sensorRows_[i].receivedText.Text(winrt::hstring{ telaviva::host::receivedText(value, now) });
         }
     }
 
-    // Reads the server fields. The typed address is normalized by the core: a refused one is put back and its reason is
-    // shown. An empty address is allowed only with the server off, and clears the address.
+    // Reads the server fields. The typed address is normalized by the core. A refused address stays in its box with its reason
+    // shown, and an empty address with the server on is refused too: the typed text is never replaced by the saved one.
+    // An empty address is allowed only with the server off, and clears the address.
     std::optional<telaviva::SensorServerSettings> SensorsPage::readServerFields(const telaviva::SensorServerSettings& base)
     {
         telaviva::SensorServerSettings next = base;
@@ -434,7 +444,6 @@ namespace winrt::TelaViva::implementation
         if (typed.empty()) {
             if (next.enabled) {
                 showNotice("sensors.needAddress");
-                addressBox_.Text(utf8(base.url));
                 setSwitchQuietly(suppress_, enabledSwitch_, false);
                 return std::nullopt;
             }
@@ -443,7 +452,6 @@ namespace winrt::TelaViva::implementation
             const std::optional<std::string> url = telaviva::normalizeHaAddress(typed);
             if (!url) {
                 showNotice("sensors.address.invalid");
-                addressBox_.Text(utf8(base.url));
                 return std::nullopt;
             }
             next.url = *url;
@@ -470,6 +478,9 @@ namespace winrt::TelaViva::implementation
         if (next->url == old.url && next->enabled == old.enabled) {
             return true;
         }
+        // A test and its result belong to the server they ran against, so a change of address or of the switch ends them.
+        stopTest();
+        testLine_.Visibility(xaml::Visibility::Collapsed);
         // The host erases the token of the old address when the address changed (tokenToErase).
         host_->sensorServerChanged(old, *next);
         if (next->url != old.url) {
@@ -482,7 +493,8 @@ namespace winrt::TelaViva::implementation
         return true;
     }
 
-    // Saves the typed token under the saved address. The box is cleared at once: the token is never shown again.
+    // Saves the typed token under the saved address. The box is cleared only once the token is saved: Home Assistant shows a
+    // long-lived token once, so a token that could not be saved stays in the box for another try.
     void SensorsPage::onTokenCommit()
     {
         if (!host_ || rebuilding_) {
@@ -492,13 +504,13 @@ namespace winrt::TelaViva::implementation
         if (token.empty()) {
             return;
         }
-        tokenBox_.Password(winrt::hstring{});
         const std::string url = host_->latestSnapshot().settings.sensors.server.url;
         if (url.empty()) {
             showNotice("sensors.needAddress");
             return;
         }
         if (host_->saveSensorToken(url, token)) {
+            tokenBox_.Password(winrt::hstring{});
             clearNotice();
             tokenKey_ = url;
             showTokenStatus(telaviva::SensorTokenStatus::Present);
@@ -523,6 +535,7 @@ namespace winrt::TelaViva::implementation
         submitSensors(sensors);
 
         stopTest();
+        testLine_.Visibility(xaml::Visibility::Collapsed);
         addSensorButton_.IsEnabled(false);
         setSwitchQuietly(suppress_, enabledSwitch_, false);
         addressBox_.Text(winrt::hstring{});
@@ -550,6 +563,7 @@ namespace winrt::TelaViva::implementation
         addSensorButton_.IsEnabled(false);
         telaviva::host::UpdateStatusLine(testLine_, StatusKind::Neutral, loc("sensors.test.testing"));
         testLine_.Visibility(xaml::Visibility::Visible);
+        setTestBusy(true);
         host_->startSensorBrowse(server->url, winrt::to_string(tokenBox_.Password()));
 
         if (!testTimer_) {
@@ -607,12 +621,25 @@ namespace winrt::TelaViva::implementation
         testLine_.Visibility(xaml::Visibility::Visible);
     }
 
+    // The status dot gives way to a spinner while a test runs, as on the About page.
+    void SensorsPage::setTestBusy(bool busy)
+    {
+        for (auto const& child : testLine_.as<xc::Panel>().Children()) {
+            if (auto dot = child.try_as<xaml::Shapes::Ellipse>()) {
+                dot.Visibility(busy ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
+            }
+        }
+        testRing_.IsActive(busy);
+        testRing_.Visibility(busy ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+    }
+
     void SensorsPage::stopTest()
     {
         if (!testing_) {
             return;
         }
         testing_ = false;
+        setTestBusy(false);
         if (testTimer_) {
             testTimer_.Stop();
         }

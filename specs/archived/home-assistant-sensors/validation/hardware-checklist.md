@@ -197,12 +197,13 @@ Steps:
 3. Wait 20 seconds. Check that the monitor still keeps its brightness.
 4. Wait until 30 seconds have passed. Check that the monitor returns to how it worked before **Sensor** was chosen: on a laptop with the monitor calibrated, it follows the laptop screen; otherwise it stays under manual control at its last brightness. Check that the popup shows **Sensor unavailable, following the laptop screen** or **Sensor unavailable, manual control**.
 5. Restore the server or the network. Check that the monitor follows the sensor again and that the fallback text disappears.
-6. Remove the light sensor with **Remove** on the **Sensors** page, and confirm. Check that the monitor returns to how it worked before **Sensor** was chosen.
+6. Remove the light sensor with **Remove** on the **Sensors** page, and confirm. Check that the monitor does not wait 30 seconds. With **Laptop screen** chosen before and the monitor calibrated, it follows the laptop screen at once, and the popup shows **Follows the Laptop screen** (**Follows the MacBook screen** on macOS). Otherwise it stays under manual control at its last brightness, and the popup shows no sensor caption.
 7. Add the light sensor again, and check that the monitor follows it again.
 
 Expected:
 
 - The monitor keeps its brightness for 30 seconds, then returns to its earlier behavior.
+- A removed sensor, or a monitor left with no sensor or fewer than two points, returns the monitor at once, without the 30 seconds.
 - After the sensor returns, or is added again, the monitor follows it.
 
 **Done**

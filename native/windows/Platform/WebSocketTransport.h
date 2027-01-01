@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace telaviva {
@@ -32,5 +33,10 @@ public:
 private:
     std::shared_ptr<WebSocketState> state_;
 };
+
+// The transport code for a failed WebSocket operation (see WebSocketTransport.cpp): hresult is the error of the
+// operation when the system reported one, and opened says whether the socket had opened. Exposed for the tests, which
+// check it with constructed HRESULT values.
+std::string webSocketFailureCode(std::optional<int32_t> hresult, bool opened);
 
 }  // namespace telaviva

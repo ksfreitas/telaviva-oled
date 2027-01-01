@@ -50,7 +50,7 @@ enum SensorDisplay {
         case "ok":
             switch (kind, value?.value) {
             case (.numeric, .number(let number)?):
-                return formatNumber(number)
+                return SensorSettings.editText(number, language: AppText.resolvedLanguage(locale))
             case (.boolean, .bool(let flag)?):
                 return AppText.string(flag ? "sensors.value.present" : "sensors.value.absent", locale: locale)
             default:
@@ -63,17 +63,6 @@ enum SensorDisplay {
         default:
             return AppText.string("sensors.value.waiting", locale: locale)
         }
-    }
-
-    /// A number without a fraction when it is whole, otherwise up to three decimals with trailing zeros removed.
-    static func formatNumber(_ value: Double) -> String {
-        guard value.isFinite else { return "" }
-        var text = String(format: "%.3f", value)
-        if text.contains(".") {
-            while text.hasSuffix("0") { text.removeLast() }
-            if text.hasSuffix(".") { text.removeLast() }
-        }
-        return text == "-0" ? "0" : text
     }
 
     /// "Received N s ago" or "Received N min ago" for the last message, measured against `nowMs`, or "Not received yet".
@@ -125,8 +114,8 @@ struct SensorsView: View {
     private var server: SensorServer { sensorSettings.server }
     private var locale: String? { core.snapshot.settings?.locale }
     /// The token state of the stored server, or nil when the service has not answered for its address yet.
-    private var shownPasswordState: SensorPasswordState? {
-        guard let status = service.passwordStatus, status.key == server.url else { return nil }
+    private var shownTokenState: SensorTokenState? {
+        guard let status = service.tokenStatus, status.key == server.url else { return nil }
         return status.state
     }
     private var connectionState: String { core.snapshot.sensors?.connection ?? "disabled" }
@@ -144,13 +133,13 @@ struct SensorsView: View {
         .formStyle(.grouped)
         .onAppear {
             loadDrafts()
-            service.refreshPasswordStatus(url: server.url)
+            service.refreshTokenStatus(url: server.url)
         }
         .onChange(of: core.snapshot.revision) { _, _ in
             if loaded { syncSwitches() } else { loadDrafts() }
         }
         .onChange(of: server.url) { _, _ in
-            service.refreshPasswordStatus(url: server.url)
+            service.refreshTokenStatus(url: server.url)
         }
         .onChange(of: focus) { old, new in
             // Leaving the token box saves it; leaving the address field commits the server.
@@ -218,7 +207,7 @@ struct SensorsView: View {
             Text(AppText.string("sensors.token.help", locale: locale))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if shownPasswordState == .unreadable {
+            if shownTokenState == .unreadable {
                 Label(AppText.string("sensors.token.unreadable", locale: locale), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
@@ -249,7 +238,13 @@ struct SensorsView: View {
         case .idle:
             EmptyView()
         case .testing:
-            StatusLabel(kind: .neutral, text: AppText.string("sensors.test.testing", locale: locale))
+            // A loading state has no status dot: a spinner stands in for it, as on the About page.
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(AppText.string("sensors.test.testing", locale: locale))
+            }
+            .accessibilityElement(children: .combine)
         case .succeeded:
             StatusLabel(kind: .ok, text: AppText.string("sensors.test.success", locale: locale))
         case .failed(let key):
@@ -258,7 +253,7 @@ struct SensorsView: View {
     }
 
     private var tokenPlaceholder: String {
-        shownPasswordState == .saved ? AppText.string("sensors.token.saved", locale: locale) : ""
+        shownTokenState == .saved ? AppText.string("sensors.token.saved", locale: locale) : ""
     }
 
     /// Green while connected, a warning while enabled with an error, neutral otherwise.
@@ -367,15 +362,18 @@ struct SensorsView: View {
     }
 
     /// Stores a new server. The token of the old address goes with it when the address changes or the server is removed.
+    /// A running connection test stops and its result goes, so a result for the old server is never shown under the new one.
     private func applyServer(_ next: SensorServer) {
-        service.forgetPasswords(oldServer: server, newServer: next)
+        connectionTest.clear()
+        service.forgetTokens(oldServer: server, newServer: next)
         var sensors = sensorSettings
         sensors.server = next
         core.updateSensors(sensors)
     }
 
     /// Saves the typed token for the server address. A changed address is stored first, so the token goes with the
-    /// address it was typed for. The box is cleared once the token is saved; a refused address keeps the typed token.
+    /// address it was typed for. The box is cleared only once the token is saved: a refused address or a refused save
+    /// keeps the typed token.
     private func commitToken() {
         guard loaded, !tokenDraft.isEmpty, let next = readServerDraft() else { return }
         guard !next.url.isEmpty else {
@@ -383,11 +381,11 @@ struct SensorsView: View {
             return
         }
         let token = tokenDraft
-        tokenDraft = ""
         if next != server {
             applyServer(next)
         }
-        if service.savePassword(url: next.url, token: token) {
+        if service.saveToken(url: next.url, token: token) {
+            tokenDraft = ""
             notice = nil
         } else {
             notice = AppText.string("sensors.token.saveFailed", locale: locale)
@@ -397,8 +395,8 @@ struct SensorsView: View {
     /// Disables the server, clears its address, and deletes the token stored for it.
     private func removeServer() {
         guard loaded else { return }
-        connectionTest.stop()
-        service.forgetPasswords(oldServer: server, newServer: nil)
+        connectionTest.clear()
+        service.forgetTokens(oldServer: server, newServer: nil)
         var sensors = sensorSettings
         sensors.server = .defaults
         core.updateSensors(sensors)
@@ -489,8 +487,10 @@ private struct SensorRowView: View {
                 StatusLabel(kind: SensorDisplay.valueKind(value?.status ?? "waiting"),
                             text: SensorDisplay.valueText(value, kind: item.kind, locale: locale))
                     .font(.caption)
+                    .monospacedDigit()
                 Text(SensorDisplay.receivedText(receivedAtMs: value?.receivedAtMs, nowMs: nowMs, locale: locale))
                     .font(.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -580,6 +580,12 @@ final class SensorConnectionTest: ObservableObject {
     /// Ends a test in progress and closes its browse session. A finished test keeps its result on screen.
     func stop() {
         guard isRunning else { return }
+        endSession()
+        phase = .idle
+    }
+
+    /// Ends any test and clears its result line, for a server change: a result for the old server is never shown.
+    func clear() {
         endSession()
         phase = .idle
     }

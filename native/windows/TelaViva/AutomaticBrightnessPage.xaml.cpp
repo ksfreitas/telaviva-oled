@@ -9,6 +9,7 @@
 #include "Host/SettingRow.h"
 #include "Host/SettingsPageSupport.h"
 #include "Host/Strings.h"
+#include "Platform/SensorReadingView.h"
 #include "Platform/SensorSettings.h"
 #include "Platform/SensorStatusText.h"
 #include "Platform/SettingsModel.h"
@@ -217,10 +218,10 @@ winrt::hstring sensorStatusText(const telaviva::MonitorSnapshot& monitor)
 }
 
 // The text of one point: "<value> → <brightness>%", with the value as the sensor reports it.
-winrt::hstring pointText(const telaviva::SensorCurvePoint& point)
+winrt::hstring pointText(const telaviva::SensorCurvePoint& point, const std::string& locale)
 {
     std::wstring text = telaviva::host::fillPlaceholder(telaviva::host::Str("ambient.sensor.point"), L"{0}",
-        telaviva::host::formatSensorNumber(point.value));
+        telaviva::host::formatSensorNumber(point.value, locale));
     text = telaviva::host::fillPlaceholder(text, L"{1}", std::to_wstring(static_cast<int>(std::lround(point.brightness))));
     return winrt::hstring{ text };
 }
@@ -321,6 +322,7 @@ namespace winrt::TelaViva::implementation
         updateAvailability(laptop, source);
         updateNotice();
         buildMonitors(snapshot, laptop, view, layoutSignature(snapshot, laptop, view));
+        updateSensorReadings(snapshot);
     }
 
     void AutomaticBrightnessPage::EndCalibration(telaviva::CalibrationEndReason reason)
@@ -375,6 +377,8 @@ namespace winrt::TelaViva::implementation
         if (signature != layoutSignature_) {
             buildMonitors(snapshot, laptop, view, std::move(signature));
         }
+        // After any rebuild, so the reading lines always belong to the rows on the page.
+        updateSensorReadings(snapshot);
     }
 
     void AutomaticBrightnessPage::setSource(telaviva::BrightnessSource source)
@@ -427,8 +431,9 @@ namespace winrt::TelaViva::implementation
             signature += view.monitorId + '#' + std::to_string(view.point) + '\n';
         }
         for (const auto& monitor : snapshot.monitors) {
+            // Only whether the brightness is known is part of the layout: it enables "Use the current light", not the value.
             signature += monitor.id + '\n' + monitor.name + '\n' + monitor.follow + '\n' + monitor.followActive + '\n' +
-                         monitor.sensorFollow + '\n';
+                         monitor.sensorFollow + '\n' + (host_->monitorBrightnessPercent(monitor.id) ? "known\n" : "unknown\n");
             for (const auto& point : host_->curvePoints(monitor.id)) {
                 signature += std::to_string(point.monitor) + ':' +
                              std::to_string(static_cast<int>(std::lround(point.builtin))) + ';';
@@ -447,6 +452,8 @@ namespace winrt::TelaViva::implementation
     {
         layoutSignature_ = std::move(signature);
         monitorsPanel_.Children().Clear();
+        // The reading lines belong to the rows that are being removed.
+        sensorReadings_.clear();
         if (builtSource_ == telaviva::BrightnessSource::Sensor) {
             buildSensorMonitors(snapshot);
             return;
@@ -559,7 +566,12 @@ namespace winrt::TelaViva::implementation
         });
 
         std::vector<xaml::FrameworkElement> rows;
-        rows.push_back(telaviva::host::MakeChildRow(loc("ambient.sensor.picker"), winrt::hstring{}, picker));
+        // The reading line sits under the picker's header. It is collapsed until a sensor is chosen, and its text is set by updateSensorReadings.
+        xc::TextBlock readingText{ nullptr };
+        rows.push_back(telaviva::host::MakeChildRow(loc("ambient.sensor.picker"), winrt::hstring{}, picker, nullptr, &readingText));
+        if (chosen) {
+            sensorReadings_.push_back(SensorReadingLine{ monitorId, *chosen, readingText });
+        }
         // The points title opens the list, one row per point follows, and the add row closes it.
         rows.push_back(telaviva::host::MakeChildRow(loc("ambient.sensor.points"), winrt::hstring{}, nullptr));
         const std::vector<telaviva::SensorCurvePoint> points =
@@ -567,15 +579,18 @@ namespace winrt::TelaViva::implementation
         for (const telaviva::SensorCurvePoint& point : points) {
             rows.push_back(buildSensorPointRow(monitorId, *chosen, point));
         }
-        rows.push_back(buildSensorAddRow(monitorId, chosen, points.size()));
+        // "Use the current light" needs the monitor's brightness, which the session remembers for Cancel. Without it the action is off.
+        const bool brightnessKnown = host_ && host_->monitorBrightnessPercent(monitorId).has_value();
+        rows.push_back(buildSensorAddRow(monitorId, chosen, points.size(), brightnessKnown));
         return rows;
     }
 
     xaml::FrameworkElement AutomaticBrightnessPage::buildSensorPointRow(const std::string& monitorId, const std::string& sensorId,
                                                                         const telaviva::SensorCurvePoint& point)
     {
-        const winrt::hstring title = pointText(point);
-        const std::wstring valueText = telaviva::host::formatSensorNumber(point.value);
+        const std::string locale = host_ ? host_->latestSnapshot().settings.locale : std::string{};
+        const winrt::hstring title = pointText(point, locale);
+        const std::wstring valueText = telaviva::host::formatSensorNumber(point.value, locale);
 
         // Edit opens the dialog prefilled with this point. Save matches the point by its stored value, not by the rounded text.
         const winrt::hstring editTitle = loc("ambient.sensor.edit");
@@ -608,11 +623,12 @@ namespace winrt::TelaViva::implementation
     }
 
     xaml::FrameworkElement AutomaticBrightnessPage::buildSensorAddRow(const std::string& monitorId,
-                                                                      const std::optional<std::string>& sensorId, std::size_t pointCount)
+                                                                      const std::optional<std::string>& sensorId, std::size_t pointCount,
+                                                                      bool brightnessKnown)
     {
         xc::Button useLight;
         useLight.Content(winrt::box_value(loc("ambient.sensor.useLight")));
-        useLight.IsEnabled(sensorId.has_value());
+        useLight.IsEnabled(sensorId.has_value() && brightnessKnown);
         useLight.Click([this, monitorId, sensorId](auto const&, auto const&) {
             if (sensorId) {
                 showSensorPointDialog(monitorId, *sensorId, true);
@@ -646,6 +662,27 @@ namespace winrt::TelaViva::implementation
             }
         });
         return link;
+    }
+
+    void AutomaticBrightnessPage::updateSensorReadings(const telaviva::Snapshot& snapshot)
+    {
+        const std::string& locale = snapshot.settings.locale;
+        for (const SensorReadingLine& reading : sensorReadings_) {
+            const telaviva::SensorReadingView view =
+                telaviva::sensorReadingView(telaviva::findSensorValue(snapshot.sensors.values, reading.sensorId));
+            std::wstring text;
+            if (view.showsNumber) {
+                text = telaviva::host::fillPlaceholder(std::wstring(loc("ambient.sensor.reading").c_str()), L"{0}",
+                    telaviva::host::formatSensorNumber(view.number, locale));
+            } else {
+                // The status text the Sensors page shows: waiting, offline or invalid.
+                telaviva::SensorValueSnapshot shown;
+                shown.status = view.status;
+                text = telaviva::host::sensorValueText(shown, telaviva::SensorKind::Numeric, locale);
+            }
+            reading.text.Text(winrt::hstring{ text });
+            reading.text.Visibility(xaml::Visibility::Visible);
+        }
     }
 
     void AutomaticBrightnessPage::setMonitorSensor(const std::string& monitorId, const std::optional<std::string>& sensorId)

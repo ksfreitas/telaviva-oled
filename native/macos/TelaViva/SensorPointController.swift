@@ -40,13 +40,22 @@ final class SensorPointController: ObservableObject {
         self.controls = controls
     }
 
+    /// The brightness the monitor shows: the controls' value, or the core's last value. Nil when neither knows it.
+    private func knownBrightness(of monitor: CoreMonitor) -> Double? {
+        controls.displayValue(monitor: monitor, feature: .brightness) ?? monitor.brightness?.value
+    }
+
+    /// Whether a session can start from the monitor's brightness. "Use the current light" stays off while it is unknown.
+    func hasKnownBrightness(monitor: CoreMonitor) -> Bool {
+        dispatchPrecondition(condition: .onQueue(.main))
+        return knownBrightness(of: monitor) != nil
+    }
+
     /// Starts a session for one monitor. Returns the brightness the slider starts from, or nil when the session cannot
-    /// start: another session is open, or the core refused the command.
+    /// start: another session is open, the monitor's brightness is unknown, or the core refused the command.
     func begin(monitor: CoreMonitor) -> Int? {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard session == nil else { return nil }
-        // A monitor whose brightness is unknown starts from 50, as the Windows page does.
-        let current = controls.displayValue(monitor: monitor, feature: .brightness) ?? monitor.brightness?.value ?? 50
+        guard session == nil, let current = knownBrightness(of: monitor) else { return nil }
         let remembered = min(100, max(0, Int(current.rounded())))
         guard core.submitSensorCalibration(monitorID: monitor.id, active: true) else { return nil }
         let start = min(100, max(1, remembered))

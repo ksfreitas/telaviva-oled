@@ -11,10 +11,12 @@
 //   --token <t>             the access token that auth accepts (default tv-ha-test-token)
 //   --tls-cert <pem file>   serve TLS, so the client uses wss:// (needs --tls-key too)
 //   --tls-key <pem file>    serve TLS (needs --tls-cert too)
+//   --redirect <url>        answer every upgrade request with 302 Found and Location: <url>
 //
 // Stdout lines:
 //   listening <port>          once it accepts connections
 //   connect /api/websocket    each WebSocket that completes the upgrade
+//   redirected                each upgrade request answered with the --redirect location
 //   auth ok | auth invalid    the outcome of each auth message; the token is never printed
 //   message <type>            each client message in order; "(none)" when it has no type
 //   pong <n>                  each WebSocket pong the client answers with, counted from 1
@@ -80,6 +82,7 @@ const VALUE_FLAGS = new Map([
   ['--token', 'token'],
   ['--tls-cert', 'tlsCert'],
   ['--tls-key', 'tlsKey'],
+  ['--redirect', 'redirect'],
 ]);
 
 // The entities a server starts with. Values are throwaway.
@@ -153,8 +156,22 @@ function parsePort(text) {
   return port;
 }
 
+// The --redirect URL goes into a header line, so it must be an absolute URL with no spaces or control characters.
+function parseRedirect(text) {
+  if (text === null) return null;
+  if (/[\x00-\x20\x7f]/.test(text)) {
+    throw new Error('invalid --redirect: the URL must not contain spaces or control characters');
+  }
+  try {
+    new URL(text);
+  } catch {
+    throw new Error(`invalid --redirect: ${text}`);
+  }
+  return text;
+}
+
 function parseArgs(argv) {
-  const options = { host: '127.0.0.1', port: '0', token: DEFAULT_TOKEN, tlsCert: null, tlsKey: null };
+  const options = { host: '127.0.0.1', port: '0', token: DEFAULT_TOKEN, tlsCert: null, tlsKey: null, redirect: null };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (!VALUE_FLAGS.has(flag)) throw new Error(`unknown argument: ${flag}`);
@@ -166,7 +183,7 @@ function parseArgs(argv) {
   if ((options.tlsCert === null) !== (options.tlsKey === null)) {
     throw new Error('--tls-cert and --tls-key must be given together');
   }
-  return { ...options, port: parsePort(options.port) };
+  return { ...options, port: parsePort(options.port), redirect: parseRedirect(options.redirect) };
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +210,11 @@ function createListener() {
 // Every request with an Upgrade header arrives here. Only the WebSocket path is served.
 function acceptUpgrade(request, socket, head) {
   socket.on('error', () => socket.destroy());
+  if (config.redirect !== null) {
+    socket.end(`HTTP/1.1 302 Found\r\nLocation: ${config.redirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+    log('redirected');
+    return;
+  }
   const path = new URL(request.url, 'http://localhost').pathname;
   if (path !== WS_PATH) {
     socket.end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
@@ -470,7 +492,7 @@ function handleSubscribe(conn, message) {
     return;
   }
   // Without entity_ids, or with an empty list, every entity is subscribed, as in Home Assistant.
-  const filter = Array.isArray(ids) && ids.length > 0 ? new Set(ids) : null;
+  const filter = ids?.length > 0 ? new Set(ids) : null;
   conn.subs.set(message.id, { filter });
   sendJson(conn, resultOk(message.id, null));
   const initial = {};

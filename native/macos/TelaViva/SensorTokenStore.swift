@@ -3,8 +3,8 @@ import Security
 
 /// The Home Assistant access token, kept in the Keychain as a generic password. The entry is keyed by the normalized
 /// server address, so a token is never offered to another server after the address changes. Nothing here logs the
-/// token or the address. The names keep "password", from the first version of the sensor sources.
-enum SensorPasswordStore {
+/// token or the address.
+enum SensorTokenStore {
     static let service = "com.telaviva.oled.homeassistant"
     /// The longest token the store keeps, in UTF-8 bytes.
     static let maximumBytes = 2048
@@ -21,7 +21,7 @@ enum SensorPasswordStore {
     /// existing entry is updated in place; a new entry is added only when there is none, so a failed write never takes
     /// away a token that was stored before.
     @discardableResult
-    static func save(_ token: String, url: String, service: String = SensorPasswordStore.service) -> Bool {
+    static func save(_ token: String, url: String, service: String = SensorTokenStore.service) -> Bool {
         let bytes = Data(token.utf8)
         guard bytes.count <= maximumBytes else { return false }
         guard !token.isEmpty else { return delete(url: url, service: service) }
@@ -38,13 +38,13 @@ enum SensorPasswordStore {
 
     /// Removes the entry of this address. Returns true when no entry is left, including when there was none.
     @discardableResult
-    static func delete(url: String, service: String = SensorPasswordStore.service) -> Bool {
+    static func delete(url: String, service: String = SensorTokenStore.service) -> Bool {
         let status = SecItemDelete(query(url: url, service: service) as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
     /// Reads the entry of this address on the calling thread. See `read` for what the result can be.
-    static func readNow(url: String, service: String = SensorPasswordStore.service) -> SensorPasswordRead {
+    static func readNow(url: String, service: String = SensorTokenStore.service) -> SensorTokenRead {
         var request = query(url: url, service: service)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -57,13 +57,13 @@ enum SensorPasswordStore {
               let token = String(data: data, encoding: .utf8) else {
             return .unreadable
         }
-        return .password(token)
+        return .token(token)
     }
 
     /// Reads the entry of this address without blocking the caller. `completion` runs on the main queue with what the
     /// Keychain holds: no entry, the token, or an entry that cannot be read (the Keychain refuses or fails, or the stored
     /// value is not valid text of at most 2048 bytes).
-    static func read(url: String, completion: @escaping (SensorPasswordRead) -> Void) {
+    static func read(url: String, completion: @escaping (SensorTokenRead) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = readNow(url: url)
             DispatchQueue.main.async { completion(result) }
@@ -81,11 +81,11 @@ enum SensorPasswordStore {
 }
 
 /// What the Keychain holds for one server address.
-enum SensorPasswordRead: Equatable {
+enum SensorTokenRead: Equatable {
     /// No entry for the address.
     case absent
     /// The stored access token.
-    case password(String)
+    case token(String)
     /// An entry exists but cannot be read, so the user has to enter the token again.
     case unreadable
 }

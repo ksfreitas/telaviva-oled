@@ -64,12 +64,10 @@ struct WebSocketState {
     std::map<uint64_t, std::shared_ptr<WebSocketConnection>> connections;
 };
 
-namespace {
-
 // Maps a failed WebSocket operation to a transport code. Certificate statuses are tls_untrusted, name resolution
 // is host_not_found, and the other TLS failures are tls_failed. Anything else is unreachable before the socket
 // opened and closed after it.
-std::string failureCode(std::optional<int32_t> hresult, bool opened)
+std::string webSocketFailureCode(std::optional<int32_t> hresult, bool opened)
 {
     if (hresult) {
         switch (WebSocketError::GetStatus(*hresult)) {
@@ -96,6 +94,8 @@ std::string failureCode(std::optional<int32_t> hresult, bool opened)
     }
     return opened ? "closed" : "unreachable";
 }
+
+namespace {
 
 // Cancels a pending connect and closes the socket, which ends the connection. Caller holds the lock.
 void shutDownLocked(WebSocketConnection& conn)
@@ -171,7 +171,7 @@ winrt::fire_and_forget connectAndReport(std::shared_ptr<WebSocketState> state, s
         co_return;
     }
     if (failed) {
-        finishLocked(*state, conn, failureCode(hresult, false));
+        finishLocked(*state, conn, webSocketFailureCode(hresult, false));
         co_return;
     }
     markOpenedLocked(state, conn);

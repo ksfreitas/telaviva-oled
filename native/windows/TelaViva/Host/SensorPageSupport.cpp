@@ -56,11 +56,23 @@ std::string_view connectionStateKey(bool enabled, HaConnection connection)
     return "sensors.state.disconnected";
 }
 
-std::wstring formatSensorNumber(double value)
+std::wstring formatSensorNumber(double value, const std::string& locale)
 {
     if (!std::isfinite(value)) {
         return L"";
     }
+    // A value that rounds to zero at three decimals is zero, so it never reads "-0".
+    if (std::fabs(value) < 0.0005) {
+        value = 0.0;
+    }
+    // The app language's formatter: up to three decimals, rounded half up, no grouping.
+    const winrt::Windows::Globalization::NumberFormatting::INumberFormatter2 formatter =
+        numberFormatterFor(indexOfLocale(locale), false, 0.001);
+    if (formatter) {
+        const winrt::hstring text = formatter.FormatDouble(value);
+        return std::wstring(text.c_str(), text.size());
+    }
+    // Without a formatter the value keeps the C-locale form.
     std::wostringstream out;
     out << std::fixed << std::setprecision(3) << value;
     std::wstring text = out.str();
@@ -78,12 +90,12 @@ std::wstring formatSensorNumber(double value)
     return text;
 }
 
-std::wstring sensorValueText(const SensorValueSnapshot& value, SensorKind kind)
+std::wstring sensorValueText(const SensorValueSnapshot& value, SensorKind kind, const std::string& locale)
 {
     switch (value.status) {
     case SensorStatus::Ok:
         if (kind == SensorKind::Numeric && value.number) {
-            return formatSensorNumber(*value.number);
+            return formatSensorNumber(*value.number, locale);
         }
         if (kind == SensorKind::Boolean && value.flag) {
             return Str(*value.flag ? "sensors.value.present" : "sensors.value.absent");

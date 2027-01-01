@@ -17,6 +17,9 @@ const MOVE_INTERVAL_MS: u64 = 1000;
 const LAND_GAP: f64 = 1.0;
 // A hold ends when the filtered value has moved this far from the value at the hold.
 const RELEASE_GAP: f64 = 10.0;
+// A gap this small, in points, is rounding. The filter snaps to its input within it, and the
+// release and the tick both count a gap of RELEASE_GAP within it, so they agree at exactly 10.0.
+const SETTLED_GAP: f64 = 1e-9;
 // A value lost for longer than this falls back to the laptop source.
 pub(crate) const LOST_LIMIT_MS: u64 = 30_000;
 // Tick interval while a follower is moving or its input is far from the applied value.
@@ -68,6 +71,12 @@ pub(crate) fn map_value(points: &[SensorPoint], value: f64) -> Option<f64> {
         }),
         _ => None,
     })
+}
+
+/// True when `value` is at least RELEASE_GAP from `held_at`. The release and the tick rule both use
+/// it, so that a hold is released exactly when a tick is still needed for it.
+fn released_by(held_at: f64, value: f64) -> bool {
+    (value - held_at).abs() >= RELEASE_GAP - SETTLED_GAP
 }
 
 /// The follower of one monitor, built for one sensor and one curve. A change of either starts a
@@ -194,7 +203,7 @@ impl Follower {
         }
         let needs_tick = if self.held {
             match (self.input, self.held_at) {
-                (Some(input), Some(held_at)) => (input - held_at).abs() >= RELEASE_GAP,
+                (Some(input), Some(held_at)) => released_by(held_at, input),
                 _ => false,
             }
         } else {
@@ -261,11 +270,17 @@ impl Follower {
         self.last_move_at = now;
     }
 
-    // Exponential filter of the input, from the last advance to now.
+    // Exponential filter of the input, from the last advance to now. The filter snaps to the input
+    // once it is within SETTLED_GAP of it, so it never stops one rounding step short of the input.
     fn advance(&mut self, now: u64) {
         if let (Some(input), Some(filtered)) = (self.input, self.filtered) {
             let elapsed = now.saturating_sub(self.last_advance) as f64;
-            self.filtered = Some(input + (filtered - input) * (-elapsed / FILTER_TAU_MS).exp());
+            let next = input + (filtered - input) * (-elapsed / FILTER_TAU_MS).exp();
+            self.filtered = Some(if (next - input).abs() < SETTLED_GAP {
+                input
+            } else {
+                next
+            });
         }
         self.last_advance = now;
     }
@@ -276,7 +291,7 @@ impl Follower {
         let (Some(filtered), Some(held_at)) = (self.filtered, self.held_at) else {
             return;
         };
-        if (filtered - held_at).abs() >= RELEASE_GAP {
+        if released_by(held_at, filtered) {
             self.held = false;
             self.held_at = None;
             self.applied = Some(filtered);
@@ -608,6 +623,34 @@ mod tests {
         f.step(7000, Some(52.0), false, false);
         assert_eq!(f.state(), FollowState::Following);
         assert_eq!(f.next_tick_in(7000), Some(TICK_MS));
+    }
+
+    #[test]
+    fn a_hold_releases_when_the_input_settles_exactly_ten_points_up_and_then_stops_ticking() {
+        // The filter approaches the input and would stop one ulp short of it, so the release never
+        // happened at exactly RELEASE_GAP while the tick kept running.
+        let mut f = Follower::new("s-1", &identity());
+        f.step(1000, Some(40.0), false, false);
+        f.hold(2000);
+        for second in 3..=120u64 {
+            f.step(second * 1000, Some(50.0), false, false);
+        }
+        assert_eq!(f.state(), FollowState::Following);
+        assert_eq!(f.target(), Some(50.0));
+        assert_eq!(f.next_tick_in(120_000), None);
+    }
+
+    #[test]
+    fn a_hold_releases_when_the_input_settles_exactly_ten_points_down_and_then_stops_ticking() {
+        let mut f = Follower::new("s-1", &identity());
+        f.step(1000, Some(50.0), false, false);
+        f.hold(2000);
+        for second in 3..=120u64 {
+            f.step(second * 1000, Some(40.0), false, false);
+        }
+        assert_eq!(f.state(), FollowState::Following);
+        assert_eq!(f.target(), Some(40.0));
+        assert_eq!(f.next_tick_in(120_000), None);
     }
 
     #[test]

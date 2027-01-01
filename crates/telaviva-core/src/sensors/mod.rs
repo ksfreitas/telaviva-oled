@@ -298,6 +298,11 @@ impl SensorRuntime {
         }
     }
 
+    /// True while the monitor is calibrating, whether or not it has a sensor.
+    pub(crate) fn is_calibrating(&self, monitor_id: &str) -> bool {
+        self.calibrating.contains(monitor_id)
+    }
+
     /// A monitor that is disconnected or discovered again starts without follow state.
     pub(crate) fn forget_monitor(&mut self, monitor_id: &str) {
         self.followers.remove(monitor_id);

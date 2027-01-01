@@ -962,6 +962,11 @@ impl Core {
             camera_next.sensors = self.settings.sensors.clone();
         }
         let settings_changed = camera_next != self.settings;
+        // An armed lock timed its absence on the clock of the presence source it was armed by, so a
+        // change of source or of the bound sensor starts its wait again.
+        let presence_changed = next.sensors.presence_source
+            != self.settings.sensors.presence_source
+            || next.sensors.presence_sensor_id != self.settings.sensors.presence_sensor_id;
         // Per-monitor protection: a monitor that becomes unprotected drops its dims (reconcile_all
         // restores it).
         for m in self.monitors.values_mut() {
@@ -982,6 +987,9 @@ impl Core {
         }
         self.settings = next;
         self.sensors.configure(&self.settings.sensors.items);
+        if presence_changed {
+            self.lock.forget_arming();
+        }
         if settings_changed {
             self.bump_camera_generation();
             // A settings save ends an infrared retry wait.
@@ -2581,10 +2589,17 @@ impl Core {
 
     // Raw target for one monitor, or None while follow is not applying to it. The source table of
     // architecture Decision 4: the sensor source gives its own target, and the laptop screen gives
-    // it when the sensor source is off or the monitor is in fallback.
+    // it when the sensor source is off, when the monitor is in fallback, or when it has no sensor
+    // (removed, or never configured) while the sensor source is on. A calibrating monitor gets no
+    // target from either source.
     fn follow_target(&self, m: &Monitor) -> Option<f64> {
+        if self.sensors.is_calibrating(&m.id) {
+            return None;
+        }
         match self.sensor_source(m) {
-            (FollowState::Off | FollowState::Fallback, _) => self.laptop_follow_target(m),
+            (FollowState::Off | FollowState::NotConfigured | FollowState::Fallback, _) => {
+                self.laptop_follow_target(m)
+            }
             (_, percent) => percent.map(|percent| percent_raw(m, percent)),
         }
     }
@@ -2597,8 +2612,11 @@ impl Core {
 
     // What sets the monitor's brightness now, for the snapshot.
     fn follow_active(&self, m: &Monitor) -> &'static str {
+        if self.sensors.is_calibrating(&m.id) {
+            return "none";
+        }
         match self.sensor_source(m) {
-            (FollowState::Off | FollowState::Fallback, _)
+            (FollowState::Off | FollowState::NotConfigured | FollowState::Fallback, _)
                 if self.laptop_follow_target(m).is_some() =>
             {
                 "laptop"

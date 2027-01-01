@@ -173,6 +173,7 @@ impl Ha {
             .take()
             .unwrap_or_else(|| Session::new(Purpose::Browse(Browser::default())));
         session.clear_browser();
+        session.forget_refusal();
         session.install(server, token);
         let effects = session.restart(now, &mut self.numbers, self.suspended);
         self.browse = Some(session);
@@ -983,6 +984,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_token_is_not_sent_again_when_the_connection_is_switched_off_and_on() {
+        let mut ha = Ha::new();
+        let connection = open_main(&mut ha, 0, lux());
+        receive(&mut ha, connection, 0, auth_required());
+        receive(&mut ha, connection, 0, auth_invalid());
+        // Switching the connection off sends a blank token, as both shells do.
+        let out = step(
+            &mut ha,
+            json!({"type": "configure", "now_ms": 1_000, "server": server(false, URL),
+                   "token": "", "items": lux()}),
+        );
+        assert!(opens(&out).is_empty());
+        assert_eq!(last_state(&out).expect("state")["connection"], "disabled");
+        // Switching it on sends the stored token again, which the server refused: no attempt.
+        let out = step(&mut ha, configure(2_000, URL, TOKEN, lux()));
+        assert!(opens(&out).is_empty(), "the refused token is not sent");
+        assert_eq!(last_state(&out).expect("state")["error"], "auth");
+        let out = step(&mut ha, tick(600_000));
+        assert!(opens(&out).is_empty());
+    }
+
+    #[test]
     fn an_empty_token_opens_nothing() {
         let mut ha = Ha::new();
         let out = step(&mut ha, configure(0, URL, "", lux()));
@@ -1027,6 +1050,79 @@ mod tests {
         assert_eq!(out["browse"]["entities"], json!([]));
         let out = step(&mut ha, tick(100_000));
         assert!(opens(&out).is_empty(), "a failed test is not retried");
+    }
+
+    #[test]
+    fn switching_the_connection_off_closes_the_open_session_and_nothing_reopens_it() {
+        let mut ha = Ha::new();
+        let connection = connect_main(&mut ha, 0, lux());
+        let out = step(
+            &mut ha,
+            json!({"type": "configure", "now_ms": 100, "server": server(false, URL),
+                   "token": "", "items": lux()}),
+        );
+        assert_eq!(closes(&out), vec![connection]);
+        assert_eq!(last_state(&out).expect("state")["connection"], "disabled");
+        let out = step(&mut ha, tick(60_000));
+        assert!(opens(&out).is_empty());
+        let out = step(&mut ha, json!({"type": "resume", "now_ms": 60_001}));
+        assert!(opens(&out).is_empty());
+    }
+
+    #[test]
+    fn a_refused_token_does_not_block_a_configuration_with_another_address() {
+        let mut ha = Ha::new();
+        let connection = open_main(&mut ha, 0, lux());
+        receive(&mut ha, connection, 0, auth_required());
+        receive(&mut ha, connection, 0, auth_invalid());
+        let out = step(
+            &mut ha,
+            configure(1_000, "http://other.test:8123", TOKEN, lux()),
+        );
+        assert_eq!(opens(&out).len(), 1);
+    }
+
+    #[test]
+    fn a_browse_test_that_never_connects_fails_at_the_connect_timeout_without_a_retry() {
+        let mut ha = Ha::new();
+        let test = opens(&step(&mut ha, browse_start(0, URL, TOKEN)))[0];
+        let out = step(&mut ha, tick(15_000));
+        assert_eq!(closes(&out), vec![test]);
+        let out = step(&mut ha, json!({"type": "browse_list", "now_ms": 15_001}));
+        assert_eq!(out["browse"]["state"], "failed");
+        assert_eq!(out["browse"]["error"], "unreachable");
+        let out = step(&mut ha, tick(100_000));
+        assert!(opens(&out).is_empty(), "a failed test is not retried");
+    }
+
+    #[test]
+    fn a_browse_list_cut_off_during_get_states_fails_without_a_retry() {
+        let mut ha = Ha::new();
+        let test = opens(&step(&mut ha, browse_start(0, URL, TOKEN)))[0];
+        step(&mut ha, opened(0, test));
+        receive(&mut ha, test, 0, auth_required());
+        let out = receive(&mut ha, test, 0, auth_ok());
+        assert_eq!(sent(&out), vec![json!({"id": 1, "type": "get_states"})]);
+        let out = step(&mut ha, closed(10, test, Some("closed")));
+        assert!(opens(&out).is_empty());
+        let out = step(&mut ha, json!({"type": "browse_list", "now_ms": 11}));
+        assert_eq!(out["browse"]["state"], "failed");
+        assert_eq!(out["browse"]["error"], "closed");
+        assert_eq!(out["browse"]["entities"], json!([]));
+        let out = step(&mut ha, tick(100_000));
+        assert!(opens(&out).is_empty());
+    }
+
+    #[test]
+    fn a_browse_test_with_an_empty_token_opens_nothing_and_reports_auth() {
+        let mut ha = Ha::new();
+        let out = step(&mut ha, browse_start(0, URL, ""));
+        assert!(opens(&out).is_empty());
+        let out = step(&mut ha, json!({"type": "browse_list", "now_ms": 1}));
+        assert_eq!(out["browse"]["state"], "failed");
+        assert_eq!(out["browse"]["error"], "auth");
+        let out = step(&mut ha, tick(100_000));
+        assert!(opens(&out).is_empty());
     }
 
     #[test]

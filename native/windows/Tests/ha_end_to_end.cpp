@@ -1168,6 +1168,9 @@ TEST(ha_e2e_stalled_server_drops_the_link_and_recovers_after_resume)
         return true;
     }, 60s));
     const double dropSeconds = secondsSince(stalled);
+    // FR-008: the link drops within 40 s of the stall (30 s of silence, then the 10 s pong wait). The 45 s bound
+    // leaves a margin, and is the same bound as the macOS stalled-server scenario.
+    CHECK(dropSeconds <= 45.0);
     CHECK(dropError == std::optional<std::string>("closed"));
 
     const Clock::time_point resumed = Clock::now();

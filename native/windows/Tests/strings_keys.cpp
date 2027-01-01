@@ -638,6 +638,7 @@ TEST(strings_sensors_keys_exist_in_both_locales)
         "sensors.add.listing",
         "sensors.add.empty",
         "ambient.sensor.edit",
+        "ambient.sensor.reading",
         "sensorPoint.editTitle",
     };
     std::string offenders;

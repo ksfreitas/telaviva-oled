@@ -108,8 +108,12 @@ jobs:
         run: tools/tests/test-status-item-menu.sh
       - name: Test sensor settings
         run: tools/tests/test-sensor-settings.sh
-      - name: Test sensor passwords
-        run: tools/tests/test-sensor-password.sh
+      - name: Test sensor tokens
+        run: tools/tests/test-sensor-token.sh
+      - name: Test sensor service
+        run: tools/tests/test-sensor-service.sh
+      - name: Test Add sensor list rules
+        run: tools/tests/test-sensor-entity-filter.sh
       - name: Test sensor point controller
         run: tools/tests/test-sensor-point-controller.sh
       - name: Install Rust tools and arm64 target
@@ -126,6 +130,8 @@ jobs:
         run: tools/tests/test-controls-bridge.sh
       - name: Test Home Assistant driver
         run: tools/tests/test-ha-driver.sh
+      - name: Test Home Assistant transport error codes
+        run: tools/tests/test-ha-transport.sh
       - name: Test Home Assistant end to end
         timeout-minutes: 5
         run: tools/tests/test-ha-end-to-end.sh

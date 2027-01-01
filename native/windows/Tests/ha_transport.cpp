@@ -3,6 +3,8 @@
 #include "Platform/IHaTransport.h"
 #include "Platform/WebSocketTransport.h"
 
+// winsock2.h must come before windows.h. The loopback listener of the close test needs it.
+#include <winsock2.h>
 #include <windows.h>
 #include <objbase.h>
 
@@ -23,6 +25,7 @@
 #include <vector>
 
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "ws2_32.lib")
 
 using telaviva::IHaTransportSink;
 using telaviva::WebSocketTransport;
@@ -510,4 +513,170 @@ TEST(ha_transport_destruction_with_connections_pending_is_clean)
     log.markCloseCalled();
     std::this_thread::sleep_for(300ms);
     CHECK_EQ(log.lateEvents(), 0);
+}
+
+namespace {
+
+// A loopback listener that accepts connections and never answers them, so a connect to it stays pending. Winsock runs
+// for its lifetime. The accepted socket is the client's end, as the server sees it.
+class SilentServer {
+public:
+    enum class PeerEnd { Closed, TimedOut, Failed };
+
+    SilentServer()
+    {
+        WSADATA data{};
+        wsaStarted_ = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+        listener_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (listener_ == INVALID_SOCKET) {
+            return;
+        }
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = 0;
+        int length = sizeof(address);
+        if (bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 || listen(listener_, 1) != 0 ||
+            getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
+            return;
+        }
+        port_ = ntohs(address.sin_port);
+    }
+
+    ~SilentServer()
+    {
+        if (accepted_ != INVALID_SOCKET) {
+            closesocket(accepted_);
+        }
+        if (listener_ != INVALID_SOCKET) {
+            closesocket(listener_);
+        }
+        if (wsaStarted_) {
+            WSACleanup();
+        }
+    }
+
+    SilentServer(const SilentServer&) = delete;
+    SilentServer& operator=(const SilentServer&) = delete;
+
+    bool ready() const { return listener_ != INVALID_SOCKET && port_ != 0; }
+    uint16_t port() const { return port_; }
+
+    // Accepts the next connection, waiting up to the timeout.
+    bool acceptConnection(std::chrono::milliseconds timeout)
+    {
+        if (!waitReadable(listener_, timeout)) {
+            return false;
+        }
+        accepted_ = accept(listener_, nullptr, nullptr);
+        return accepted_ != INVALID_SOCKET;
+    }
+
+    // Reads the request headers of the accepted connection, until the blank line or the timeout.
+    bool readHeaders(std::string& received, std::chrono::milliseconds timeout)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (received.find("\r\n\r\n") == std::string::npos) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            if (left.count() <= 0 || !waitReadable(accepted_, left)) {
+                return false;
+            }
+            char buffer[1024];
+            const int count = recv(accepted_, buffer, sizeof(buffer), 0);
+            if (count <= 0) {
+                return false;
+            }
+            received.append(buffer, static_cast<std::size_t>(count));
+        }
+        return true;
+    }
+
+    // Reads until the client ends its side of the accepted connection. A reset counts as an end too.
+    PeerEnd waitForPeerEnd(std::chrono::milliseconds timeout)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        for (;;) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            if (left.count() <= 0 || !waitReadable(accepted_, left)) {
+                return PeerEnd::TimedOut;
+            }
+            char buffer[1024];
+            const int count = recv(accepted_, buffer, sizeof(buffer), 0);
+            if (count == 0) {
+                return PeerEnd::Closed;
+            }
+            if (count < 0) {
+                return WSAGetLastError() == WSAECONNRESET ? PeerEnd::Closed : PeerEnd::Failed;
+            }
+        }
+    }
+
+private:
+    static bool waitReadable(SOCKET socket, std::chrono::milliseconds timeout)
+    {
+        fd_set readable{};
+        readable.fd_count = 1;
+        readable.fd_array[0] = socket;
+        timeval wait{};
+        wait.tv_sec = static_cast<long>(timeout.count() / 1000);
+        wait.tv_usec = static_cast<long>((timeout.count() % 1000) * 1000);
+        return select(0, &readable, nullptr, nullptr, &wait) == 1;
+    }
+
+    bool wsaStarted_ = false;
+    SOCKET listener_ = INVALID_SOCKET;
+    SOCKET accepted_ = INVALID_SOCKET;
+    uint16_t port_ = 0;
+};
+
+// The HRESULT of a WinHTTP error code, as the transport receives it.
+int32_t winHttpHResult(DWORD code)
+{
+    return static_cast<int32_t>(HRESULT_FROM_WIN32(code));
+}
+
+}  // namespace
+
+TEST(ha_transport_close_ends_a_connect_the_server_never_answers)
+{
+    initApartment();
+    SilentServer server;
+    CHECK(server.ready());
+    if (!server.ready()) {
+        return;
+    }
+
+    EventLog log;
+    WebSocketTransport transport;
+    transport.setSink(&log);
+    transport.open(1, wsUrl(server.port()));
+    // The accepted connection gets the upgrade request and no answer, so the connect is pending.
+    CHECK(server.acceptConnection(10s));
+    std::string request;
+    CHECK(server.readHeaders(request, 10s));
+    CHECK(request.find("GET /api/websocket") != std::string::npos);
+
+    transport.close(1);
+    log.markCloseCalled();
+    // The close ends the client's side: the server sees the connection end, well before any connect timeout.
+    CHECK(server.waitForPeerEnd(10s) == SilentServer::PeerEnd::Closed);
+    std::this_thread::sleep_for(300ms);
+    CHECK_EQ(log.lateEvents(), 0);
+}
+
+TEST(ha_transport_maps_websocket_failures_to_transport_codes)
+{
+    using telaviva::webSocketFailureCode;
+    // Failures before the socket opened.
+    CHECK_EQ(webSocketFailureCode(std::nullopt, false), std::string("unreachable"));
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12029), false), std::string("unreachable"));   // cannot connect
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12007), false), std::string("host_not_found")); // name not resolved
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12169), false), std::string("tls_untrusted")); // invalid certificate
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12038), false), std::string("tls_untrusted")); // common name
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12045), false), std::string("tls_untrusted")); // invalid authority
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12157), false), std::string("tls_failed"));    // secure channel
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12175), false), std::string("tls_failed"));    // secure failure
+    // After the socket opened, the same failures end the connection as closed.
+    CHECK_EQ(webSocketFailureCode(std::nullopt, true), std::string("closed"));
+    CHECK_EQ(webSocketFailureCode(winHttpHResult(12029), true), std::string("closed"));
 }

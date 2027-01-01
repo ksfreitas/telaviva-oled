@@ -7,6 +7,8 @@
 //! needed. Each failure line names the text or page to fix.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const MACOS_LOCALIZATION: &str = include_str!("../../../native/macos/TelaViva/Localization.swift");
 const MACOS_SETTINGS_NAVIGATION: &str =
@@ -660,6 +662,82 @@ fn screen_strings_follow_the_contract_table() {
         "screen strings differ from the Home Assistant contract table ({} lines):\n{report}",
         problems.len()
     );
+}
+
+/// A dialog sets its width limits through the template resources, `ContentDialogMinWidth` and
+/// `ContentDialogMaxWidth`, never as `Width` or `MaxWidth` on its `ContentDialog` root. The root is
+/// the whole overlay, so a limit there caps the overlay at the left edge and the dialog is not centered.
+#[test]
+fn content_dialog_roots_do_not_set_width() {
+    let mut checked = 0;
+    let mut problems = Vec::new();
+
+    // Only the top level of the folder is read: `Generated Files` holds the build's git-ignored copies.
+    for entry in fs::read_dir(windows_xaml_dir()).expect("readable Windows XAML folder") {
+        let path = entry.expect("readable directory entry").path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("xaml") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("readable XAML file");
+        let Some(tag) = content_dialog_root_tag(&source) else {
+            continue;
+        };
+        checked += 1;
+        for attribute in ["Width", "MaxWidth"] {
+            if has_attribute(&tag, attribute) {
+                problems.push(format!(
+                    "{}: the ContentDialog root sets {attribute}; move the limit to ContentDialog.Resources as ContentDialogMinWidth or ContentDialogMaxWidth",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    assert!(
+        checked >= 3,
+        "expected at least 3 XAML files with a ContentDialog root, found {checked}"
+    );
+    let report = problems.join("\n");
+    assert!(
+        problems.is_empty(),
+        "ContentDialog roots set Width or MaxWidth ({} lines):\n{report}",
+        problems.len()
+    );
+}
+
+/// The Windows shell's XAML folder, relative to this crate.
+fn windows_xaml_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/windows/TelaViva")
+}
+
+/// The start tag of the root element, from `<ContentDialog` to the first `>`, or None when the root
+/// is another element. Comments and the XML declaration are skipped first. `<ContentDialog.Resources>`
+/// does not match, because a dot is not whitespace.
+fn content_dialog_root_tag(source: &str) -> Option<String> {
+    let source = strip_xml_comments(source);
+    let mut rest = source.trim_start();
+    while let Some(after) = rest.strip_prefix("<?") {
+        rest = after.split_once("?>")?.1.trim_start();
+    }
+    let attributes = rest.strip_prefix("<ContentDialog")?;
+    if !attributes.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let end = attributes.find('>')?;
+    Some(format!("<ContentDialog{}", &attributes[..end]))
+}
+
+/// Whether the start tag sets the attribute `name`. The name must stand alone: `MinWidth` does not
+/// match `Width`.
+fn has_attribute(tag: &str, name: &str) -> bool {
+    tag.match_indices(name).any(|(at, _)| {
+        let preceded = tag[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+        let followed = tag[at + name.len()..].trim_start().starts_with('=');
+        preceded && followed
+    })
 }
 
 fn windows_texts() -> BTreeMap<String, Texts> {

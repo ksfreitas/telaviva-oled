@@ -34,6 +34,14 @@ struct HaResult: Equatable {
     }
 }
 
+extension HaEffect {
+    /// True for `close`, the only effect that still runs while the driver shuts down.
+    var isClose: Bool {
+        if case .close = self { return true }
+        return false
+    }
+}
+
 /// Anything that runs Home Assistant core steps. `HaBridge` is the production implementation.
 protocol HaStepping: AnyObject {
     /// Applies one event (a JSON object with a `type` and `now_ms`) and returns the reply, or nil when the step failed.
@@ -122,11 +130,11 @@ final class HaBridge: HaStepping {
         #endif
     }
 
-    /// Runs `tv_ha_receive` on one message and decodes the reply. The driver never passes an empty message, so the data
-    /// pointer is never null. Returns nil on any failure.
+    /// Runs `tv_ha_receive` on one message and decodes the reply. An empty message goes to the core as a zero-length
+    /// buffer, which the core refuses as a protocol error and closes the connection. Returns nil on any failure.
     private func performReceive(connection: UInt64, nowMs: Int, data: Data) -> HaResult? {
         #if TELAVIVA_CORE
-        guard let handle, !data.isEmpty else { return nil }
+        guard let handle else { return nil }
         var buffer = TvBuffer(data: nil, len: 0)
         defer { tv_buffer_free(&buffer) }
         let status = data.withUnsafeBytes { raw in

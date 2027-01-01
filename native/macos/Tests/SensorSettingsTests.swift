@@ -56,10 +56,12 @@ private struct SensorSettingsTests {
         presenceSensorIsChosenWhenThereIsOneBooleanSensor()
         sensorBrightnessStatusKeysFollowTheCore()
         numberTextAndTypedNumbers()
+        brightnessIsAWholePercent()
         typedNumbersFollowTheAppLanguage()
         replaceCurvePointFindsThePointByItsStoredValue()
         unknownKindRefusesTheItem()
         sensorsSnapshotReadsOnlyOKNumbers()
+        readingLineShowsTheNumberOrTheStatus()
         print("Sensor settings tests passed")
     }
 
@@ -578,6 +580,18 @@ private struct SensorSettingsTests {
         expect(SensorBrightnessText.statusKey(sensorFollow: nil, followActive: nil) == nil, "a missing state has no status")
     }
 
+    /// A curve brightness typed in a field is a whole percent from 1 to 100; a fraction is refused, as the sliders never make one.
+    private static func brightnessIsAWholePercent() {
+        expect(SensorSettings.parseBrightness("42") == 42, "a whole percent is read")
+        expect(SensorSettings.parseBrightness(" 42 ") == 42, "spaces around a whole percent are ignored")
+        expect(SensorSettings.parseBrightness("1") == 1 && SensorSettings.parseBrightness("100") == 100,
+               "the limits 1 and 100 are accepted")
+        expect(SensorSettings.parseBrightness("42.5") == nil, "a fraction is refused")
+        expect(SensorSettings.parseBrightness("0") == nil && SensorSettings.parseBrightness("101") == nil,
+               "values outside 1 to 100 are refused")
+        expect(SensorSettings.parseBrightness("") == nil, "an empty field is refused")
+    }
+
     /// Numbers are written with three decimals and the zeros dropped; the edit fields use the app language's decimal separator.
     private static func numberTextAndTypedNumbers() {
         expect(SensorSettings.numberText(12) == "12", "a whole number has no point")
@@ -665,5 +679,31 @@ private struct SensorSettingsTests {
         expect(snapshot.numericValue(of: "s-2") == nil, "a waiting sensor has no value")
         expect(snapshot.numericValue(of: "b-1") == nil, "a yes-or-no value is not a number")
         expect(snapshot.numericValue(of: "missing") == nil, "an unknown sensor has no value")
+    }
+
+    /// The line under a monitor's light sensor: an ok number is the reading; any other sensor, or a missing entry or snapshot,
+    /// gives its status, which the Sensors page turns into text.
+    private static func readingLineShowsTheNumberOrTheStatus() {
+        let snapshot = SensorsSnapshot(connection: "connected", error: nil, nextTickInMs: nil, values: [
+            SensorValue(id: "s-ok", status: "ok", value: .number(412.5), live: true, receivedAtMs: nil),
+            SensorValue(id: "s-waiting", status: "waiting", value: nil, live: false, receivedAtMs: nil),
+            SensorValue(id: "s-offline", status: "offline", value: nil, live: false, receivedAtMs: nil),
+            SensorValue(id: "s-invalid", status: "invalid", value: nil, live: false, receivedAtMs: nil),
+        ])
+        expect(SensorReadingLine.choose(sensorID: "s-ok", in: snapshot) == .number(412.5),
+               "an ok number is the reading")
+        expect(SensorSettings.editText(412.5, language: "pt-BR") == "412,5"
+               && SensorSettings.editText(412.5, language: "en-US") == "412.5",
+               "the reading is written with the language's decimal separator")
+        expect(SensorReadingLine.choose(sensorID: "s-waiting", in: snapshot) == .status(snapshot.values[1]),
+               "a waiting sensor shows its status")
+        expect(SensorReadingLine.choose(sensorID: "s-offline", in: snapshot) == .status(snapshot.values[2]),
+               "an offline sensor shows its status")
+        expect(SensorReadingLine.choose(sensorID: "s-invalid", in: snapshot) == .status(snapshot.values[3]),
+               "an invalid sensor shows its status")
+        expect(SensorReadingLine.choose(sensorID: "s-missing", in: snapshot) == .status(nil),
+               "a sensor missing from the snapshot shows a status with no value")
+        expect(SensorReadingLine.choose(sensorID: "s-ok", in: nil) == .status(nil),
+               "no sensors snapshot shows a status with no value")
     }
 }

@@ -26,7 +26,7 @@ Home Assistant already knows every device, under the names its dashboard shows. 
 6. **The address is one normalized string.** The user may type a host, a host and port, or an `http` or `https` URL. Without a scheme the app uses `http` and port 8123. The core normalizes the text, so both shells behave alike. Finding the server on the network is not done in this version.
 7. **The access token is kept only in the system credential store.**
    - macOS uses the Keychain and Windows uses Credential Manager. Each entry is keyed by the normalized address.
-   - The token is never written to `settings.json` or to logs, and it is never sent to any other address.
+   - The token is never written to `settings.json` or to logs. It is sent only to its own address, except on Windows, where a redirect on the handshake can move it (see Consequences).
    - The entry is deleted when the address changes or the server is removed.
    - With an `http` address the app warns that the token travels unencrypted. No setting skips the certificate check.
 8. **No retry after a refused token.** Home Assistant can ban an address after failed logins. When it refuses the token, the core stays disconnected until the address or the token changes or a test succeeds, and the app says so. Other failures retry with the delays of ADR 0060: 1, 2, 5, 10 and 20 seconds, then every 30 seconds. TLS and subscription refusals wait 300 seconds.
@@ -36,7 +36,7 @@ Home Assistant already knows every device, under the names its dashboard shows. 
    - An unavailable entity, a missing entity or a lost connection counts as the sensor being unavailable, never as absence.
 10. **The names come from Home Assistant.**
     - The list shows each entity's friendly name, its current value with its unit, and its entity ID.
-    - By default it shows light, occupancy, motion and presence entities, people and toggle helpers. A *Show all* option reveals every numeric and on/off entity.
+    - By default it shows light, occupancy, motion and presence entities, people and toggle helpers. A *Show all* option also reveals the other entities of the domains `sensor`, `number` and `input_number` (numbers), and `binary_sensor` and `device_tracker` (on/off); switches and lights are never listed.
     - The core filters and orders the list and makes no registry calls. It holds at most 1000 entities.
 11. **Replace without migration.** The MQTT build was never published, so no migration is needed. A `sensors` object that holds the removed MQTT fields fails the strict parsing and falls back to the default for `sensors` only. The other settings survive.
 
@@ -57,3 +57,4 @@ Home Assistant already knows every device, under the names its dashboard shows. 
 - **Two connections for a short time.** While the add-sensor window or a connection test is open, Home Assistant sees a second connection from the app.
 - **One socket adapter per platform.** The protocol is shared in the core, but each shell owns its WebSocket code, as it did for the MQTT transport.
 - **Network rule updated.** The network rule in AGENTS.md, the user guide and the README are updated in the same change, and the app's second network use is the Home Assistant connection.
+- **Known limitation: Windows follows a redirect on the handshake.** On Windows the system WebSocket follows an HTTP redirect on the handshake to an `http://` address, and would send the token there if that address answered like a Home Assistant server. Only the configured server, or someone able to answer for it (on-path on plain `http`), can send such a redirect. The WinRT API offers no way to refuse it, and refusing it would need the transport rewritten on WinHTTP.

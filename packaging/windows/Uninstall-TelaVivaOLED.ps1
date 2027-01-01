@@ -343,11 +343,17 @@ try {
     # own step, so a failure in one does not skip the others. An item that is absent is skipped without a message.
     $dataDir = Join-Path $env:LOCALAPPDATA 'TelaVivaOLED'
     $sensorTargets = @()
+    $sensorListFailed = $false
     try {
         $sensorTargets = @(Get-SavedSensorTargets)
     }
     catch {
-        Add-Failure 'List the saved sensor credentials' $_.Exception.Message
+        # A listing failure fails the run only when the credentials are to be removed. Otherwise they are kept, and
+        # the kept message below says that they could not be listed.
+        $sensorListFailed = $true
+        if ($RemoveUserData) {
+            Add-Failure 'List the saved sensor credentials' $_.Exception.Message
+        }
     }
     try {
         $userDataItems = @()
@@ -393,6 +399,9 @@ try {
         }
         elseif ($userDataParts.Count -gt 0) {
             Write-Host "Kept: $userDataList (pass -RemoveUserData to delete them)"
+        }
+        if ($sensorListFailed -and -not $RemoveUserData) {
+            Write-Host 'Kept: the saved sensor credentials in Credential Manager, which could not be listed (pass -RemoveUserData to delete them)'
         }
     }
     catch {

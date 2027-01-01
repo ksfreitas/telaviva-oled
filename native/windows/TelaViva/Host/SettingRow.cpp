@@ -101,7 +101,8 @@ void addColumn(xc::Grid const& grid, double width, xaml::GridUnitType type)
 }
 
 // Header, description and the optional extra element in one vertical stack.
-xc::StackPanel buildLabels(winrt::hstring const& header, winrt::hstring const& description, xaml::UIElement const& extra)
+xc::StackPanel buildLabels(winrt::hstring const& header, winrt::hstring const& description, xaml::UIElement const& extra,
+    xc::TextBlock* captionOut = nullptr)
 {
     xc::TextBlock title;
     title.Text(header);
@@ -122,6 +123,10 @@ xc::StackPanel buildLabels(winrt::hstring const& header, winrt::hstring const& d
     // An empty description collapses so a row without one stays as tall as its header.
     caption.Visibility(description.empty() ? xaml::Visibility::Collapsed : xaml::Visibility::Visible);
     labels.Children().Append(caption);
+    if (captionOut)
+    {
+        *captionOut = caption;
+    }
 
     if (extra)
     {
@@ -140,7 +145,7 @@ xc::StackPanel buildLabels(winrt::hstring const& header, winrt::hstring const& d
 // 20 px and 16 px gaps are spacer columns. labelsOut, when set, receives the text column.
 xc::Grid buildRowBody(std::wstring_view glyph, bool withIcon, winrt::hstring const& header,
     winrt::hstring const& description, xaml::UIElement const& extra, xaml::UIElement const& trailing,
-    xc::StackPanel* labelsOut = nullptr)
+    xc::StackPanel* labelsOut = nullptr, xc::TextBlock* captionOut = nullptr)
 {
     xc::Grid grid;
     int column = 0;
@@ -162,7 +167,7 @@ xc::Grid buildRowBody(std::wstring_view glyph, bool withIcon, winrt::hstring con
     }
 
     addColumn(grid, 1, xaml::GridUnitType::Star);
-    auto labels = buildLabels(header, description, extra);
+    auto labels = buildLabels(header, description, extra, captionOut);
     if (labelsOut)
     {
         *labelsOut = labels;
@@ -377,11 +382,12 @@ xaml::FrameworkElement MakeSettingRow(std::wstring_view glyph, winrt::hstring co
 }
 
 xaml::FrameworkElement MakeChildRow(winrt::hstring const& header, winrt::hstring const& description,
-    xaml::UIElement const& control, xaml::UIElement const& extra)
+    xaml::UIElement const& control, xaml::UIElement const& extra, xc::TextBlock* descriptionOut)
 {
     // No icon column: the left padding indents the row under its parent.
     xc::StackPanel labels{ nullptr };
-    auto row = makeCard(xaml::Thickness{ 58, 12, 16, 12 }, buildRowBody(L"", false, header, description, extra, control, &labels));
+    auto row = makeCard(xaml::Thickness{ 58, 12, 16, 12 },
+        buildRowBody(L"", false, header, description, extra, control, &labels, descriptionOut));
     if (control)
     {
         bindChildDimming(labels, control);

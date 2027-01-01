@@ -17,6 +17,12 @@ private let testItem = SensorItem(id: "s-1f3a", name: "Office illuminance", kind
 private let serverToken = UUID().uuidString
 private let wrongToken = UUID().uuidString
 
+/// How long the link may take to drop after the server stops answering. The keep-alive waits 30 s of silence and then
+/// 10 s for a pong (FR-008: within 40 s); 45 s leaves a margin.
+private let maximumDropSeconds: TimeInterval = 45
+/// How long the stalled scenario waits for the drop and for the reconnect, in seconds.
+private let stalledWaitSeconds: TimeInterval = 60
+
 /// The message types a read-only session may send. Anything else, such as a service call, fails the test.
 private let readOnlyMessageTypes: Set<String> = ["auth", "subscribe_entities", "get_states", "ping"]
 
@@ -32,13 +38,17 @@ private func redacted(_ text: String) -> String {
         .replacingOccurrences(of: wrongToken, with: "<redacted>")
 }
 
-/// The `sensor_state` commands the driver submitted, in order. The driver calls `record` on its own queue.
+/// The commands the driver submitted, in order. The driver calls `record` on its own queue.
 private final class StateLog {
     private let lock = NSLock()
     private var stored: [[String: Any]] = []
+    private var rawCommands: [String] = []
 
-    /// Keeps the command when it is a `sensor_state`. The other commands, such as sensor ticks, are not part of the test.
+    /// Keeps every command as the text the driver passed on, for the leak check. A `sensor_state` is also kept as an object.
     func record(_ json: String) {
+        lock.lock()
+        rawCommands.append(json)
+        lock.unlock()
         guard let data = json.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (object["type"] as? String) == "sensor_state" else { return }
@@ -46,9 +56,16 @@ private final class StateLog {
         stored.append(object)
     }
 
+    /// The `sensor_state` commands, in order.
     var states: [[String: Any]] {
         lock.lock(); defer { lock.unlock() }
         return stored
+    }
+
+    /// Every command the driver submitted, in order, as the JSON text it passed on.
+    var submitted: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return rawCommands
     }
 }
 
@@ -443,6 +460,148 @@ private func tlsUntrustedIsReportedWithoutConnecting(script: String, certificate
     try shutDownAndQuit(driver: driver, server: server, step: "quit after untrusted certificate")
 }
 
+/// Asks a server to quit and checks that it exits with 0.
+private func quitServer(_ server: TestServer, step: String) throws {
+    guard let status = server.quit() else {
+        throw StepFailure(step: step, message: "the server did not exit within 20 s")
+    }
+    guard status == 0 else {
+        throw StepFailure(step: step, message: "the server exited with status \(status)\(server.errorSummary())")
+    }
+}
+
+/// A server that stops answering drops the link within the bound of FR-008, and the link returns after the server resumes.
+private func stalledServerDropsTheLinkAndRecovers(script: String) throws {
+    let log = StateLog()
+    let server = TestServer(script: script, arguments: ["--host", "127.0.0.1", "--port", "0", "--token", serverToken])
+    defer { server.terminate() }
+    let port = try server.start()
+    let driver = makeDriver(log)
+    driver.configure(server: SensorServer(enabled: true, url: "http://127.0.0.1:\(port)"), token: serverToken,
+                     items: [testItem])
+    _ = try waitForReported(142, log: log, from: 0, step: "stalled server")
+
+    // The server reads and answers nothing. The keep-alive (30 s of silence) and its pong wait (10 s) drop the link.
+    let dropFrom = log.states.count
+    let stalledAt = Date()
+    server.send(["cmd": "stall"])
+    guard let lost = waitForState(log, from: dropFrom, seconds: stalledWaitSeconds,
+                                  { ($0["connection"] as? String) != "connected" }) else {
+        throw StepFailure(step: "stalled server",
+                          message: "the link was not dropped within 60 s; \(describeLastState(log))")
+    }
+    let dropSeconds = Date().timeIntervalSince(stalledAt)
+    guard dropSeconds <= maximumDropSeconds else {
+        throw StepFailure(step: "stalled server",
+                          message: "the link dropped \(String(format: "%.1f", dropSeconds)) s after the stall, over the 45 s bound")
+    }
+    guard (log.states[lost]["error"] as? String) == "closed" else {
+        throw StepFailure(step: "stalled server",
+                          message: "the drop was not reported as closed; \(describeLastState(log))")
+    }
+    print("ok: stalled server: the link dropped \(String(format: "%.1f", dropSeconds)) s after the stall")
+
+    let resumeFrom = log.states.count
+    server.send(["cmd": "resume"])
+    server.setState("160")
+    guard let back = waitForState(log, from: resumeFrom, seconds: stalledWaitSeconds,
+                                  { ($0["connection"] as? String) == "connected" }) else {
+        throw StepFailure(step: "stalled server",
+                          message: "the driver did not reconnect within 60 s; \(describeLastState(log))")
+    }
+    _ = try waitForReported(160, log: log, from: back, step: "stalled server")
+    print("ok: stalled server: the driver reconnected after resume and reports 160")
+
+    try shutDownAndQuit(driver: driver, server: server, step: "quit after stalled server")
+}
+
+/// The token, the address, the entity ID and the sensor name never reach a submitted command, and a refused token is refused
+/// without the right one leaking. The macOS driver keeps no diagnostics of its own, so the check covers every command the
+/// driver submits and names the kind of value that leaks, never the value.
+private func secretsStayOutOfSubmittedCommands(script: String) throws {
+    let log = StateLog()
+    let server = TestServer(script: script, arguments: ["--host", "127.0.0.1", "--port", "0", "--token", serverToken])
+    defer { server.terminate() }
+    let port = try server.start()
+    let address = "http://127.0.0.1:\(port)"
+    let driver = makeDriver(log)
+    // A wrong token first, then the right one: the new configuration retries at once.
+    driver.configure(server: SensorServer(enabled: true, url: address), token: wrongToken, items: [testItem])
+    guard waitForState(log, from: 0, { ($0["error"] as? String) == "auth" }) != nil else {
+        throw StepFailure(step: "secrets", message: "no auth error within 20 s; \(describeLastState(log))")
+    }
+    driver.configure(server: SensorServer(enabled: true, url: address), token: serverToken, items: [testItem])
+    _ = try waitForReported(142, log: log, from: 0, step: "secrets")
+    server.setState("143")
+    _ = try waitForReported(143, log: log, from: 0, step: "secrets")
+
+    // The Add sensor sheet opens a browse with the wrong token, which the server refuses.
+    driver.browseStart(server: SensorServer(enabled: true, url: address), token: wrongToken)
+    let refusedList = waitForBrowse(driver) { $0.error == "auth" }
+    driver.browseStop()
+    guard refusedList != nil else {
+        throw StepFailure(step: "secrets", message: "the browse with the wrong token was not refused within 20 s")
+    }
+    try shutDownAndQuit(driver: driver, server: server, step: "quit after secrets")
+
+    let leaks = leakedSecretKinds(in: log.submitted)
+    guard leaks.isEmpty else {
+        throw StepFailure(step: "secrets", message: "the submitted commands hold \(leaks.joined(separator: ", "))")
+    }
+    print("ok: secrets: \(log.submitted.count) submitted commands hold no token, address, entity ID or sensor name")
+}
+
+/// The kinds of secret that any submitted command holds. Only the kinds are named.
+private func leakedSecretKinds(in commands: [String]) -> [String] {
+    let secrets: [(kind: String, value: String)] = [
+        (kind: "the token", value: serverToken),
+        (kind: "the wrong token", value: wrongToken),
+        (kind: "the address", value: "127.0.0.1"),
+        (kind: "an entity ID", value: testEntityID),
+        (kind: "a sensor name", value: testItem.name)
+    ]
+    var found: [String] = []
+    for secret in secrets where commands.contains(where: { $0.contains(secret.value) }) {
+        found.append(secret.kind)
+    }
+    return found
+}
+
+/// The server answers every WebSocket upgrade with a 302 to a second server. The redirect is not followed: the target gets no
+/// connection and no message, so no token reaches it, and the client never reports a connection.
+private func redirectIsNotFollowed(script: String) throws {
+    let log = StateLog()
+    let target = TestServer(script: script, arguments: ["--host", "127.0.0.1", "--port", "0", "--token", serverToken])
+    defer { target.terminate() }
+    let targetPort = try target.start()
+    let redirector = TestServer(script: script,
+                                arguments: ["--host", "127.0.0.1", "--port", "0", "--token", serverToken,
+                                            "--redirect", "http://127.0.0.1:\(targetPort)/api/websocket"])
+    defer { redirector.terminate() }
+    let port = try redirector.start()
+    let driver = makeDriver(log)
+    driver.configure(server: SensorServer(enabled: true, url: "http://127.0.0.1:\(port)"), token: serverToken,
+                     items: [testItem])
+
+    guard waitUntil({ redirector.countLines(starting: "redirected") > 0 }) else {
+        throw StepFailure(step: "redirect", message: "the redirecting server received no handshake within 20 s")
+    }
+    // Let any follow-up run for a few seconds, then check what reached the target.
+    _ = waitUntil(seconds: 3) { false }
+    guard !log.states.contains(where: { ($0["connection"] as? String) == "connected" }) else {
+        throw StepFailure(step: "redirect", message: "the connection was reported as connected through a redirect")
+    }
+    guard target.countLines(starting: "connect ") == 0, target.countLines(starting: "message ") == 0 else {
+        throw StepFailure(step: "redirect", message: "the redirect target received a WebSocket upgrade or a message")
+    }
+    print("ok: redirect: the handshake redirect was not followed and the target received nothing")
+
+    driver.shutdown()
+    driver.flush()
+    try quitServer(target, step: "quit redirect target")
+    try quitServer(redirector, step: "quit redirecting server")
+}
+
 @main
 private struct HaEndToEndTests {
     static func main() {
@@ -461,6 +620,9 @@ private struct HaEndToEndTests {
             try unavailableEntityIsOffline(script: script)
             try browseListsEntitiesReadOnly(script: script)
             try tlsUntrustedIsReportedWithoutConnecting(script: script, certificate: certificate, key: key)
+            try redirectIsNotFollowed(script: script)
+            try secretsStayOutOfSubmittedCommands(script: script)
+            try stalledServerDropsTheLinkAndRecovers(script: script)
         } catch let failure as StepFailure {
             report("Home Assistant end-to-end test failed at step \"\(failure.step)\": \(failure.message)")
             exit(1)

@@ -466,11 +466,12 @@ fn every_row_of_the_source_table_gives_its_state_and_target() {
     );
     assert_eq!(sensor_follow(&snapshot, "ext"), "following");
     assert_eq!(sensor_follow(&snapshot, "no-sensor"), "not_configured");
-    assert_eq!(follow_active(&snapshot, "no-sensor"), "none");
+    // T001: a monitor with no sensor follows the laptop screen while laptop following is on.
+    assert_eq!(follow_active(&snapshot, "no-sensor"), "laptop");
     assert_eq!(sensor_follow(&snapshot, "one-point"), "not_configured");
     let writes = take_writes(&mut core);
     assert_eq!(writes_to(&writes, "ext"), vec![50.0]);
-    assert!(writes_to(&writes, "no-sensor").is_empty());
+    assert_eq!(writes_to(&writes, "no-sensor"), vec![60.0]);
     assert!(writes_to(&writes, "one-point").is_empty());
 
     send(
@@ -597,4 +598,85 @@ fn a_change_of_sensor_follow_state_is_logged_once_without_sensor_names_or_values
     let waiting = lines(&mut core);
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert!(waiting[0].ends_with(" state=waiting"));
+}
+
+#[test]
+fn a_monitor_whose_sensor_is_removed_returns_to_the_laptop_screen_while_the_source_stays_on() {
+    // T001 and FR-019: the sensor source stays on, but the monitor has no sensor any more, so the
+    // laptop screen drives it again while laptop following is on.
+    let mut core = core();
+    discover(&mut core, "ext", 30.0);
+    configure(&mut core, &["s-1"], &[("ext", "s-1", &CURVE)]);
+    enable_laptop_follow(&mut core, "ext");
+    builtin(&mut core, true, json!(50.0));
+    connected(&mut core, 1000, &[("s-1", Some(500.0))]);
+    assert_eq!(take_writes(&mut core), vec![("ext".to_owned(), 50.0)]);
+    builtin(&mut core, true, json!(70.0));
+    assert!(take_writes(&mut core).is_empty());
+    let snapshot = configure(&mut core, &["s-1"], &[]);
+    assert_eq!(sensor_follow(&snapshot, "ext"), "not_configured");
+    assert_eq!(follow_active(&snapshot, "ext"), "laptop");
+    assert_eq!(take_writes(&mut core), vec![("ext".to_owned(), 70.0)]);
+}
+
+#[test]
+fn a_calibrating_monitor_without_a_sensor_is_not_driven_by_the_laptop_screen() {
+    // T001: calibration gives no target, whether or not the monitor has a sensor.
+    let mut core = core();
+    discover(&mut core, "ext", 30.0);
+    configure(&mut core, &["s-1"], &[("ext", "s-1", &CURVE)]);
+    enable_laptop_follow(&mut core, "ext");
+    builtin(&mut core, true, json!(50.0));
+    connected(&mut core, 1000, &[("s-1", Some(500.0))]);
+    take_writes(&mut core);
+    configure(&mut core, &["s-1"], &[]);
+    take_writes(&mut core);
+    let snapshot = send(
+        &mut core,
+        &json!({"type":"sensor_calibration","monitor_id":"ext","active":true}),
+    );
+    assert_eq!(follow_active(&snapshot, "ext"), "none");
+    take_writes(&mut core);
+    let snapshot = builtin(&mut core, true, json!(70.0));
+    assert_eq!(follow_active(&snapshot, "ext"), "none");
+    assert!(take_writes(&mut core).is_empty());
+}
+
+#[test]
+fn laptop_following_does_not_drive_a_held_monitor() {
+    // FR-018: a manual change holds the monitor, and the laptop screen may not move it meanwhile.
+    let mut core = core();
+    discover(&mut core, "ext", 30.0);
+    configure(&mut core, &["s-1"], &[("ext", "s-1", &CURVE)]);
+    enable_laptop_follow(&mut core, "ext");
+    builtin(&mut core, true, json!(50.0));
+    connected(&mut core, 1000, &[("s-1", Some(500.0))]);
+    take_writes(&mut core);
+    let snapshot = set_brightness(&mut core, "ext", 20.0);
+    assert_eq!(sensor_follow(&snapshot, "ext"), "held");
+    take_writes(&mut core);
+    let snapshot = builtin(&mut core, true, json!(80.0));
+    assert_eq!(sensor_follow(&snapshot, "ext"), "held");
+    assert_eq!(follow_active(&snapshot, "ext"), "none");
+    assert!(take_writes(&mut core).is_empty());
+}
+
+#[test]
+fn laptop_following_does_not_drive_a_calibrating_monitor_with_a_sensor() {
+    let mut core = core();
+    discover(&mut core, "ext", 30.0);
+    configure(&mut core, &["s-1"], &[("ext", "s-1", &CURVE)]);
+    enable_laptop_follow(&mut core, "ext");
+    builtin(&mut core, true, json!(50.0));
+    connected(&mut core, 1000, &[("s-1", Some(500.0))]);
+    take_writes(&mut core);
+    let snapshot = send(
+        &mut core,
+        &json!({"type":"sensor_calibration","monitor_id":"ext","active":true}),
+    );
+    assert_eq!(sensor_follow(&snapshot, "ext"), "calibrating");
+    take_writes(&mut core);
+    let snapshot = builtin(&mut core, true, json!(80.0));
+    assert_eq!(follow_active(&snapshot, "ext"), "none");
+    assert!(take_writes(&mut core).is_empty());
 }

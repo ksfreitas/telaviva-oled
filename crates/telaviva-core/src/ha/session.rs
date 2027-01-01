@@ -266,9 +266,11 @@ pub(super) struct Session {
     connected_since: Option<u64>,
     connection: Option<Connection>,
     deadlines: Deadlines,
-    /// True after the server refused the token for this configuration. No retry follows until the
-    /// configuration changes or a test with it succeeds.
-    refused: bool,
+    /// The (address, token) pair that the server refused, or None. It is kept apart from `enabled`,
+    /// so that switching the connection off and on, which sends a blank token while off, does not
+    /// send the refused token again. No retry follows for this pair until the configuration changes
+    /// or a test with it succeeds.
+    refused: Option<(String, String)>,
     /// Set when the server accepted the token of a browse session. The driver reads it once.
     accepted: bool,
 }
@@ -286,7 +288,7 @@ impl Session {
             connected_since: None,
             connection: None,
             deadlines: Deadlines::default(),
-            refused: false,
+            refused: None,
             accepted: false,
         }
     }
@@ -359,21 +361,36 @@ impl Session {
         self.server == *server && self.token == token
     }
 
+    /// True when the server refused this address and token, and nothing has forgotten that since.
+    fn refuses(&self, url: &str, token: &str) -> bool {
+        self.refused
+            .as_ref()
+            .is_some_and(|(refused_url, refused_token)| {
+                refused_url.as_str() == url && refused_token == token
+            })
+    }
+
+    /// Forgets a refused token. A browse test does this before it starts, so that it tries again.
+    pub(super) fn forget_refusal(&mut self) {
+        self.refused = None;
+    }
+
     /// True while a browse session is reading the list for this configuration. A running test is
     /// kept, so that a repeated request does not restart it.
     pub(super) fn is_connecting_with(&self, server: &ServerSettings, token: &str) -> bool {
         self.state == State::Connecting && self.same_config(server, token)
     }
 
-    /// Stores a new address and token. A new configuration clears a refused token.
+    /// Stores a new address and token. A refused token is not touched here: see `configure`.
     pub(super) fn install(&mut self, server: ServerSettings, token: String) {
         self.server = server;
         self.token = token;
-        self.refused = false;
     }
 
     /// Applies a new configuration of the main session. Only renamed sensors keep the connection.
-    /// A changed address or token also clears a refused token; changed sensors alone do not.
+    /// An enabled change of address or token clears a refused token. A switched-off configuration
+    /// keeps it, since it carries a blank token, and so does a change that names the refused pair
+    /// again. Changed sensors alone do not clear it.
     pub(super) fn configure(
         &mut self,
         now: u64,
@@ -389,6 +406,9 @@ impl Session {
             return Vec::new();
         }
         if !same_config {
+            if server.enabled && !self.refuses(&server.url, &token) {
+                self.refused = None;
+            }
             self.install(server, token);
         }
         self.replace_items(items);
@@ -507,7 +527,7 @@ impl Session {
             self.state = State::Disconnected;
             return Vec::new();
         }
-        if self.token.is_empty() || self.refused {
+        if self.token.is_empty() || self.refuses(&self.server.url, &self.token) {
             // No attempt: the token is missing or was refused. Only a change or a test starts again.
             self.state = State::Disconnected;
             self.error = Some("auth");
@@ -676,7 +696,7 @@ impl Session {
     /// Refused tokens are remembered: no attempt follows until the configuration changes or a test
     /// with it succeeds.
     fn on_auth_invalid(&mut self, now: u64) -> Vec<Effect> {
-        self.refused = true;
+        self.refused = Some((self.server.url.clone(), self.token.clone()));
         self.abort(now, "auth")
     }
 
@@ -838,10 +858,10 @@ impl Session {
         server: &ServerSettings,
         token: &str,
     ) -> Vec<Effect> {
-        if !self.refused || !self.same_config(server, token) {
+        if !self.refuses(&server.url, token) || !self.same_config(server, token) {
             return Vec::new();
         }
-        self.refused = false;
+        self.refused = None;
         self.restart(now, numbers, suspended)
     }
 }

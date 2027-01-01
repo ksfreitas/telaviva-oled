@@ -6,6 +6,7 @@
 // driver's shutdown does, and it runs only after the mutex is released.
 #include "Platform/HaDriver.h"
 #include "Platform/SensorSettings.h"
+#include "Platform/SensorTokenCache.h"
 #include "Platform/SensorTokenStore.h"
 
 #include <cstdint>
@@ -64,25 +65,19 @@ private:
     SensorSession& ensureSessionLocked();
     // Applies last_ and lastTick_ to the session. Caller holds mutex_.
     void configureLocked();
-    // The stored token for one address, cached in memory. Caller holds mutex_.
-    SensorTokenRead tokenLocked(const std::string& url);
-
-    struct CachedToken {
-        std::string url;
-        SensorTokenRead read;
-    };
 
     telaviva::UnbiasedInterruptClock clock_;
     IScheduler& scheduler_;
     std::function<void(const std::string& commandJson)> submit_;
     SensorTokenStore tokens_;
+    // The token rules (which token goes with which address, the cached copy), over tokens_. Caller holds mutex_.
+    SensorTokenCache tokenCache_{ tokens_ };
 
     std::mutex mutex_;
     bool accepting_ = true;
     std::unique_ptr<SensorSession> session_;
     std::optional<SensorSettings> last_;
     std::optional<uint64_t> lastTick_;
-    std::optional<CachedToken> cache_;
 };
 
 }  // namespace telaviva::host

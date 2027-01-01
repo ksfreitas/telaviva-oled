@@ -38,8 +38,8 @@ constexpr std::int64_t kRefreshTicks = 5'000'000;
 constexpr double kFallbackBrightness = 50.0;
 // Sensor values show up to six decimals, so a stored value prefilled for editing comes back unchanged on Save.
 constexpr double kValueIncrement = 0.000001;
-// Typed brightness shows up to two decimals, as the Protection page does.
-constexpr double kBrightnessIncrement = 0.01;
+// The brightness of a typed point is a whole percent, as the slider gives it. A fraction is refused, not rounded.
+constexpr double kBrightnessIncrement = 1.0;
 
 using telaviva::host::loc;
 
@@ -52,6 +52,12 @@ double roundedBrightness(double value)
 std::wstring percentText(double value)
 {
     return std::to_wstring(static_cast<int>(roundedBrightness(value))) + L"%";
+}
+
+// True for a whole number, the only brightness a point can have (as on macOS, where "42.5" keeps Save disabled).
+bool wholePercent(double value)
+{
+    return std::isfinite(value) && std::floor(value) == value;
 }
 
 // The sensor's current value, when it has an ok numeric reading. Empty for waiting, offline, invalid or boolean readings.
@@ -126,6 +132,10 @@ namespace winrt::TelaViva::implementation
                 value = ValueBox().Value();
             }
             const double brightness = currentLight_ ? roundedBrightness(BrightnessSlider().Value()) : TypedBrightnessBox().Value();
+            if (!wholePercent(brightness)) {
+                args.Cancel(true);
+                return;
+            }
             const bool stored = editing_
                 ? telaviva::replaceSensorCurvePoint(sensors, monitorId_, sensorId_, editing_->value, value, brightness)
                 : telaviva::addSensorCurvePoint(sensors, monitorId_, sensorId_, value, brightness);
@@ -234,7 +244,7 @@ namespace winrt::TelaViva::implementation
         if (currentLight_) {
             if (current) {
                 SensorValueText().Text(winrt::hstring{ telaviva::host::fillPlaceholder(telaviva::host::Str("sensorPoint.valueNow"),
-                    L"{0}", telaviva::host::formatSensorNumber(*current)) });
+                    L"{0}", telaviva::host::formatSensorNumber(*current, snapshot.settings.locale)) });
                 NoValueText().Text(winrt::hstring{});
                 NoValueText().Visibility(xaml::Visibility::Collapsed);
             } else {
@@ -249,11 +259,13 @@ namespace winrt::TelaViva::implementation
             const double typedValue = ValueBox().Value();
             const double typedBrightness = TypedBrightnessBox().Value();
             valueKnown = std::isfinite(typedValue);
+            // A brightness with a fraction keeps Save disabled, as on macOS.
+            const bool brightnessKnown = wholePercent(typedBrightness);
             if (editing_) {
-                canSave = valueKnown && !std::isnan(typedBrightness) &&
+                canSave = valueKnown && brightnessKnown &&
                           telaviva::canReplaceSensorCurvePoint(sensors, monitorId_, sensorId_, editing_->value, typedValue, typedBrightness);
             } else {
-                canSave = valueKnown && !std::isnan(typedBrightness) &&
+                canSave = valueKnown && brightnessKnown &&
                           telaviva::canAddSensorCurvePoint(sensors, monitorId_, sensorId_, typedValue, typedBrightness);
             }
         }

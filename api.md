@@ -776,7 +776,7 @@ Result of `tv_ha_step` and `tv_ha_receive`:
 - The main session, with at least one item, sends `subscribe_entities` with the sorted, unique entity IDs of its items. With no item it sends nothing, because an empty filter would mean every entity. A `result` with `success: false` for the subscription ends the session with `subscribe_denied`.
 - Events arrive as `event` messages. `a` maps each entity ID to its state (`s`) and attributes (`a`); `c` maps each entity ID to changes (`+` and `-`) received on this connection; `r` lists removed entity IDs. Unknown keys are ignored. Coalesced array messages are not requested.
 - Keep-alive: after 30 s without a message the core sends `{"id":N,"type":"ping"}`, and 10 s more without any message closes the connection with `closed`. No `auth_ok` within 10 s of `opened` closes it with `closed`. A connection that is not open 15 s after `open` fails with `unreachable`.
-- Message IDs increase from 1 on each connection. A message that is not the expected JSON, or is too large, closes the connection with `protocol`.
+- Message IDs increase from 1 on each connection. A message that is not the expected JSON closes the connection with `protocol`. A message over 16 MiB is refused by the shell, which closes the connection with `closed`.
 
 ### Errors
 
@@ -789,8 +789,8 @@ Result of `tv_ha_step` and `tv_ha_receive`:
 | `tls_failed` | transport: other TLS failure | slow |
 | `auth` | `auth_invalid`, or an empty token | none |
 | `subscribe_denied` | refused subscription | slow |
-| `protocol` | a message that is not the expected JSON, or too large | normal |
-| `closed` | the server closed, or stopped answering | normal |
+| `protocol` | a message that is not the expected JSON | normal |
+| `closed` | the server closed, stopped answering, or sent a message over 16 MiB | normal |
 
 Normal retries wait 1, 2, 5, 10 and 20 s, then every 30 s. Slow retries wait 300 s. `auth` never retries. A failure after a connection that lasted 60 s starts again at 1 s. A new configuration retries at once, and a resume retries at once unless the token was refused. Errors never repeat the address or the token.
 
@@ -830,7 +830,7 @@ Normal retries wait 1, 2, 5, 10 and 20 s, then every 30 s. Slow retries wait 300
 - `sensor_state`: `{ "type": "sensor_state", "at_ms": 120500, "connection": "connected", "error": null, "values": [ { "id": "s-1f3a", "status": "ok", "value": 142.0, "live": true, "received_at_ms": 120400 } ] }`. `connection` is `disabled`, `connecting`, `connected` or `disconnected`. `error` is null or a connection error code. `values` has at most 32 entries, each with `id`, `status` (`ok`, `waiting`, `offline` or `invalid`), `value` (a number or boolean exactly when `ok`, otherwise null), `live` and `received_at_ms` (null or an unsigned integer); all are required. A configured sensor that is not listed counts as `waiting`, and unknown ids are ignored.
 - Emission: a `sensor_state` is sent at once when the connection, the error, or a sensor's status, `live` flag or boolean value changes. A numeric value, or a `received_at_ms` change alone, is sent only once a second has passed since the last `sensor_state` sent; while such a change waits, the result's `next_deadline_ms` is the time it is due.
 - `sensor_tick`: `{ "type": "sensor_tick", "at_ms": 121500 }`. Sent when `sensors.next_tick_in_ms` elapses.
-- `sensor_calibration`: `{ "type": "sensor_calibration", "monitor_id": "...", "active": true }`. While active, a configured monitor gets no target from the sensor and its `sensor_follow` is `calibrating`; `false` resumes following. Any monitor id is accepted, and at most 64 are kept as calibrating at once.
+- `sensor_calibration`: `{ "type": "sensor_calibration", "monitor_id": "...", "active": true }`. While active, the monitor gets no target from the sensor or the laptop screen, and a configured monitor's `sensor_follow` is `calibrating`; `false` resumes following. Any monitor id is accepted, and at most 64 are kept as calibrating at once.
 - The sensor clock, shared by `sensor_state` and `sensor_tick`, moves forward only. Follow changes happen only while `sensors.brightness_enabled` is true.
 
 ### Settings `sensors`
@@ -888,7 +888,7 @@ The token is kept in the operating system's credential store, keyed by the norma
 
 `source` is `camera`, `sensor` or `camera_and_sensor`. `state` is `present`, `absent`, `waiting` (absence not confirmed yet), `unknown`, or `off` when neither presence protection nor keep awake is on. `by` is `camera`, `sensor` or `both` for the detectors that agree with `state`, or null. `problem` is null, `no_sensor`, `server_disconnected`, `sensor_offline`, `sensor_waiting` or `sensor_invalid`, and always null for the camera source.
 
-- Each monitor gains `follow_active`, which is `none`, `laptop` or `sensor` and names what sets its brightness now. `sensor_follow` is `off` (sensor source off); `not_configured` (no sensor or no curve for the monitor, a curve of fewer than 2 points, or a monitor that is not eligible); `waiting` (no target yet, or the value lost for up to 30 s); `following`; `held` (after a manual change, until the mapped brightness moves 10 points); `calibrating`; or `fallback` (value lost for 30 s).
+- Each monitor gains `follow_active`, which is `none`, `laptop` or `sensor` and names what sets its brightness now. When the sensor source is off, in fallback, or not configured (a removed sensor, no sensor, or fewer than 2 points), `laptop` applies as long as the laptop screen applies. `sensor_follow` is `off` (sensor source off); `not_configured` (no sensor or no curve for the monitor, a curve of fewer than 2 points, or a monitor that is not eligible); `waiting` (no target yet, or the value lost for up to 30 s); `following`; `held` (after a manual change, until the mapped brightness moves 10 points); `calibrating`; or `fallback` (value lost for 30 s).
 - `ambient.active` now describes only the laptop source. Shells decide that a monitor follows the laptop from `follow_active == "laptop"`.
 - With `presence_source` `sensor`, `camera.mode` is `disabled`, because the sensor source never opens the camera. `camera.display_status` gains `suspended_sensor_present`: the camera is suspended, the source is `camera_and_sensor` and the sensor state is `present`. This status is checked before the other suspended reasons, including camera errors.
 

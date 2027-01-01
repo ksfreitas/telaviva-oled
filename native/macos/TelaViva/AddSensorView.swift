@@ -11,7 +11,7 @@ struct AddSensorView: View {
     @ObservedObject var core: CoreBridge
     let service: SensorService
     @Environment(\.dismiss) private var dismiss
-    /// The entity list, read once a second while the sheet is open.
+    /// The entity list, read once a second until the browse answers, while the sheet is open.
     @StateObject private var listing = SensorEntityList()
     @State private var search = ""
     /// Whether the list shows every entity or only the relevant ones, which is the default.
@@ -32,20 +32,17 @@ struct AddSensorView: View {
     private var sensorCount: Int { core.snapshot.settings?.sensors?.items.count ?? 0 }
     private var entities: [SensorBrowseEntity] { listing.result?.entities ?? [] }
 
-    /// The entities that the list shows: the relevant ones unless "Show all" is on, narrowed by the search text. The search
-    /// matches the name, the entity ID and the state text, ignoring case.
+    /// The entities that the list shows: the relevant ones unless "Show all" is on, narrowed by the search text.
     private var visibleEntities: [SensorBrowseEntity] {
-        let shown = showAll ? entities : entities.filter { $0.relevant }
-        guard !search.isEmpty else { return shown }
-        return shown.filter { entity in
-            entity.name.range(of: search, options: .caseInsensitive) != nil
-                || entity.entityID.range(of: search, options: .caseInsensitive) != nil
-                || entity.text.range(of: search, options: .caseInsensitive) != nil
-        }
+        SensorEntityFilter.visible(entities, showAll: showAll, search: search)
     }
 
     /// Why the list is empty or incomplete, as the Windows listing line says it. Nil when the list is up to date.
     private var listingNotice: (kind: StatusKind, key: String)? {
+        // A refused token is not sent again by the list. Only the connection test asks the server again.
+        if listing.refused {
+            return (kind: StatusKind.warning, key: "sensors.error.auth")
+        }
         guard let result = listing.result else {
             return (kind: StatusKind.neutral, key: "sensors.add.listing")
         }
@@ -60,7 +57,8 @@ struct AddSensorView: View {
         if result.state != "connected" {
             return (kind: StatusKind.neutral, key: "sensors.add.listing")
         }
-        if result.entities.isEmpty {
+        // The notice follows the rows on screen, so a search that matches nothing says so too.
+        if visibleEntities.isEmpty {
             return (kind: StatusKind.neutral, key: "sensors.add.empty")
         }
         return nil
@@ -95,9 +93,12 @@ struct AddSensorView: View {
             }
             .padding(16)
         }
-        .frame(width: 540, height: 620)
+        // The ideal size is the one the sheet opens at; the minimum lets it fit a small screen.
+        .frame(minWidth: 480, idealWidth: 600, minHeight: 440, idealHeight: 520)
         .onAppear {
-            listing.start(service: service, server: core.snapshot.settings?.sensors?.server ?? .defaults)
+            let server = core.snapshot.settings?.sensors?.server ?? .defaults
+            // A token the server refused is not sent again by opening the list. Only the connection test asks again.
+            listing.start(service: service, server: server, refused: core.snapshot.sensors?.error == "auth")
         }
         .onDisappear { listing.stop() }
         .onChange(of: selectedEntityID) { _, id in pickRow(id) }
@@ -113,15 +114,16 @@ struct AddSensorView: View {
                 StatusLabel(kind: notice.kind, text: AppText.string(notice.key, locale: locale))
                     .font(.caption)
             }
+            // A fixed height, so the list keeps its size while searching and with few or no entities.
             List(visibleEntities, id: \.entityID, selection: $selectedEntityID) { entity in
                 entityRow(entity)
+                    .listRowSeparator(.visible)
             }
-            .frame(height: 200)
+            .frame(height: 240)
             .accessibilityLabel(AppText.string("sensors.add.entities", locale: locale))
             if listing.result?.truncated == true {
-                Text(AppText.string("sensors.add.truncated", locale: locale))
+                StatusLabel(kind: .warning, text: AppText.string("sensors.add.truncated", locale: locale))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         } header: {
             Text(AppText.string("sensors.add.entities", locale: locale))
@@ -159,6 +161,7 @@ struct AddSensorView: View {
                 Text(AppText.string("sensors.add.current", locale: locale)
                     .replacingOccurrences(of: "{0}", with: valueText(entity)))
                     .font(.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
         }
@@ -175,7 +178,11 @@ struct AddSensorView: View {
             Spacer()
             Text(valueText(entity))
                 .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
+        // Padding gives each row its own height, so the separator between rows is clear.
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 
     /// The state text of an entity with its unit, when it has one.
@@ -209,23 +216,15 @@ struct AddSensorView: View {
         chooseEntity(id)
     }
 
-    /// Makes the entity the chosen one and sets the kind its domain gives. The name takes the entity's name, or the object
-    /// part of its ID when it has no name, but only while the field is empty or still holds the last suggestion.
+    /// Makes the entity the chosen one and sets the kind its domain gives. The name takes the suggestion of the entity (see
+    /// `SensorEntityFilter.suggestedName`), but only while the field is empty or still holds the last suggestion.
     private func chooseEntity(_ entityID: String) {
         chosenEntityID = entityID
         kind = SensorKind.forEntityID(entityID) ?? .numeric
         let listedName = entities.first(where: { $0.entityID == entityID })?.name ?? ""
-        let next = listedName.isEmpty ? objectPart(of: entityID) : listedName
-        if name.isEmpty || name == suggestedName {
-            name = next
-        }
+        let next = SensorEntityFilter.suggestedName(entityID: entityID, listedName: listedName)
+        name = SensorEntityFilter.nameAfterChoice(current: name, lastSuggestion: suggestedName, suggestion: next)
         suggestedName = next
-    }
-
-    /// The text after the dot of an entity ID, or "" when the ID has no dot.
-    private func objectPart(of entityID: String) -> String {
-        let parts = entityID.split(separator: ".", omittingEmptySubsequences: false)
-        return parts.count == 2 ? String(parts[1]) : ""
     }
 
     // MARK: Save
@@ -242,15 +241,20 @@ struct AddSensorView: View {
     }
 }
 
-/// Reads the browse session's entity list once a second while the sheet is open. Stopping it closes the session.
+/// Reads the browse session's entity list once a second until the answer is final, while the sheet is open. Stopping it
+/// closes the session. A refused token opens no session at all.
 private final class SensorEntityList: ObservableObject {
     @Published private(set) var result: SensorBrowseResult?
+    /// Set when the server refused the saved token. The list is not read then, because reading it would send the token again.
+    @Published private(set) var refused = false
     private var timer: Timer?
     private var service: SensorService?
 
-    /// Opens the browse session with the saved server and starts reading its list.
-    func start(service: SensorService, server: SensorServer) {
+    /// Opens the browse session with the saved server and starts reading its list, unless the token was refused.
+    func start(service: SensorService, server: SensorServer, refused: Bool) {
         stop()
+        self.refused = refused
+        guard !refused else { return }
         self.service = service
         service.startBrowse(server: server)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -267,7 +271,18 @@ private final class SensorEntityList: ObservableObject {
         service = nil
     }
 
+    /// A connected or failed list is final: the session closes after it, so nothing more is read.
+    private var isFinal: Bool {
+        guard let result else { return false }
+        return result.state == "connected" || result.state == "failed"
+    }
+
     private func read() {
+        guard !isFinal else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
         service?.browseList { [weak self] list in
             // Only a changed list is assigned, so an unchanged one does not redraw the sheet each second.
             guard let self, self.result != list else { return }

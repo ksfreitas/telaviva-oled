@@ -724,6 +724,9 @@
   <data name="ambient.sensor.picker" xml:space="preserve">
     <value>Light sensor</value>
   </data>
+  <data name="ambient.sensor.reading" xml:space="preserve">
+    <value>Current reading: {0}</value>
+  </data>
   <data name="ambient.sensor.points" xml:space="preserve">
     <value>Sensor points</value>
   </data>

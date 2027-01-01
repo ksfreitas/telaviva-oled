@@ -84,16 +84,15 @@ void SensorService::publish(const SensorSettings& sensors, std::optional<uint64_
 SensorTokenStatus SensorService::tokenStatus(const std::string& url)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return tokenLocked(url).status;
+    return tokenCache_.status(url);
 }
 
 bool SensorService::saveToken(const std::string& url, const std::string& token)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!accepting_ || token.empty() || !tokens_.save(url, token)) {
+    if (!accepting_ || !tokenCache_.save(url, token)) {
         return false;
     }
-    cache_ = CachedToken{ url, SensorTokenRead{ SensorTokenStatus::Present, token } };
     configureLocked();
     return true;
 }
@@ -105,13 +104,7 @@ void SensorService::serverChanged(const SensorServerSettings& previous, const Se
         return;
     }
     // Only the stored token goes here: the next snapshot carries the new configuration to the session.
-    const std::optional<std::string> url = tokenToErase(previous, updated);
-    if (url) {
-        tokens_.erase(*url);
-        if (cache_ && cache_->url == *url) {
-            cache_.reset();
-        }
-    }
+    tokenCache_.serverChanged(previous, updated);
 }
 
 void SensorService::browseStart(const std::string& url, const std::string& typedToken)
@@ -121,7 +114,7 @@ void SensorService::browseStart(const std::string& url, const std::string& typed
         return;
     }
     // The user asked for the connection test, so the session is created here if the snapshot has not yet.
-    const std::string token = typedToken.empty() ? tokenLocked(url).token : typedToken;
+    const std::string token = typedToken.empty() ? tokenCache_.read(url).token : typedToken;
     ensureSessionLocked().driver().browseStart(url, token);
 }
 
@@ -171,7 +164,7 @@ void SensorService::stop()
         session = std::move(session_);
         last_.reset();
         lastTick_.reset();
-        cache_.reset();
+        tokenCache_.forget();
     }
     // Closed outside the mutex, as the driver's shutdown waits for executor work that may need the snapshot thread.
     session.reset();
@@ -191,19 +184,11 @@ void SensorService::configureLocked()
         return;
     }
     const SensorServerSettings& server = last_->server;
-    // A disabled server gets no token: the driver is configured only to disconnect.
-    const std::string token = server.enabled ? tokenLocked(server.url).token : std::string();
+    // A disabled server gets no token (SensorTokenCache::tokenFor): the driver is configured only to disconnect.
+    const std::string token = tokenCache_.tokenFor(server);
     HaDriver& driver = session_->driver();
     driver.configure(server, token, last_->items);
     driver.setSensorTick(lastTick_ ? std::optional<int64_t>(static_cast<int64_t>(*lastTick_)) : std::nullopt);
-}
-
-SensorTokenRead SensorService::tokenLocked(const std::string& url)
-{
-    if (!cache_ || cache_->url != url) {
-        cache_ = CachedToken{ url, tokens_.load(url) };
-    }
-    return cache_->read;
 }
 
 }  // namespace telaviva::host

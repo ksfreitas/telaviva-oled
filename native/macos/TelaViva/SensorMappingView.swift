@@ -88,6 +88,7 @@ struct SensorMappingView: View {
                 }
             }
             if let sensorID = chosenSensorID(monitor) {
+                readingCaption(sensorID: sensorID)
                 Text(AppText.string("ambient.sensor.points", locale: locale))
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(curve(monitor, sensorID: sensorID), id: \.value) { point in
@@ -97,7 +98,7 @@ struct SensorMappingView: View {
                     Button(AppText.string("ambient.sensor.useLight", locale: locale)) {
                         pointTarget = SensorPointTarget(monitorID: monitor.id, sensorID: sensorID, mode: .currentLight)
                     }
-                    .disabled(sensorPoint == nil || monitor.generation == nil)
+                    .disabled(!canUseCurrentLight(monitor))
                     Button(AppText.string("ambient.sensor.addValue", locale: locale)) {
                         pointTarget = SensorPointTarget(monitorID: monitor.id, sensorID: sensorID, mode: .typed)
                     }
@@ -111,7 +112,9 @@ struct SensorMappingView: View {
 
     /// One saved point: its text and Remove, which takes the point off the curve and saves the sensors object.
     private func pointRow(_ point: SensorCurvePoint, monitor: CoreMonitor, sensorID: String) -> some View {
-        let text = filledText("ambient.sensor.point", locale: locale, SensorSettings.numberText(point.value), String(point.brightness))
+        let text = filledText("ambient.sensor.point", locale: locale,
+                              SensorSettings.editText(point.value, language: AppText.resolvedLanguage(locale)),
+                              String(point.brightness))
         let removeTitle = AppText.string("calibration.remove", locale: locale)
         let editTitle = AppText.string("ambient.sensor.edit", locale: locale)
         return HStack {
@@ -131,9 +134,31 @@ struct SensorMappingView: View {
         }
     }
 
+    /// "Use the current light" needs a point session and a brightness the monitor reports. Without a known brightness, Cancel
+    /// would have no level to restore, so the action stays off.
+    private func canUseCurrentLight(_ monitor: CoreMonitor) -> Bool {
+        guard let sensorPoint, monitor.generation != nil else { return false }
+        return sensorPoint.hasKnownBrightness(monitor: monitor)
+    }
+
     /// The sensor a monitor takes its brightness from, or nil.
     private func chosenSensorID(_ monitor: CoreMonitor) -> String? {
         core.snapshot.settings?.sensors?.monitors[monitor.id]?.sensorID
+    }
+
+    /// The live reading of the monitor's light sensor, under its picker: the number the sensor reads, formatted as the Sensors
+    /// page formats it, or otherwise the status text the Sensors page shows for it.
+    private func readingCaption(sensorID: String) -> some View {
+        let text: String
+        switch SensorReadingLine.choose(sensorID: sensorID, in: core.snapshot.sensors) {
+        case .number(let number):
+            text = filledText("ambient.sensor.reading", locale: locale,
+                              SensorSettings.editText(number, language: AppText.resolvedLanguage(locale)))
+        case .status(let value):
+            text = SensorDisplay.valueText(value, kind: .numeric, locale: locale)
+        }
+        return Text(text)
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
     }
 
     /// The monitor's saved points for one sensor, sorted by value.
@@ -199,11 +224,7 @@ struct SensorPointSheet: View {
         if isCurrent {
             return Int(brightness.rounded())
         }
-        guard let typed = Int(brightnessText.trimmingCharacters(in: .whitespaces)),
-              (SensorSettings.minBrightness...SensorSettings.maxBrightness).contains(typed) else {
-            return nil
-        }
-        return typed
+        return SensorSettings.parseBrightness(brightnessText)
     }
 
     /// Save needs a value the sensor can take and a point the curve accepts.
@@ -258,8 +279,10 @@ struct SensorPointSheet: View {
     private var currentFields: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let value = liveValue {
-                Text(filledText("sensorPoint.valueNow", locale: locale, SensorSettings.numberText(value)))
+                Text(filledText("sensorPoint.valueNow", locale: locale,
+                                SensorSettings.editText(value, language: AppText.resolvedLanguage(locale))))
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
             } else {
                 Text(AppText.string("sensorPoint.noValue", locale: locale))
                     .foregroundStyle(.secondary)

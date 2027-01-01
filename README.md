@@ -68,7 +68,7 @@ The Windows release is a per-user zip. Neither building nor installing needs adm
 
 3. Start TelaViva OLED from the Start menu. Windows 11 may hide a new tray icon in the overflow area: open Settings > Personalization > Taskbar > Other system tray icons and turn it on.
 
-The app installs to `%LOCALAPPDATA%\Programs\TelaVivaOLED`. Because the build is unsigned, SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**, and only for a zip you downloaded from this project and checked. To uninstall, use Settings > Apps, or run `Uninstall-TelaVivaOLED.ps1` from the install folder; your settings stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you pass `-RemoveUserData`, which also deletes the `HKCU\Software\TelaVivaOLED` registry key. All options are in the [Windows packaging guide](packaging/windows/README.md).
+The app installs to `%LOCALAPPDATA%\Programs\TelaVivaOLED`. Because the build is unsigned, SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**, and only for a zip you downloaded from this project and checked. To uninstall, use Settings > Apps, or run `Uninstall-TelaVivaOLED.ps1` from the install folder; your settings stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you pass `-RemoveUserData`, which also deletes the `HKCU\Software\TelaVivaOLED` registry key and the saved Home Assistant access tokens in Windows Credential Manager. All options are in the [Windows packaging guide](packaging/windows/README.md).
 
 ### macOS
 
@@ -88,7 +88,7 @@ Both the release and the local build are ad-hoc signed. Developer ID signing and
 
 ## Getting started
 
-1. Open the app from the menu bar (macOS) or the tray icon (Windows). The icon shows presence: a filled dot when a face is detected, no dot when no face is detected or presence is off, suspended or unavailable, and a dot outline when light is insufficient.
+1. Open the app from the menu bar (macOS) or the tray icon (Windows). The icon shows presence: a filled dot when a face is detected, no dot when no face is detected or presence is off, suspended or unavailable, and a dot outline when light is insufficient. With the Sensor or Camera and sensor presence source, the icon follows the presence that the core reports, with the same dot rules but no outline.
 2. Adjust brightness and volume for each detected external monitor. The popup fits one to three monitors and scrolls beyond that.
 3. Open **Settings** to choose the language, the camera, the sampling intervals, battery behavior, launch at login and the keyboard steps.
 4. Turn on **presence protection** and grant camera access. After a face, the monitor dims only when the first check without a face and the three checks that follow it, one second apart, all find nobody. A returning face restores it. See [How it works](docs/user-guide.md#how-it-works).
@@ -139,7 +139,7 @@ cargo test --workspace --all-targets --locked -- --skip bundled_runtime_executes
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
-After fetching the runtime, run `cargo test --workspace --all-targets --locked` to include it. The macOS shell has shell-script test suites under `tools/tests/` (`tools/tests/test-core-bridge.sh` needs `libtelaviva_core.a` built first); the Windows shell tests run as part of `scripts\build-windows.ps1`.
+After fetching the runtime, run `cargo test --workspace --all-targets --locked` to include it. The macOS shell has shell-script test suites under `tools/tests/` (`tools/tests/test-core-bridge.sh` needs `libtelaviva_core.a` built first); the Windows shell tests run as part of `scripts\build-windows.ps1`. The Home Assistant sensor tests use the fake server `tools/tests/ha-test-server.mjs` and need Node.js; on Windows they print a notice and pass without it, unless `TELAVIVA_REQUIRE_NODE=1` makes them fail (CI sets it).
 
 ## Repository layout
 

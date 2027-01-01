@@ -250,6 +250,14 @@ impl LockState {
         self.stage != before
     }
 
+    // Drops an armed stage, whose arming time was read on the clock of the presence source that has
+    // been replaced. A request or a result is left alone.
+    pub fn forget_arming(&mut self) {
+        if matches!(self.stage, LockStage::Armed { .. }) {
+            self.stage = LockStage::Idle;
+        }
+    }
+
     // Applies a lock result. Only the request with the current token is accepted.
     pub fn result(&mut self, token: u64, ok: bool) -> bool {
         let stage = self.stage;

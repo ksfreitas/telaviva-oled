@@ -18,9 +18,12 @@ winrt::Microsoft::UI::Xaml::FrameworkElement MakeSettingRow(
 
 // Attached row under a setting card: the same card look, no icon column, indented 58 px on the left.
 // control may be nullptr for a text-only row. The text dims while a control in the row is disabled.
+// descriptionOut, when set, receives the description text block, so the caller can change its text later; the block
+// is collapsed while the description is empty, as in every row.
 winrt::Microsoft::UI::Xaml::FrameworkElement MakeChildRow(
     winrt::hstring const& header, winrt::hstring const& description,
-    winrt::Microsoft::UI::Xaml::UIElement const& control, winrt::Microsoft::UI::Xaml::UIElement const& extra = nullptr);
+    winrt::Microsoft::UI::Xaml::UIElement const& control, winrt::Microsoft::UI::Xaml::UIElement const& extra = nullptr,
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock* descriptionOut = nullptr);
 
 // Vertical stack of a parent card and its attached child rows, so the borders join and the
 // outer corners are rounded. Elements that are not Border cards (or nullptr) are ignored.

@@ -477,6 +477,16 @@ extension SensorSettings {
     static let maxPointsPerCurve = 32
     static let maxCurvesPerMonitor = 16
 
+    /// A brightness typed in a field: a whole number from 1 to 100, with spaces around it. A fraction such as "42.5" is
+    /// refused, because the sliders only make whole percents. Nil for anything else.
+    static func parseBrightness(_ text: String) -> Int? {
+        guard let typed = Int(text.trimmingCharacters(in: .whitespaces)),
+              (minBrightness...maxBrightness).contains(typed) else {
+            return nil
+        }
+        return typed
+    }
+
     /// Whether the id names a numeric sensor of the list.
     func isNumericSensor(_ sensorID: String) -> Bool {
         items.contains { $0.id == sensorID && $0.kind == .numeric }
@@ -732,6 +742,24 @@ enum SensorBrightnessText {
         case "fallback": return followActive == "laptop" ? "flyout.sensorFallbackLaptop" : "flyout.sensorFallbackManual"
         default: return nil
         }
+    }
+}
+
+/// The line under a monitor's light sensor on the Automatic brightness page: the number the sensor reads, or its status when it
+/// has no usable number. The status text itself is the Sensors page's (`SensorDisplay.valueText`), so this type only decides.
+enum SensorReadingLine: Equatable {
+    /// The sensor has a usable number, shown as the current reading.
+    case number(Double)
+    /// No usable number. Carries the sensor's value, or nil when the snapshot has no entry for it.
+    case status(SensorValue?)
+
+    /// The line for one numeric sensor. A sensor with no usable number, a missing entry or a missing snapshot gives a status.
+    static func choose(sensorID: String, in sensors: SensorsSnapshot?) -> SensorReadingLine {
+        guard let sensors else { return .status(nil) }
+        if let number = sensors.numericValue(of: sensorID) {
+            return .number(number)
+        }
+        return .status(sensors.values.first(where: { $0.id == sensorID }))
     }
 }
 
