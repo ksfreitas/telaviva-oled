@@ -517,7 +517,8 @@ private struct HaDriverTests {
         driver.flush()
         expect(recorder.entries.isEmpty, "the default configuration opens no socket")
 
-        driver.configure(server: SensorServer(enabled: true, url: "http://127.0.0.1:8123"), token: "", items: [])
+        // The core opens no socket without a token, so the enabled server gets a placeholder token.
+        driver.configure(server: SensorServer(enabled: true, url: "http://127.0.0.1:8123"), token: "test-token", items: [])
         driver.flush()
         expect(recorder.entries.count == 1 && recorder.entries[0].hasPrefix("open ")
                && recorder.entries[0].contains("ws://127.0.0.1:8123"),

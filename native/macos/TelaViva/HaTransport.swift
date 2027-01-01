@@ -141,7 +141,13 @@ final class NetworkHaTransport: HaTransport {
             onReceived?(id, content ?? Data())
             receiveNext(connection: connection, id: id)
         default:
-            receiveNext(connection: connection, id: id)
+            // No content and no metadata means the peer ended the stream without a close frame. Reading on would only
+            // get the same answer again, so the connection ends here as closed.
+            if content == nil && context == nil {
+                finish(id: id, code: nil)
+            } else {
+                receiveNext(connection: connection, id: id)
+            }
         }
     }
 
