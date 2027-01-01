@@ -1,5 +1,5 @@
 //! Contract tests for monitors that follow a light sensor, through the public `Core` API. The rules
-//! follow specs/archived/mqtt-sensor-sources/architecture.md (Decision 4) and contracts.md.
+//! follow specs/archived/home-assistant-sensors/contracts.md and spec.md (FR-018, FR-019, US-005).
 
 use serde_json::{json, Value};
 use telaviva_core::{Core, CoreOptions};
@@ -45,8 +45,8 @@ fn configure(core: &mut Core, sensors: &[&str], bindings: &[Binding]) -> Value {
     let items: Vec<Value> = sensors
         .iter()
         .map(|id| {
-            json!({"id": id, "name": id, "kind": "numeric", "topic": format!("zigbee/{id}"),
-                   "field": "/illuminance", "availability_topic": ""})
+            json!({"id": id, "name": id, "kind": "numeric",
+                   "entity_id": format!("sensor.{}", id.replace('-', "_"))})
         })
         .collect();
     let mut monitors = serde_json::Map::new();
@@ -495,6 +495,28 @@ fn with_the_source_off_the_laptop_screen_drives_the_monitor_as_before() {
 }
 
 #[test]
+fn while_the_sensor_works_laptop_following_does_not_drive_the_monitor() {
+    // US-005 and FR-018: the laptop screen's automatic brightness is off for a monitor that follows
+    // a working sensor, so only the sensor moves it.
+    let mut core = core();
+    discover(&mut core, "ext", 30.0);
+    configure(&mut core, &["s-1"], &[("ext", "s-1", &CURVE)]);
+    enable_laptop_follow(&mut core, "ext");
+    // The laptop screen may move the monitor before the sensor works; those writes are not checked.
+    builtin(&mut core, true, json!(80.0));
+    take_writes(&mut core);
+    connected(&mut core, 1000, &[("s-1", Some(500.0))]);
+    assert_eq!(take_writes(&mut core), vec![("ext".to_owned(), 50.0)]);
+    let snapshot = builtin(&mut core, true, json!(20.0));
+    assert_eq!(sensor_follow(&snapshot, "ext"), "following");
+    assert_eq!(follow_active(&snapshot, "ext"), "sensor");
+    assert!(take_writes(&mut core).is_empty());
+    let snapshot = builtin(&mut core, true, json!(90.0));
+    assert_eq!(follow_active(&snapshot, "ext"), "sensor");
+    assert!(take_writes(&mut core).is_empty());
+}
+
+#[test]
 fn next_tick_is_one_second_while_moving_the_remaining_time_while_lost_and_null_when_off() {
     let mut core = core();
     discover(&mut core, "ext", 30.0);
@@ -553,6 +575,7 @@ fn a_change_of_sensor_follow_state_is_logged_once_without_sensor_names_or_values
     let mut core = core();
     discover(&mut core, "ext", 30.0);
     configure(&mut core, &["s-secret"], &[("ext", "s-secret", &CURVE)]);
+    // The entity ID of the sensor is sensor.s_secret, so "secret" must not reach the log either.
     core.drain_diagnostics();
     connected(&mut core, 1000, &[("s-secret", Some(500.0))]);
     let lines = |core: &mut Core| -> Vec<String> {
@@ -566,7 +589,7 @@ fn a_change_of_sensor_follow_state_is_logged_once_without_sensor_names_or_values
     assert!(first[0].starts_with("sensor_follow monitor=id-"));
     assert!(first[0].ends_with(" state=following"));
     for line in &first {
-        assert!(!line.contains("s-secret") && !line.contains("500") && !line.contains("ext"));
+        assert!(!line.contains("secret") && !line.contains("500") && !line.contains("ext"));
     }
     connected(&mut core, 2000, &[("s-secret", Some(500.0))]);
     assert!(lines(&mut core).is_empty());

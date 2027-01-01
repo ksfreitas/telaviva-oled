@@ -8,13 +8,10 @@ private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
 private struct SensorSettingsTests {
     /// The example of contracts.md, with the monitor id filled in.
     private static let contractExample = #"""
-    { "server": { "enabled": true, "host": "192.168.1.10", "port": 1883, "username": "telaviva", "tls": false },
+    { "server": { "enabled": true, "url": "http://192.168.1.10:8123" },
       "items": [
-        { "id": "s-1f3a", "name": "Office light", "kind": "numeric",
-          "topic": "zigbee2mqtt/office", "field": "/illuminance", "availability_topic": "zigbee2mqtt/office/availability" },
-        { "id": "s-88c0", "name": "Desk radar", "kind": "boolean",
-          "topic": "zigbee2mqtt/desk", "field": "/occupancy", "availability_topic": "",
-          "present": "true", "absent": "false" }
+        { "id": "s-1f3a", "name": "Office illuminance", "kind": "numeric", "entity_id": "sensor.office_illuminance" },
+        { "id": "s-88c0", "name": "Desk radar", "kind": "boolean", "entity_id": "binary_sensor.desk_occupancy" }
       ],
       "brightness_enabled": true,
       "monitors": {
@@ -32,7 +29,8 @@ private struct SensorSettingsTests {
         decodesTheContractExample()
         emptyObjectDecodesToTheDefaults()
         encodingMatchesTheContract()
-        numericItemsOmitPresenceAndNullsAreExplicit()
+        itemsCarryTheirEntityID()
+        kindFollowsTheDomain()
         settingsSurviveAJSONRoundTrip()
         snapshotSensorsDecode()
         browseResultDecodes()
@@ -43,7 +41,7 @@ private struct SensorSettingsTests {
         renameSensorTrimsAndRejects()
         removeSensorRemovesEveryReference()
         usageCountsMonitorsAndPresence()
-        topicFieldAndPairRules()
+        entityIDRules()
         presenceKeysFollowTheWindowsRules()
         curvePointsSortAndReplaceTheSameValue()
         curvePointRulesRefuseOutOfRangeInput()
@@ -60,7 +58,7 @@ private struct SensorSettingsTests {
         numberTextAndTypedNumbers()
         typedNumbersFollowTheAppLanguage()
         replaceCurvePointFindsThePointByItsStoredValue()
-        browseTopicReadsTheArrivalTime()
+        unknownKindRefusesTheItem()
         sensorsSnapshotReadsOnlyOKNumbers()
         print("Sensor settings tests passed")
     }
@@ -104,24 +102,20 @@ private struct SensorSettingsTests {
     }
 
     private static func sensor(_ id: String, _ name: String = "Sensor", kind: SensorKind = .numeric) -> SensorItem {
-        SensorItem(id: id, name: name, kind: kind, topic: "zigbee2mqtt/\(id)", field: "", availabilityTopic: "",
-                   present: kind == .boolean ? "true" : nil, absent: kind == .boolean ? "false" : nil)
+        SensorItem(id: id, name: name, kind: kind,
+                   entityID: kind == .boolean ? "binary_sensor.office_door" : "sensor.office_lux")
     }
 
     private static func decodesTheContractExample() {
         let settings = decodeSettings(contractExample)
-        expect(settings.server == SensorServer(enabled: true, host: "192.168.1.10", port: 1_883,
-                                               username: "telaviva", tls: false),
+        expect(settings.server == SensorServer(enabled: true, url: "http://192.168.1.10:8123"),
                "the server decodes")
         expect(settings.items.count == 2, "both items decode")
-        expect(settings.items[0].kind == .numeric && settings.items[0].present == nil && settings.items[0].absent == nil,
-               "a numeric item carries no present or absent")
-        expect(settings.items[0].field == "/illuminance"
-               && settings.items[0].availabilityTopic == "zigbee2mqtt/office/availability",
-               "a numeric item keeps its field and availability topic")
-        expect(settings.items[1].kind == .boolean && settings.items[1].present == "true"
-               && settings.items[1].absent == "false",
-               "a boolean item keeps its present and absent texts")
+        expect(settings.items[0] == SensorItem(id: "s-1f3a", name: "Office illuminance", kind: .numeric,
+                                               entityID: "sensor.office_illuminance"),
+               "a numeric item decodes with its entity ID")
+        expect(settings.items[1].kind == .boolean && settings.items[1].entityID == "binary_sensor.desk_occupancy",
+               "a boolean item keeps its entity ID")
         expect(settings.brightnessEnabled, "brightness from sensors decodes")
         expect(settings.presenceSource == .cameraAndSensor, "the presence source decodes")
         expect(settings.presenceSensorID == "s-88c0", "the presence sensor decodes")
@@ -142,9 +136,9 @@ private struct SensorSettingsTests {
         expect(!defaults.brightnessEnabled, "brightness from sensors is off by default")
         expect(defaults.presenceSensorID == nil, "no presence sensor by default")
 
-        let partial = decodeSettings(#"{ "absence_wait_s": 30, "server": { "host": "mqtt.local" } }"#)
-        expect(partial.absenceWaitSeconds == 30 && partial.server.host == "mqtt.local"
-               && partial.server.port == 1_883 && partial.items.isEmpty,
+        let partial = decodeSettings(#"{ "absence_wait_s": 30, "server": { "url": "http://ha.local:8123" } }"#)
+        expect(partial.absenceWaitSeconds == 30 && partial.server.url == "http://ha.local:8123"
+               && partial.server.enabled == false && partial.items.isEmpty,
                "absent keys take their defaults one by one")
 
         let unknownSource = decodeSettings(#"{ "presence_source": "radar" }"#)
@@ -160,25 +154,21 @@ private struct SensorSettingsTests {
         expect((object["absence_wait_s"] as? Int) == 5, "the absence wait is an integer")
         expect((object["brightness_enabled"] as? Bool) == false, "brightness from sensors is sent as a boolean")
         let server = object["server"] as? [String: Any]
-        expect((server?["port"] as? Int) == 1_883 && (server?["enabled"] as? Bool) == false
-               && (server?["tls"] as? Bool) == false,
+        expect((server?["url"] as? String) == "" && (server?["enabled"] as? Bool) == false,
                "the server object carries its keys")
         expect(object["presence_sensor_id"] is NSNull, "an absent presence sensor is an explicit null")
         expect(JSONSerialization.isValidJSONObject(object), "the payload is valid JSON")
     }
 
-    private static func numericItemsOmitPresenceAndNullsAreExplicit() {
-        let numeric = SensorItem(id: "s-1", name: "Light", kind: .numeric, topic: "zigbee2mqtt/office",
-                                 field: "/illuminance", availabilityTopic: "", present: nil, absent: nil)
-        expect(numeric.json["present"] == nil && numeric.json["absent"] == nil,
-               "a numeric item omits present and absent")
-        let boolean = SensorItem(id: "s-2", name: "Radar", kind: .boolean, topic: "zigbee2mqtt/desk",
-                                 field: "/occupancy", availabilityTopic: "", present: "true", absent: "false")
-        expect((boolean.json["present"] as? String) == "true" && (boolean.json["absent"] as? String) == "false",
-               "a boolean item carries present and absent")
+    private static func itemsCarryTheirEntityID() {
+        let numeric = SensorItem(id: "s-1", name: "Light", kind: .numeric, entityID: "sensor.office_lux")
+        let keys: Set<String> = ["id", "name", "kind", "entity_id"]
+        expect(Set(numeric.json.keys) == keys, "an item carries exactly the contract keys")
+        expect((numeric.json["entity_id"] as? String) == "sensor.office_lux" && (numeric.json["kind"] as? String) == "numeric",
+               "the entity ID and the kind are sent")
 
         var settings = SensorSettings.defaults
-        settings.items = [numeric, boolean]
+        settings.items = [numeric]
         settings.monitors = ["monitor-a": SensorMonitor(sensorID: nil,
                                                         curves: ["s-1": [SensorCurvePoint(value: 5, brightness: 12)]])]
         let monitor = (settings.json["monitors"] as? [String: Any])?["monitor-a"] as? [String: Any]
@@ -187,6 +177,19 @@ private struct SensorSettingsTests {
         expect((points?.first?["brightness"] as? Int) == 12 && (points?.first?["value"] as? Double) == 5,
                "curve points carry their value and brightness")
         expect(JSONSerialization.isValidJSONObject(settings.json), "the settings payload is valid JSON")
+    }
+
+    /// The kind of a sensor follows the domain of its entity, and the domain is the text before the first dot.
+    private static func kindFollowsTheDomain() {
+        expect(SensorKind.forEntityID("sensor.a") == .numeric && SensorKind.forEntityID("number.b") == .numeric
+               && SensorKind.forEntityID("input_number.c") == .numeric, "number domains are numeric")
+        expect(SensorKind.forEntityID("binary_sensor.a") == .boolean && SensorKind.forEntityID("input_boolean.b") == .boolean
+               && SensorKind.forEntityID("person.c") == .boolean && SensorKind.forEntityID("device_tracker.d") == .boolean,
+               "yes-or-no domains are boolean")
+        expect(SensorKind.forEntityID("light.desk") == nil && SensorKind.forEntityID("nodot") == nil,
+               "other domains and IDs without a dot have no kind")
+        expect(SensorItem.domain(of: "sensor.office") == "sensor" && SensorItem.domain(of: "nodot") == nil,
+               "the domain is the text before the dot")
     }
 
     private static func settingsSurviveAJSONRoundTrip() {
@@ -219,46 +222,59 @@ private struct SensorSettingsTests {
 
     private static func browseResultDecodes() {
         let browse = try! JSONDecoder().decode(SensorBrowseResult.self, from: Data(#"""
-        { "state": "connected", "error": null, "truncated": false, "topics": [
-            { "topic": "zigbee2mqtt/office", "retained": true,
-              "fields": [ { "field": "/illuminance", "text": "142", "kinds": ["numeric"] },
-                          { "field": "/occupancy", "text": "true", "kinds": ["boolean"], "pair": ["true", "false"] } ],
-              "availability_topic": "zigbee2mqtt/office/availability" } ] }
+        { "state": "connected", "error": null, "truncated": false, "entities": [
+            { "entity_id": "sensor.office_illuminance", "name": "Office illuminance", "kind": "numeric",
+              "device_class": "illuminance", "unit": "lx", "text": "142", "relevant": true },
+            { "entity_id": "binary_sensor.desk", "name": "Desk", "kind": "boolean",
+              "device_class": null, "unit": null, "text": "on", "relevant": false } ] }
         """#.utf8))
-        expect(browse.state == "connected" && browse.error == nil && !browse.truncated && browse.topics.count == 1,
+        expect(browse.state == "connected" && browse.error == nil && !browse.truncated && browse.entities.count == 2,
                "the browse header decodes")
-        let topic = browse.topics[0]
-        expect(topic.topic == "zigbee2mqtt/office" && topic.retained
-               && topic.availabilityTopic == "zigbee2mqtt/office/availability",
-               "the topic decodes with its suggested availability topic")
-        expect(topic.fields[0].pair == nil && topic.fields[0].kinds == ["numeric"],
-               "a numeric field has no pair")
-        expect(topic.fields[1].pair == ["true", "false"] && topic.fields[1].text == "true",
-               "a boolean field keeps its pair")
+        expect(browse.entities[0] == SensorBrowseEntity(entityID: "sensor.office_illuminance", name: "Office illuminance",
+                                                        kind: .numeric, deviceClass: "illuminance", unit: "lx",
+                                                        text: "142", relevant: true),
+               "a numeric entity decodes with its class, unit and state")
+        let desk = browse.entities[1]
+        expect(desk.deviceClass == nil && desk.unit == nil && desk.kind == .boolean && !desk.relevant,
+               "null class and unit decode as nil, and relevance is kept")
+
+        let failed = try! JSONDecoder().decode(SensorBrowseResult.self, from: Data(
+            #"{"state":"failed","error":null,"truncated":false,"entities":[]}"#.utf8))
+        expect(failed.state == "failed" && failed.error == nil && failed.entities.isEmpty,
+               "a failed browse without an error decodes")
     }
 
     private static func serverValidationRules() {
-        expect(SensorServer.isValidHost("192.168.1.10") && SensorServer.isValidHost("mqtt.local"),
-               "addresses and names are valid hosts")
-        expect(SensorServer.isValidHost(""), "an empty host is valid by itself")
-        expect(SensorServer.isValidHost(String(repeating: "a", count: 253)), "a 253-byte host is valid")
-        expect(!SensorServer.isValidHost(String(repeating: "a", count: 254)), "a 254-byte host is too long")
-        expect(!SensorServer.isValidHost("mqtt://broker") && !SensorServer.isValidHost("user@broker")
-               && !SensorServer.isValidHost("bad host") && !SensorServer.isValidHost("bad\tname"),
-               "a scheme, an at-sign, a space and a tab are refused")
-        expect(SensorServer.isValidPort(1) && SensorServer.isValidPort(65_535)
-               && !SensorServer.isValidPort(0) && !SensorServer.isValidPort(65_536),
-               "ports are 1 to 65535")
-        expect(SensorServer.isValidUsername("") && SensorServer.isValidUsername(String(repeating: "u", count: 128)),
-               "a username of up to 128 bytes is valid")
-        expect(!SensorServer.isValidUsername(String(repeating: "u", count: 129)) && !SensorServer.isValidUsername("a\u{0}b"),
-               "a longer username, or one with a NUL, is refused")
-        expect(SensorServer(enabled: false, host: "", port: 1_883, username: "", tls: false).isValid,
-               "a disabled server with no host is valid")
-        expect(!SensorServer(enabled: true, host: "", port: 1_883, username: "", tls: false).isValid,
-               "an enabled server needs a host")
-        expect(SensorServer(enabled: true, host: "mqtt.local", port: 8_883, username: "u", tls: true).isValid,
-               "a complete enabled server is valid")
+        expect(SensorServer.defaults.isValid, "the disabled default server is valid")
+        expect(SensorServer(enabled: false, url: "").isValid, "a disabled server with no address is valid")
+        expect(!SensorServer(enabled: true, url: "").isValid, "an enabled server needs an address")
+        expect(SensorServer(enabled: true, url: "http://ha.local:8123").isValid, "a complete enabled server is valid")
+        expect(SensorServer.maximumURLBytes == 300, "the address limit is 300 bytes")
+        let longest = "http://" + String(repeating: "a", count: 300 - 7)
+        expect(longest.utf8.count == 300 && SensorServer(enabled: true, url: longest).isValid,
+               "a 300-byte address is valid")
+        expect(!SensorServer(enabled: true, url: longest + "a").isValid, "a 301-byte address is refused")
+    }
+
+    /// An entity ID as the core accepts it: a domain and an object part, each of a to z, 0 to 9 and underscores, at most
+    /// 255 bytes, in a domain that a sensor can use.
+    private static func entityIDRules() {
+        expect(SensorSettings.isValidEntityID("sensor.office_illuminance"), "a sensor entity is valid")
+        expect(SensorSettings.isValidEntityID("binary_sensor.desk_occupancy"), "a binary sensor entity is valid")
+        expect(SensorSettings.isValidEntityID("person.anna") && SensorSettings.isValidEntityID("input_number.target"),
+               "person and input number entities are valid")
+        expect(!SensorSettings.isValidEntityID(""), "an empty entity ID is refused")
+        expect(!SensorSettings.isValidEntityID("sensor"), "an ID without a dot is refused")
+        expect(!SensorSettings.isValidEntityID("sensor."), "an empty object part is refused")
+        expect(!SensorSettings.isValidEntityID(".office"), "an empty domain is refused")
+        expect(!SensorSettings.isValidEntityID("sensor.a.b"), "two dots are refused")
+        expect(!SensorSettings.isValidEntityID("light.desk"), "a domain that no sensor uses is refused")
+        expect(!SensorSettings.isValidEntityID("sensor.Office"), "upper-case letters are refused")
+        expect(!SensorSettings.isValidEntityID("sensor.office-lux"), "a hyphen is refused")
+        expect(!SensorSettings.isValidEntityID("sensor.office lux"), "a space is refused")
+        let longest = "sensor." + String(repeating: "a", count: 248)
+        expect(longest.utf8.count == 255 && SensorSettings.isValidEntityID(longest), "a 255-byte entity ID is valid")
+        expect(!SensorSettings.isValidEntityID(longest + "a"), "a 256-byte entity ID is refused")
     }
 
     private static func nameRules() {
@@ -282,8 +298,7 @@ private struct SensorSettingsTests {
     }
 
     private static func addSensorAssignsUniqueIDsAndRespectsTheLimit() {
-        let draft = SensorItem(id: "", name: "  Office  ", kind: .numeric, topic: "zigbee2mqtt/office",
-                               field: "", availabilityTopic: "", present: nil, absent: nil)
+        let draft = SensorItem(id: "", name: "  Office  ", kind: .numeric, entityID: "sensor.office_lux")
         var sequence: UInt32 = 0
         func nextID() -> String {
             sequence += 1
@@ -385,24 +400,6 @@ private struct SensorSettingsTests {
         expect(settings.usage(of: "s-z") == SensorUsage(monitorIDs: [], presence: false), "an unused sensor has no usage")
     }
 
-    /// The Add sensor rules: topics, fields, availability topics and boolean texts, as the core checks them.
-    private static func topicFieldAndPairRules() {
-        expect(SensorSettings.isValidTopic("zigbee2mqtt/office"), "a plain topic is valid")
-        expect(!SensorSettings.isValidTopic(""), "an empty topic is refused")
-        expect(!SensorSettings.isValidTopic("zigbee2mqtt/#"), "a topic with a multi-level wildcard is refused")
-        expect(!SensorSettings.isValidTopic("zigbee2mqtt/+/state"), "a topic with a single-level wildcard is refused")
-        expect(!SensorSettings.isValidTopic(String(repeating: "t", count: 257)), "a topic longer than 256 bytes is refused")
-        expect(SensorSettings.isValidField(""), "an empty field means the whole message")
-        expect(SensorSettings.isValidField("/illuminance"), "a JSON Pointer field is valid")
-        expect(!SensorSettings.isValidField("illuminance"), "a field that is not a JSON Pointer is refused")
-        expect(SensorSettings.isValidAvailabilityTopic(""), "an empty availability topic is allowed")
-        expect(!SensorSettings.isValidAvailabilityTopic("zigbee2mqtt/+"), "an availability topic must be a valid topic")
-        expect(SensorSettings.isValidBooleanPair("true", "false"), "two different texts are a valid pair")
-        expect(!SensorSettings.isValidBooleanPair("ON", "on"), "texts that differ only in ASCII case are refused")
-        expect(!SensorSettings.isValidBooleanPair("", "off"), "an empty text is refused")
-        expect(!SensorSettings.isValidBooleanPair(String(repeating: "x", count: 65), "off"),
-               "a text longer than 64 characters is refused")
-    }
 
     /// Points keep a curve sorted by value, and a value already on the curve takes the new brightness.
     private static func curvePointsSortAndReplaceTheSameValue() {
@@ -650,14 +647,11 @@ private struct SensorSettingsTests {
                "the curve keeps one point for that value")
     }
 
-    /// The browse topic carries the time of its last message when the core sends it, and reads as nil without it.
-    private static func browseTopicReadsTheArrivalTime() {
-        let json = Data(#"{"state":"connected","truncated":false,"topics":[{"topic":"t/a","retained":false,"fields":[],"availability_topic":"","received_at_ms":4321},{"topic":"t/b","retained":true,"fields":[]}]}"#.utf8)
-        guard let result = try? JSONDecoder().decode(SensorBrowseResult.self, from: json) else {
-            fatalError("SensorSettingsTests: the browse result did not decode")
-        }
-        expect(result.topics[0].receivedAtMs == 4321, "the arrival time of a topic is read")
-        expect(result.topics[1].receivedAtMs == nil, "a topic without the time reads as nil")
+    /// An item whose kind is not one of the two kinds is refused whole, so the list never holds a sensor of unknown kind.
+    private static func unknownKindRefusesTheItem() {
+        let item = try? JSONDecoder().decode(SensorItem.self, from: Data(
+            #"{"id":"s-1","name":"Light","kind":"light","entity_id":"light.desk"}"#.utf8))
+        expect(item == nil, "an unknown kind refuses the whole item")
     }
 
     /// A numeric sensor's value is read only when it is ok and a number.

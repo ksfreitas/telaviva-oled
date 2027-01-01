@@ -15,11 +15,10 @@
 namespace telaviva {
 namespace {
 
-// Mirror the limits in specs/archived/mqtt-sensor-sources/contracts.md and sensors/settings.rs.
+// Mirror the limits in specs/archived/home-assistant-sensors/contracts.md and sensors/settings.rs.
 constexpr std::size_t kMaxItems = 32;
 constexpr std::size_t kMaxNameChars = 64;
-constexpr std::size_t kMaxHostBytes = 253;
-constexpr std::size_t kMaxUsernameBytes = 128;
+constexpr std::size_t kMaxEntityIdBytes = 255;
 // Eight hex digits give about four billion ids, so a clash is rare; the bound stops a broken generator from looping.
 constexpr int kIdAttempts = 16;
 constexpr std::string_view kAsciiSpace = " \t\r\n\v\f";
@@ -140,32 +139,14 @@ const char* presenceSourceName(PresenceSource source)
 
 std::string serverJson(const SensorServerSettings& server)
 {
-    return joinWith({member("enabled", boolText(server.enabled)), member("host", jsonQuote(server.host)),
-                     member("port", std::to_string(server.port)), member("username", jsonQuote(server.username)),
-                     member("tls", boolText(server.tls))},
-                    '{', '}');
+    return joinWith({member("enabled", boolText(server.enabled)), member("url", jsonQuote(server.url))}, '{', '}');
 }
 
 std::string itemJson(const SensorItem& item)
 {
-    std::vector<std::string> members = {
-        member("id", jsonQuote(item.id)),
-        member("name", jsonQuote(item.name)),
-        member("kind", jsonQuote(kindName(item.kind))),
-        member("topic", jsonQuote(item.topic)),
-        member("field", jsonQuote(item.field)),
-        member("availability_topic", jsonQuote(item.availabilityTopic)),
-    };
-    // The core rejects present and absent on a numeric item, so only a boolean item carries them.
-    if (item.kind == SensorKind::Boolean) {
-        if (item.present) {
-            members.push_back(member("present", jsonQuote(*item.present)));
-        }
-        if (item.absent) {
-            members.push_back(member("absent", jsonQuote(*item.absent)));
-        }
-    }
-    return joinWith(members, '{', '}');
+    return joinWith({member("id", jsonQuote(item.id)), member("name", jsonQuote(item.name)),
+                     member("kind", jsonQuote(kindName(item.kind))), member("entity_id", jsonQuote(item.entityId))},
+                    '{', '}');
 }
 
 std::string curveJson(const std::vector<SensorCurvePoint>& points)
@@ -304,73 +285,51 @@ SensorUsage sensorUsage(const SensorSettings& settings, const std::string& senso
     return usage;
 }
 
-std::vector<SensorPasswordKey> passwordKeysToErase(const SensorServerSettings& previous, const SensorServerSettings& updated)
+std::optional<std::string> tokenToErase(const SensorServerSettings& previous, const SensorServerSettings& updated)
 {
-    if (previous.host.empty()) {
-        return {};
+    if (previous.url.empty() || previous.url == updated.url) {
+        return std::nullopt;
     }
-    if (previous.host == updated.host && previous.port == updated.port) {
-        return {};
-    }
-    return { SensorPasswordKey{ previous.host, previous.port } };
+    return previous.url;
 }
 
-bool isValidMqttHost(std::string_view host)
+bool isValidEntityId(std::string_view entityId)
 {
-    if (host.size() > kMaxHostBytes) {
+    if (entityId.size() > kMaxEntityIdBytes) {
         return false;
     }
-    for (const char c : host) {
-        const auto byte = static_cast<unsigned char>(c);
-        if (byte <= 0x20 || byte == 0x7F || c == '/' || c == '@') {
+    const std::size_t dot = entityId.find('.');
+    if (dot == std::string_view::npos || entityId.find('.', dot + 1) != std::string_view::npos) {
+        return false;
+    }
+    const auto isPart = [](std::string_view part) {
+        if (part.empty()) {
             return false;
         }
-    }
-    return true;
-}
-
-bool isValidMqttPort(int port)
-{
-    return port >= 1 && port <= 65535;
-}
-
-bool isValidMqttUsername(std::string_view username)
-{
-    return username.size() <= kMaxUsernameBytes && username.find('\0') == std::string_view::npos;
-}
-
-bool isValidSensorTopic(std::string_view topic)
-{
-    return !topic.empty() && topic.size() <= 256 && topic.find_first_of("#+") == std::string_view::npos &&
-           topic.find('\0') == std::string_view::npos;
-}
-
-bool isValidSensorField(std::string_view field)
-{
-    if (field.empty()) {
-        return true;
-    }
-    return field.size() <= 256 && field.front() == '/' && field.find('\0') == std::string_view::npos;
-}
-
-bool isValidBooleanPair(std::string_view present, std::string_view absent)
-{
-    const std::size_t presentLength = codePointCount(present);
-    const std::size_t absentLength = codePointCount(absent);
-    if (presentLength == 0 || presentLength > 64 || absentLength == 0 || absentLength > 64) {
-        return false;
-    }
-    // Compared byte by byte with ASCII letters folded; non-ASCII bytes are compared as they are.
-    const auto fold = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
-    if (present.size() != absent.size()) {
-        return true;
-    }
-    for (std::size_t i = 0; i < present.size(); ++i) {
-        if (fold(present[i]) != fold(absent[i])) {
-            return true;
+        for (const char c : part) {
+            const bool allowed = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+            if (!allowed) {
+                return false;
+            }
         }
+        return true;
+    };
+    return isPart(entityId.substr(0, dot)) && isPart(entityId.substr(dot + 1));
+}
+
+std::optional<SensorKind> sensorKindForEntity(std::string_view entityId)
+{
+    if (!isValidEntityId(entityId)) {
+        return std::nullopt;
     }
-    return false;
+    const std::string_view domain = entityId.substr(0, entityId.find('.'));
+    if (domain == "sensor" || domain == "number" || domain == "input_number") {
+        return SensorKind::Numeric;
+    }
+    if (domain == "binary_sensor" || domain == "input_boolean" || domain == "person" || domain == "device_tracker") {
+        return SensorKind::Boolean;
+    }
+    return std::nullopt;
 }
 
 namespace {

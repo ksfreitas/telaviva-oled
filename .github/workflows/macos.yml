@@ -124,11 +124,11 @@ jobs:
         run: tools/tests/test-camera-lifecycle-bridge.sh
       - name: Test controls bridge
         run: tools/tests/test-controls-bridge.sh
-      - name: Test MQTT driver
-        run: tools/tests/test-mqtt-driver.sh
-      - name: Test MQTT end to end
+      - name: Test Home Assistant driver
+        run: tools/tests/test-ha-driver.sh
+      - name: Test Home Assistant end to end
         timeout-minutes: 5
-        run: tools/tests/test-mqtt-end-to-end.sh
+        run: tools/tests/test-ha-end-to-end.sh
       - name: Fetch pinned Apple Silicon ONNX Runtime
         run: tools/inference/fetch-macos-runtime.sh
       - name: Test RetinaFace occlusion fixtures

@@ -10,7 +10,7 @@ This guide describes how each feature of TelaViva OLED behaves on macOS and Wind
 - [Screensaver protection](#screensaver-protection)
 - [Laptop screen protection](#laptop-screen-protection)
 - [Following the laptop brightness](#following-the-laptop-brightness)
-- [MQTT sensors](#mqtt-sensors)
+- [Home Assistant sensors](#home-assistant-sensors)
 - [Keyboard and hardware keys](#keyboard-and-hardware-keys)
 - [Inference device](#inference-device)
 - [Windows specifics](#windows-specifics)
@@ -53,7 +53,7 @@ Settings has the same seven pages on macOS and Windows, in this order: General, 
 - **Absence** (macOS and Windows): off by default, and it needs presence protection on. Turn on **Act after confirmed absence** and choose the **Action**, either **Lock the screen** or **Show the screensaver**. After the display has been dimmed for absence, the app waits the **Wait before acting** time (1 to 300 seconds, 5 by default), checks again, and then, only if it still sees nobody and the camera image has enough light, locks the session or starts the screensaver, whichever you chose. With a sensor source, the sensor's confirmed absence replaces that camera check and the light rule (see [Presence from a sensor](#presence-from-a-sensor)). It never unlocks the session or wakes the computer. See [Lock the screen after confirmed absence](#lock-the-screen-after-confirmed-absence).
 - **Launch at login:** off by default.
 - **Hardware-key steps:** see [Keyboard and hardware keys](#keyboard-and-hardware-keys).
-- **Sensors** (page): the MQTT server and the sensors that can set brightness or presence. Off by default. See [MQTT sensors](#mqtt-sensors).
+- **Sensors** (page): the Home Assistant server and the sensors that can set brightness or presence. Off by default. See [Home Assistant sensors](#home-assistant-sensors).
 - **Inference device** (Advanced page): where face detection runs. See [Inference device](#inference-device).
 - **Keep camera on** (Advanced page): off by default. With it on, the camera stays open between checks. Turn it on if your camera often reports insufficient light with one-frame checks; the camera light then stays on between checks, and camera use is higher. Whether it helps depends on the camera. See [Presence protection](#presence-protection).
 - **Use the infrared sensor** (Advanced page on Windows): on by default, and shown only for cameras that have an infrared sensor. See [Camera use](#camera-use).
@@ -239,33 +239,43 @@ On a laptop whose built-in display has adjustable brightness, **Settings > Autom
 - **macOS:** this feature reads and sets the built-in brightness through undocumented macOS interfaces ([ADR 0007](../adr/0007-private-display-apis-for-built-in-brightness.md)), so it is not suitable for Mac App Store distribution and may stop working after a macOS update.
 - **Windows:** calibration turns Windows adaptive brightness off and restores it afterwards, including at the next launch after a crash.
 
-## MQTT sensors
+## Home Assistant sensors
 
-An MQTT sensor is an optional source for [automatic brightness](#following-the-laptop-brightness) and for [presence protection](#presence-protection). A numeric sensor, such as a light sensor, can set the brightness of external monitors. A boolean sensor, such as an occupancy or radar sensor, can report presence, alone or together with the camera. The feature is off by default. It reads from the one MQTT server you configure, never publishes to it, and is the app's second network use (see [Privacy](#privacy) and [ADR 0060](../adr/0060-mqtt-sensor-sources.md)).
+A Home Assistant sensor is an optional source for [automatic brightness](#following-the-laptop-brightness) and for [presence protection](#presence-protection). A numeric sensor, such as a light sensor, can set the brightness of external monitors. A yes-or-no sensor, such as an occupancy, motion or presence sensor, can report presence, alone or together with the camera. The feature is off by default. It needs Home Assistant 2022.4 or later, reads the states of the one Home Assistant server you configure, and never calls a service on it. It is the app's second network use (see [Privacy](#privacy) and [ADR 0061](../adr/0061-home-assistant-sensors.md)).
 
-### Connecting
+### Creating the access token
 
-- In **Settings > Sensors**, turn on **Connect to an MQTT server**, then enter the **Address** (IP address or host name), the **Port** (1883 by default), and the **User name** and **Password**. The user name and password may be empty for a server without credentials. The page shows **Connecting…**, **Connected** or **Not connected**.
-- One server at a time. Changing the address disconnects from the old server and deletes the password saved for it.
-- **Encrypt the connection (TLS)** is optional. With it on, the server's certificate must be one that the operating system trusts and that matches the address; an untrusted, expired or mismatched certificate is refused. Without encryption, the page shows a notice that the password and sensor values cross your network in plain text.
-- The password is saved in the macOS Keychain or the Windows Credential Manager, never in `settings.json`, and it is not shown again. **Remove server** deletes it.
-- **Test connection** tries the server and reports the result in plain words, for example *The server refused the user name or password.* or *This address was not found.*
-- After a failure the app retries by itself: after 1, 2, 5, 10 and 20 seconds, then every 30 seconds. A refused user name or password, a refused connection and a TLS error wait 5 minutes. Saving a new configuration or waking the computer retries at once. The app disconnects when the computer sleeps, and a connection that lasted at least a minute resets the short waits.
+- In Home Assistant, make a user for TelaViva OLED that is not an administrator. A token has the same rights as its user, so a non-administrator user keeps what the token can do small.
+- Sign in as that user, open your profile, go to **Security**, and create a long-lived access token. Home Assistant shows the token once, so copy it then.
+- In **Settings > Sensors**, paste the token into **Access token**. The app saves it in the macOS Keychain or the Windows Credential Manager, never in `settings.json`. After a save the field reads **Saved. Type to replace it.**, and the token is not shown again.
+- To revoke the app's access, delete the token on the same profile page in Home Assistant.
 
-### Adding sensors
+### Typing the address
 
-- On the **Sensors** page, choose **Add sensor…**. The **Topics** list shows the topics the server publishes while the window is open: retained topics appear at once, others when they publish. Pick one, or choose **Type a topic**, which asks for the **Topic** and the **Field (JSON Pointer)**. The list is cleared when the window closes. Once a field is chosen, the window shows its current value and how long ago the topic's last message arrived (**Received N s ago**). The second, temporary connection that feeds the list exists only while this window or **Test connection** is open.
-- For a JSON message, pick the field to read, such as `/illuminance`. Each field shows whether it looks like a number or a yes/no value.
-- Every sensor has a name of up to 64 characters and a kind, **Number** or **Yes or no**. The page holds up to 32 sensors.
-- **Number** accepts any finite value, in any unit and range. A message that is not a number shows as **Unreadable value**, and it never counts as zero.
-- **Yes or no** needs the **Value that means present** and **Value that means absent** texts. The usual pairs are offered, such as on/off, true/false, 1/0, yes/no, occupied/clear and present/absent; comparison ignores case and spaces. Any other value is unreadable and counts as unknown, never as absent.
-- An **Online/offline topic (optional)** is suggested when the list finds one, for example for Zigbee2MQTT, ESPHome or Tasmota. When it says `offline`, the sensor shows **Offline**.
-- Each sensor shows its live value and **Received N s ago**, before and after you save it. A retained value is used, but it is not live until a new message arrives.
-- Removing a sensor that is in use asks for confirmation and says which feature stops.
+- In **Settings > Sensors**, turn on **Connect to Home Assistant**, then type the **Address**. Type a host name or an IP address, such as `homeassistant.local`, with a port if it is not 8123; or type the whole address with `http://` or `https://`.
+- Without a scheme the app uses `http` and port 8123. A path, a query, user information, or a `ws` or `wss` address is refused. An address such as `http://homeassistant.local:8123` is accepted.
+- The app does not search the network for a server: you type the address.
+- With `http`, the page warns that the token travels unencrypted. With `https`, the operating system checks the server's certificate, and the app has no option to skip that check.
+- **Test connection** tries the address and the token and reports the result in plain words. A correct address and token should succeed within a few seconds on a local network.
+- **Remove server** disconnects and deletes the saved token. Changing the address deletes the token saved for the old address.
+- If Home Assistant refuses the token, the app does not try again by itself. Change the token or the address, or press **Test connection**, to try again.
+
+### Adding a light sensor and an occupancy sensor
+
+- On the **Sensors** page, choose **Add sensor…**. The window lists the sensors of the Home Assistant server under the names that Home Assistant shows. Each row has three parts: the friendly name, the current value with its unit, and the entity ID in smaller text.
+- By default the list shows the light sensors (device class `illuminance`, or unit `lx`), the occupancy, motion and presence sensors, the people and the toggle helpers (input booleans). **Show all** reveals the other numeric sensors and the other on/off entities, such as binary sensors, input booleans, people and device trackers.
+- **Search by name, value or ID** filters the list. It matches the name, the entity ID and the current value.
+- Select a sensor. Its **Name** is filled with its friendly name, and its kind comes from the entity: a light sensor is a **Number**, and an occupancy sensor is **Yes or no**. Nothing has to be typed. Choose **Add**.
+- For an entity that the list does not show, choose **Type an entity ID** and enter it, such as `sensor.office_illuminance`. An ID has the form `domain.object`, in lower-case letters, digits and underscores.
+- The list holds at most 1000 entities. When some were left out, the window says that only part of the list is shown, and you can type the ID of the one that is missing.
+- **Number** accepts any finite value, in any unit and range. A state that is not a number shows as **Unreadable value**, and it never counts as zero.
+- **Yes or no** reads `on` as present and `off` as absent for binary sensors and input booleans; for people and device trackers, `home` is present and any other state is absent. Any other state is unreadable and counts as unknown, never as absent.
+- Every sensor shows its live value on the **Sensors** page, and under it **Received N s ago** (or **Received N min ago**) for the last message that carried the sensor's state, or **Not received yet** before one arrives. A change in Home Assistant should reach the app within about 2 seconds on a local network. A value that is not yet known shows as waiting.
+- Removing a sensor that is in use asks for confirmation and says which feature stops. The page holds up to 32 sensors.
 
 ### Brightness from a sensor
 
-- In **Settings > Automatic brightness**, **Brightness source** is **Off**, **Laptop screen** (**MacBook screen** on macOS) or **Sensor**. Choosing **Sensor** turns laptop following off. The laptop calibration is kept, so switching back needs no new calibration.
+- In **Settings > Automatic brightness**, **Brightness source** is **Off**, **Laptop screen** (**MacBook screen** on macOS) or **Sensor**. Choosing **Sensor** turns laptop following off: while a monitor follows a working sensor, TelaViva's automatic brightness, which follows the laptop screen, is off for that monitor. The laptop calibration is kept, so switching back needs no new calibration. TelaViva does not change the system's adaptive brightness of a built-in screen, nor the monitor's own menu settings.
 - Each monitor has its own numeric sensor, and several monitors may share one. Points are kept per monitor and per sensor, so changing a monitor's sensor never reuses another sensor's points.
 - A point pairs a sensor value with a brightness from 1 to 100 percent. A monitor needs at least 2 points, accepts at most 32, and no two points may share a sensor value. **Use the current light** shows the live value; move the **Monitor brightness** slider to the level you want, then select **Save**. **Add a value** lets you type the **Sensor value** and the **Monitor brightness**. **Cancel** restores the monitor's earlier brightness.
 - Each point has **Edit…** and **Remove**. **Edit…** changes the point's sensor value and brightness. Adding the same sensor value again also replaces the point's brightness. Removing a sensor that a monitor uses, as its brightness source or through its saved points, or that presence uses, asks first and names what stops.
@@ -283,28 +293,38 @@ An MQTT sensor is an optional source for [automatic brightness](#following-the-l
 - With **Sensor** or **Camera and sensor**, the dim and keep-awake switches take the sensor titles, **Dim when nobody is detected** and **Keep awake while presence is detected**. With **Camera**, they are **Dim when no face is detected** and **Keep awake while a face is detected**.
 - Presence from the sensor takes effect at once. An absence counts once the sensor has reported it for the wait time; a wait of 0 counts at once. The effects are those of the camera: dimming and restoring, the absence action (lock or screensaver, after its own **Wait before acting**) and keep awake, each under its own switch.
 - With **Camera and sensor**, presence from either one counts at once. An absence is confirmed only when the sensor has reported absence for its wait time and the camera sees nobody or cannot tell (it is dark, failed, busy or paused on battery). While the camera is still checking, the state stays as it was. While the sensor is unknown, the camera decides alone. While the sensor reports someone present, the camera is paused.
-- **Unknown** never dims, locks or starts the screensaver. It covers a lost connection, a sensor reported offline, an unreadable value and a sensor with no value yet. It has no tolerance: at once it releases a dim and a keep-awake request that the sensor caused. Silence alone is not a failure, because many sensors publish only when their value changes.
-- An absence that may be old does not count by itself. At launch, an absence that the server kept from before (a retained message) does not count until the sensor reports presence or sends a new absence. An unlock or the end of a screensaver discards an earlier absence, in both sensor modes: the sensor's absence counts again only once the sensor has reported presence. With **Camera and sensor**, the camera's earlier result is forgotten too, so only its new checks count while the sensor is unknown.
+- **Unknown** never dims, locks or starts the screensaver. It covers a lost connection, a sensor that is unavailable or missing, an unreadable value and a sensor with no value yet. It has no tolerance: at once it releases a dim and a keep-awake request that the sensor caused. Silence alone is not a failure, because a sensor whose state does not change sends nothing new.
+- An absence that may be old does not count by itself. At launch, an absence does not count until the sensor reports presence or changes to absence while the app is connected. An unlock or the end of a screensaver discards an earlier absence, in both sensor modes: the sensor's absence counts again only once the sensor has reported presence. With **Camera and sensor**, the camera's earlier result is forgotten too, so only its new checks count while the sensor is unknown.
 - The camera's own settings, such as **Keep camera on** and **Minimum face confidence**, apply only to the camera. The battery pause, the brightness threshold, low light and the lid rule for the built-in camera do not stop the sensor, although its effects still need protection on and a display that is awake. In **Camera and sensor** mode, the battery pause still pauses the camera when it is turned on, unless **Keep awake** keeps monitoring active (see [Keep awake while present](#keep-awake-while-present)); the sensor then decides alone.
 
-### When the server or a sensor is offline
+### When the sensor goes away
 
-- **Brightness:** a monitor keeps its brightness for 30 seconds after its sensor stops giving usable values, so a reconnection or a short gap changes nothing. After 30 seconds it falls back to how it worked before **Sensor** was chosen. If the source was **Laptop screen** and the monitor is calibrated for it, the monitor follows the laptop screen under the usual rules; otherwise it stays under manual control at its last brightness. The popup says **Sensor unavailable, following the laptop screen** (**Sensor unavailable, following the MacBook screen** on macOS) or **Sensor unavailable, manual control**. When a valid value arrives, the monitor follows its sensor again. The same applies after the app starts, while the sensor has not reported a value yet.
-- **Presence:** there is no 30-second tolerance. Presence becomes unknown at once. With **Sensor** alone, nothing opens the camera; with **Camera and sensor**, the camera decides alone.
+- **Brightness:** a sensor is unavailable when its entity is `unavailable` or missing, or when the connection to the server is lost. A monitor keeps its brightness for 30 seconds after its sensor stops giving usable values, so a reconnection or a short gap changes nothing. After 30 seconds, or when the sensor is removed, the monitor returns to how it worked before **Sensor** was chosen. If the source was **Laptop screen** and the monitor is calibrated for it, the monitor follows the laptop screen under the usual rules; otherwise it stays under manual control at its last brightness. The popup says **Sensor unavailable, following the laptop screen** (**Sensor unavailable, following the MacBook screen** on macOS) or **Sensor unavailable, manual control**. When the sensor returns, the monitor follows it again. The same applies after the app starts, while the sensor has not reported a value yet.
+- **Presence:** there is no 30-second tolerance. An unavailable or missing entity, a lost connection or an unreadable value makes presence unknown at once. With **Sensor** alone, nothing opens the camera; with **Camera and sensor**, the camera decides alone.
 - The popup names the problem, for example **Sensor server disconnected**, **Presence sensor offline** or **Presence sensor value not recognized**.
+- The **Sensors** page shows the connection as **Connecting…**, **Connected** or **Not connected**, and it shows the error in plain words. See [Troubleshooting](#troubleshooting).
 
-### Publishing systems
+### Troubleshooting
 
-- The list does not depend on the publishing system: it lists whatever the server publishes, as plain text or JSON.
-- Home Assistant does not publish its own entities over MQTT by default. An entity that exists only inside Home Assistant does not appear in the list until something publishes it to the server.
-- Retained messages are common, so values can appear as soon as you connect.
-- Some servers do not allow a client to list every topic. The Add sensor window then shows *The server does not allow listing topics. Type the topic instead.*
+The Sensors page shows each error in plain words. What to do:
+
+- **The server did not answer. Check the address and port.** Check that Home Assistant is running, that the address and port are right, and that this computer can reach it. The app retries by itself after 1, 2, 5, 10 and 20 seconds, then every 30 seconds.
+- **This address was not found.** Check the host name, or type the IP address of the server.
+- **Home Assistant refused the token.** The token is wrong, was deleted, or belongs to a user that was disabled. The app does not try again by itself, so that Home Assistant does not ban this computer. Change the token or the address, or press **Test connection**, to try again.
+- **The encrypted connection failed. Check that the address accepts https.** Check that the port accepts https, or type the address with `http://` if Home Assistant serves it that way. The app retries after 5 minutes.
+- **The server's certificate is not trusted, expired or made for another name.** Check the certificate on Home Assistant. If the certificate comes from your own certificate authority, add that authority to the system store: the Keychain (System keychain, Always Trust) on macOS, or Trusted Root Certification Authorities on Windows. The app retries after 5 minutes.
+- **This user is not allowed to read the chosen entities.** Give the app's user read access to that entity, or choose another entity. The app retries after 5 minutes.
+- **The server sent an invalid answer.** The port may belong to something other than Home Assistant, or the Home Assistant version may be older than 2022.4.
+- **The connection was closed.** The server closed the connection or stopped answering. The app retries by itself.
+- **Allow TelaViva OLED in System Settings, Privacy & Security, Local Network.** This is the macOS message when local network access is refused. See [Security](#security).
+- **No sensor found.** Check the search text, press **Show all**, or type the entity ID.
 
 ### Security
 
-- Anyone who can publish to the server can dim the screens, lock the session or keep the computer awake. They can never unlock the session or wake the computer. Use a dedicated server user for the app where the server allows it.
-- Without TLS, the user name, the password and the sensor values cross the network unencrypted.
-- On macOS 15 or later, the system may ask for permission to reach devices on the local network. If you refuse, the Sensors page says to allow TelaViva OLED in System Settings, Privacy & Security, Local Network. After an update, macOS may also ask for access to the password in the Keychain.
+- A token has the same rights as its user in Home Assistant. Use a user that is not an administrator. TelaViva OLED never calls a service, but anyone who has the token can use it, so delete the token in Home Assistant if it may have leaked.
+- Over `http`, the token and the sensor values cross the network unencrypted. Use `https` to encrypt them.
+- On macOS 15 or later, the system may ask for permission to reach devices on the local network. If you refuse, the Sensors page says to allow TelaViva OLED in System Settings, Privacy & Security, Local Network. After an update, macOS may also ask for access to the token in the Keychain.
+- The token is kept in the macOS Keychain or the Windows Credential Manager, never in `settings.json`, and the app sends it only to the address you configured.
 
 ## Keyboard and hardware keys
 
@@ -372,7 +392,7 @@ On Windows, DirectML is supplied by Windows and is not bundled with the app. If 
 - **Efficiency mode:** the app requests Efficiency mode (EcoQoS) while it is idle in the background, and it leaves a user-forced Efficiency mode in place.
 - **Launch at login:** off by default, through the per-user `Run` registry value.
 - **Update check:** the **Check for updates automatically** switch and the time of the last attempt are kept per user in the registry key `HKCU\Software\TelaVivaOLED` (values `AutoUpdateCheck` and `LastUpdateAttempt`), not in `settings.json`.
-- **Install, uninstall and data locations:** see the [Windows packaging guide](../packaging/windows/README.md). Settings, calibration and logs stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you remove them on uninstall, and so do the saved MQTT sensor passwords in Windows Credential Manager. Running the uninstaller with `-RemoveUserData` also deletes the registry key `HKCU\Software\TelaVivaOLED`, which holds the update check settings, and those saved passwords.
+- **Install, uninstall and data locations:** see the [Windows packaging guide](../packaging/windows/README.md). Settings, calibration and logs stay in `%LOCALAPPDATA%\TelaVivaOLED` unless you remove them on uninstall, and so do the saved Home Assistant access tokens in Windows Credential Manager. Running the uninstaller with `-RemoveUserData` also deletes the registry key `HKCU\Software\TelaVivaOLED`, which holds the update check settings, and those saved tokens.
 - **SmartScreen:** release builds are not code-signed yet, so Windows may show "Windows protected your PC" the first time you run `TelaViva.exe`. Only continue for a zip you downloaded from the project and checked against its SHA-256.
 - **Acceleration:** see [Inference device](#inference-device). The package ships one ONNX Runtime, the DirectML build, and uses the DirectML that comes with Windows. NPUs are not supported.
 - **Laptop screen protection:** the laptop's built-in screen takes part in protection, in the monitored display choice and in the lid rule for the built-in camera, as on macOS. See [Laptop screen protection](#laptop-screen-protection). The automatic brightness option uses **Change brightness automatically when lighting changes** in the active power plan, for AC and DC, and restores it afterwards. The laptop panel is set through Windows Management Instrumentation (WMI), which accepts only the panel's supported levels: a requested level lands on the nearest one, and 0% lands on the lowest supported level, which can be above 0%.
@@ -408,6 +428,6 @@ On Windows, a camera's infrared sensor is a second sensor of the same camera, an
 
 The update check is one of the app's two network uses: an anonymous HTTPS GET to the GitHub releases API, which looks for a newer version. It is made when the About page is open, when **Check now** is pressed and, on macOS and Windows, by the automatic check: at launch if a check is due, and then at most once every 6 hours while the app runs. The automatic check is on by default; turn it off with **Check for updates automatically** in **Settings > About**. As with any request, GitHub sees your IP address, and the automatic check makes at most one request every 6 hours. Apart from the standard HTTPS headers, it sends nothing but the app version in the `User-Agent` header, and it downloads nothing. On Windows, the switch and the time of the last attempt are kept per user in the registry key `HKCU\Software\TelaVivaOLED`, not in `settings.json`.
 
-The MQTT sensor connection is the app's second network use, and it is off by default. When you turn it on, the app connects only to the one MQTT server you configure, optionally over TLS. It only reads from that server and never publishes. Without TLS, the user name, the password and the sensor values cross the network unencrypted. The password is kept in the macOS Keychain or the Windows Credential Manager, never in `settings.json`.
+The Home Assistant connection is the app's second network use, and it is off by default. When you turn it on, the app connects only to the one Home Assistant server you configure, by `http` or `https`. It only reads entity states over the WebSocket API and never calls a service. Over `http`, the access token and the sensor values cross your network unencrypted. The token is kept in the macOS Keychain or the Windows Credential Manager, never in `settings.json`. See [ADR 0061](../adr/0061-home-assistant-sensors.md).
 
 Third-party licenses are listed in [`licenses/DEPENDENCIES.md`](../licenses/DEPENDENCIES.md).

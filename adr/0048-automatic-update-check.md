@@ -44,3 +44,7 @@ The owner wants the app to look for a new release by itself, with one switch to 
 - Nothing new is written to `settings.json`, so an older build still reads the settings of a newer one and opens the file untouched.
 - The network rule in AGENTS.md, and the other documents that say the check runs only from About, are updated in the same change.
 - Windows (2026-12-08): implemented under the same rules. `RegistryUpdatePreferences` keeps `AutoUpdateCheck` (DWORD, default on) and `LastUpdateAttempt` (QWORD, Unix seconds) under `HKCU\Software\TelaVivaOLED`. `AutoUpdateScheduler` applies the same policy as macOS (6 hours, due at launch, a clock moved back counts as due, one-shot timer, attempt stored before the request), driven by a UI-thread timer in `AppController`. The switch is the first row of the Updates section, directly above the update card, and the "Last checked" line uses `UpdateChecker::lastSettledUnixSeconds`. The statement above that Windows checks only from About is superseded.
+
+## Amendment 2027-01-01: second network use
+
+The Context sentence that the app makes "its one network request" describes the app on 2026-12-08. The optional Home Assistant connection of [ADR 0061](0061-home-assistant-sensors.md), off by default, is a second network use. The update check rules of this decision are unaffected.

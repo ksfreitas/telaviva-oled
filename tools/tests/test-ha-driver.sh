@@ -13,11 +13,11 @@ swiftc -D TELAVIVA_CORE \
   -import-objc-header "$ROOT/native/macos/TelaViva/TelaViva-Bridging-Header.h" \
   -I "$ROOT/include" \
   "$ROOT/native/macos/TelaViva/SensorSettings.swift" \
-  "$ROOT/native/macos/TelaViva/MqttBridge.swift" \
-  "$ROOT/native/macos/TelaViva/MqttTransport.swift" \
-  "$ROOT/native/macos/TelaViva/MqttDriver.swift" \
-  "$ROOT/native/macos/Tests/MqttDriverTests.swift" \
+  "$ROOT/native/macos/TelaViva/HaBridge.swift" \
+  "$ROOT/native/macos/TelaViva/HaTransport.swift" \
+  "$ROOT/native/macos/TelaViva/HaDriver.swift" \
+  "$ROOT/native/macos/Tests/HaDriverTests.swift" \
   "$CORE_LIB" -lc++ -lz \
   -framework Network -framework Security \
-  -o "$TEMP_DIR/mqtt-driver-tests"
-"$TEMP_DIR/mqtt-driver-tests"
+  -o "$TEMP_DIR/ha-driver-tests"
+"$TEMP_DIR/ha-driver-tests"

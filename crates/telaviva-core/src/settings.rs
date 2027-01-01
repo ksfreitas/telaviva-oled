@@ -106,7 +106,8 @@ pub struct Settings {
     // stores the switch; macOS never reports an infrared sensor.
     #[serde(default = "yes")]
     pub infrared_presence: bool,
-    // The MQTT sensors. Written only when it differs from the default; see sensors::settings.
+    // The Home Assistant sensors. Written only when it differs from the default; see
+    // sensors::settings.
     #[serde(
         default,
         skip_serializing_if = "SensorSettings::is_default",

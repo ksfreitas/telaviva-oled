@@ -1,5 +1,5 @@
-// Tests for the MQTT sensor models: the settings.sensors object, the sensor state and browse list
-// in the snapshot, the MQTT step output, the editing rules and the server field checks.
+// Tests for the Home Assistant sensor models: the settings.sensors object, the sensor state and browse entities
+// in the snapshot, the Home Assistant step output, the editing rules and the entity ID rules.
 #include <windows.h>
 
 #include "TestHarness.h"
@@ -25,19 +25,18 @@
 
 namespace {
 
-// The contract's settings.sensors example (specs/archived/mqtt-sensor-sources/contracts.md), with a
-// real monitor id in place of the placeholder. The encoder writes keys in this order, so the
-// example is also the exact expected encoding.
+// A settings.sensors object with one numeric and one boolean sensor, a monitor whose curve reads the numeric one, and the
+// camera as the presence source. The encoder writes keys in this order, so the example is also the exact expected encoding.
 const char* const kContractSensors =
-    R"json({"server":{"enabled":true,"host":"192.168.1.10","port":1883,"username":"telaviva","tls":false},)json"
-    R"json("items":[{"id":"s-1f3a","name":"Office light","kind":"numeric","topic":"zigbee2mqtt/office","field":"/illuminance","availability_topic":"zigbee2mqtt/office/availability"},)json"
-    R"json({"id":"s-88c0","name":"Desk radar","kind":"boolean","topic":"zigbee2mqtt/desk","field":"/occupancy","availability_topic":"","present":"true","absent":"false"}],)json"
+    R"json({"server":{"enabled":true,"url":"http://homeassistant.local:8123"},)json"
+    R"json("items":[{"id":"s-1f3a","name":"Office illuminance","kind":"numeric","entity_id":"sensor.office_illuminance"},)json"
+    R"json({"id":"s-88c0","name":"Desk occupancy","kind":"boolean","entity_id":"binary_sensor.desk_occupancy"}],)json"
     R"json("brightness_enabled":true,"monitors":{"win-GSM-23456-873459-1f3a9c2b":{"sensor_id":"s-1f3a","curves":{"s-1f3a":[{"value":5,"brightness":12},{"value":800,"brightness":85}]}}},)json"
     R"json("presence_source":"camera","presence_sensor_id":null,"absence_wait_s":5})json";
 
 // The encoding of a default settings.sensors object, as the core writes it.
 const char* const kDefaultSensors =
-    R"json({"server":{"enabled":false,"host":"","port":1883,"username":"","tls":false},"items":[],"brightness_enabled":false,"monitors":{},"presence_source":"camera","presence_sensor_id":null,"absence_wait_s":5})json";
+    R"json({"server":{"enabled":false,"url":""},"items":[],"brightness_enabled":false,"monitors":{},"presence_source":"camera","presence_sensor_id":null,"absence_wait_s":5})json";
 
 bool has(const std::string& text, const std::string& fragment)
 {
@@ -94,11 +93,7 @@ telaviva::SensorItem makeItem(const std::string& id, const std::string& name, te
     item.id = id;
     item.name = name;
     item.kind = kind;
-    item.topic = "zigbee2mqtt/" + id;
-    if (kind == telaviva::SensorKind::Boolean) {
-        item.present = std::string("true");
-        item.absent = std::string("false");
-    }
+    item.entityId = kind == telaviva::SensorKind::Boolean ? "binary_sensor.desk_occupancy" : "sensor.office_illuminance";
     return item;
 }
 
@@ -107,8 +102,7 @@ telaviva::SensorCurvePoint point(double value, double brightness)
     return telaviva::SensorCurvePoint{value, brightness};
 }
 
-// A snapshot that holds the numeric sensor s-a and the boolean sensor s-b, both listed in
-// settings.sensors, with the monitor win-a reading from s-a.
+// Two sensors, "s-a" numeric and "s-b" boolean.
 telaviva::SensorSettings twoSensors()
 {
     telaviva::SensorSettings settings;
@@ -129,19 +123,13 @@ TEST(sensor_settings_round_trip_keeps_the_contract_example)
 
     const telaviva::SensorSettings& sensors = s.settings.sensors;
     CHECK(sensors.server.enabled);
-    CHECK_EQ(sensors.server.host, std::string("192.168.1.10"));
-    CHECK_EQ(sensors.server.port, uint16_t{1883});
-    CHECK_EQ(sensors.server.username, std::string("telaviva"));
-    CHECK(!sensors.server.tls);
+    CHECK_EQ(sensors.server.url, std::string("http://homeassistant.local:8123"));
     CHECK_EQ(sensors.items.size(), std::size_t{2});
     if (sensors.items.size() == 2) {
         CHECK(sensors.items[0].kind == telaviva::SensorKind::Numeric);
-        CHECK(!sensors.items[0].present.has_value());
-        CHECK_EQ(sensors.items[0].field, std::string("/illuminance"));
+        CHECK_EQ(sensors.items[0].entityId, std::string("sensor.office_illuminance"));
         CHECK(sensors.items[1].kind == telaviva::SensorKind::Boolean);
-        CHECK_EQ(sensors.items[1].present.value_or(""), std::string("true"));
-        CHECK_EQ(sensors.items[1].absent.value_or(""), std::string("false"));
-        CHECK_EQ(sensors.items[1].availabilityTopic, std::string(""));
+        CHECK_EQ(sensors.items[1].entityId, std::string("binary_sensor.desk_occupancy"));
     }
     CHECK(sensors.brightnessEnabled);
     CHECK_EQ(sensors.monitors.size(), std::size_t{1});
@@ -170,21 +158,16 @@ TEST(sensor_settings_default_object_encodes_the_core_defaults)
     CHECK_EQ(telaviva::buildSensorSettingsJson(telaviva::SensorSettings{}), std::string(kDefaultSensors));
 }
 
-// A numeric item never carries present or absent, even when the model holds them; a boolean item does.
-TEST(sensor_settings_present_and_absent_only_for_boolean_items)
+// An item is written as id, name, kind and entity_id only: no presence or absence texts, and no topic or field.
+TEST(sensor_settings_items_carry_only_the_entity_id)
 {
     telaviva::SensorSettings settings;
-    telaviva::SensorItem numeric = makeItem("s-a", "Lux", telaviva::SensorKind::Numeric);
-    numeric.present = std::string("true");
-    numeric.absent = std::string("false");
-    settings.items.push_back(numeric);
-    const std::string numericJson = telaviva::buildSensorSettingsJson(settings);
-    CHECK(!has(numericJson, "present"));
-    CHECK(!has(numericJson, "absent"));
-
-    settings.items[0] = makeItem("s-b", "Desk", telaviva::SensorKind::Boolean);
-    const std::string booleanJson = telaviva::buildSensorSettingsJson(settings);
-    CHECK(has(booleanJson, R"("present":"true","absent":"false"})"));
+    settings.items.push_back(makeItem("s-b", "Desk", telaviva::SensorKind::Boolean));
+    const std::string json = telaviva::buildSensorSettingsJson(settings);
+    CHECK(has(json, R"("items":[{"id":"s-b","name":"Desk","kind":"boolean","entity_id":"binary_sensor.desk_occupancy"}])"));
+    CHECK(!has(json, "present"));
+    CHECK(!has(json, "absent"));
+    CHECK(!has(json, "topic"));
 }
 
 // Null sensor references stay null, both the monitor's and the presence sensor's.
@@ -193,7 +176,7 @@ TEST(sensor_settings_null_sensor_ids_stay_null)
     telaviva::SensorSettings settings;
     settings.monitors["win-a"] = telaviva::MonitorSensorSettings{};
     CHECK_EQ(telaviva::buildSensorSettingsJson(settings),
-             std::string(R"json({"server":{"enabled":false,"host":"","port":1883,"username":"","tls":false},"items":[],"brightness_enabled":false,"monitors":{"win-a":{"sensor_id":null,"curves":{}}},"presence_source":"camera","presence_sensor_id":null,"absence_wait_s":5})json"));
+             std::string(R"json({"server":{"enabled":false,"url":""},"items":[],"brightness_enabled":false,"monitors":{"win-a":{"sensor_id":null,"curves":{}}},"presence_source":"camera","presence_sensor_id":null,"absence_wait_s":5})json"));
 }
 
 TEST(sensor_settings_old_snapshot_without_sensors_decodes_to_defaults)
@@ -204,7 +187,7 @@ TEST(sensor_settings_old_snapshot_without_sensors_decodes_to_defaults)
     CHECK_EQ(s.revision, uint64_t{3});
     CHECK(s.settings.presence_protection_enabled);
     CHECK_EQ(telaviva::buildSensorSettingsJson(s.settings.sensors), std::string(kDefaultSensors));
-    CHECK(s.sensors.connection == telaviva::MqttConnection::Disabled);
+    CHECK(s.sensors.connection == telaviva::HaConnection::Disabled);
     CHECK(!s.sensors.error.has_value());
     CHECK(!s.sensors.nextTickInMs.has_value());
     CHECK(s.sensors.values.empty());
@@ -218,7 +201,7 @@ TEST(sensor_settings_mistyped_sensors_object_reads_as_default)
 
     const telaviva::Snapshot s = telaviva::parseSnapshot(R"json({"sensors":"oops"})json");
     CHECK(s.sensors.values.empty());
-    CHECK(s.sensors.connection == telaviva::MqttConnection::Disabled);
+    CHECK(s.sensors.connection == telaviva::HaConnection::Disabled);
 }
 
 // Keys that are missing inside a present object read as their defaults, field by field.
@@ -231,7 +214,7 @@ TEST(sensor_settings_partial_sensors_object_fills_missing_keys)
     CHECK(!s.presenceSensorId.has_value());
     CHECK_EQ(s.absenceWaitS, uint32_t{30});
     CHECK(!s.server.enabled);
-    CHECK_EQ(s.server.port, uint16_t{1883});
+    CHECK_EQ(s.server.url, std::string());
     CHECK(s.items.empty());
     CHECK(s.monitors.empty());
 }
@@ -241,7 +224,7 @@ TEST(sensor_settings_fixtures_carry_default_sensors)
     for (const char* name : {"snapshot-basic.json", "snapshot-with-action.json"}) {
         const telaviva::Snapshot s = parseFixture(name);
         CHECK_EQ(telaviva::buildSensorSettingsJson(s.settings.sensors), std::string(kDefaultSensors));
-        CHECK(s.sensors.connection == telaviva::MqttConnection::Disabled);
+        CHECK(s.sensors.connection == telaviva::HaConnection::Disabled);
         CHECK(s.sensors.values.empty());
     }
 }
@@ -257,7 +240,7 @@ TEST(sensor_settings_snapshot_state_parses_values)
         R"json({"id":"s-99aa","status":"ok","value":true,"live":true},)json"
         R"json({"id":"s-bb00","status":"offline","value":null,"live":false}]}})json");
 
-    CHECK(s.sensors.connection == telaviva::MqttConnection::Connected);
+    CHECK(s.sensors.connection == telaviva::HaConnection::Connected);
     CHECK(!s.sensors.error.has_value());
     CHECK_EQ(s.sensors.nextTickInMs.value_or(0), uint64_t{1000});
     CHECK_EQ(s.sensors.values.size(), std::size_t{4});
@@ -291,133 +274,127 @@ TEST(sensor_settings_snapshot_state_connection_error_and_unknown_names)
 {
     const telaviva::Snapshot s = telaviva::parseSnapshot(
         R"json({"sensors":{"connection":"connecting","error":"tls_untrusted","next_tick_in_ms":null,"values":[]}})json");
-    CHECK(s.sensors.connection == telaviva::MqttConnection::Connecting);
+    CHECK(s.sensors.connection == telaviva::HaConnection::Connecting);
     CHECK_EQ(s.sensors.error.value_or(""), std::string("tls_untrusted"));
     CHECK(!s.sensors.nextTickInMs.has_value());
 
     const telaviva::Snapshot disconnected = telaviva::parseSnapshot(R"json({"sensors":{"connection":"disconnected"}})json");
-    CHECK(disconnected.sensors.connection == telaviva::MqttConnection::Disconnected);
+    CHECK(disconnected.sensors.connection == telaviva::HaConnection::Disconnected);
 
     // Names this build does not know read as the inert value: disabled, and waiting for a status.
     const telaviva::Snapshot unknown = telaviva::parseSnapshot(
         R"json({"sensors":{"connection":"reconnecting","values":[{"id":"s-1","status":"stale","value":null,"live":false}]}})json");
-    CHECK(unknown.sensors.connection == telaviva::MqttConnection::Disabled);
+    CHECK(unknown.sensors.connection == telaviva::HaConnection::Disabled);
     CHECK_EQ(unknown.sensors.values.size(), std::size_t{1});
     if (unknown.sensors.values.size() == 1) {
         CHECK(unknown.sensors.values[0].status == telaviva::SensorStatus::Waiting);
     }
 }
 
-// MQTT step output
+// Home Assistant step output
 
 TEST(sensor_settings_step_output_parses_effects_and_deadline)
 {
-    const telaviva::MqttStepResult r = telaviva::parseMqttStepResult(
+    const telaviva::HaStepResult r = telaviva::parseHaStepResult(
         R"json({"effects":[)json"
-        R"json({"type":"open","connection":7,"host":"192.168.1.10","port":1883,"tls":false},)json"
-        R"json({"type":"send","connection":7,"hex":"c000"},)json"
+        R"json({"type":"open","connection":7,"url":"ws://homeassistant.local:8123/api/websocket"},)json"
+        R"json({"type":"send","connection":7,"text":"{\"type\":\"auth\",\"access_token\":\"t\"}"},)json"
         R"json({"type":"close","connection":7},)json"
         R"json({"type":"submit_command","command_json":"{\"type\":\"sensor_state\",\"at_ms\":120500}"}],)json"
         R"json("next_deadline_ms":150500,"browse":null})json");
 
     CHECK_EQ(r.effects.size(), std::size_t{4});
     if (r.effects.size() == 4) {
-        const telaviva::MqttEffect& open = r.effects[0];
-        CHECK(open.type == telaviva::MqttEffectType::Open);
+        const telaviva::HaEffect& open = r.effects[0];
+        CHECK(open.type == telaviva::HaEffectType::Open);
         CHECK_EQ(open.connection, uint64_t{7});
-        CHECK_EQ(open.host, std::string("192.168.1.10"));
-        CHECK_EQ(open.port, uint16_t{1883});
-        CHECK(!open.tls);
+        CHECK_EQ(open.url, std::string("ws://homeassistant.local:8123/api/websocket"));
 
-        const telaviva::MqttEffect& send = r.effects[1];
-        CHECK(send.type == telaviva::MqttEffectType::Send);
+        const telaviva::HaEffect& send = r.effects[1];
+        CHECK(send.type == telaviva::HaEffectType::Send);
         CHECK_EQ(send.connection, uint64_t{7});
-        CHECK_EQ(send.hex, std::string("c000"));
+        CHECK_EQ(send.text, std::string(R"({"type":"auth","access_token":"t"})"));
 
-        const telaviva::MqttEffect& close = r.effects[2];
-        CHECK(close.type == telaviva::MqttEffectType::Close);
+        const telaviva::HaEffect& close = r.effects[2];
+        CHECK(close.type == telaviva::HaEffectType::Close);
         CHECK_EQ(close.connection, uint64_t{7});
 
-        const telaviva::MqttEffect& command = r.effects[3];
-        CHECK(command.type == telaviva::MqttEffectType::SubmitCommand);
+        const telaviva::HaEffect& command = r.effects[3];
+        CHECK(command.type == telaviva::HaEffectType::SubmitCommand);
         CHECK_EQ(command.commandJson, std::string(R"({"type":"sensor_state","at_ms":120500})"));
     }
     CHECK_EQ(r.nextDeadlineMs.value_or(0), uint64_t{150500});
     CHECK(!r.browse.has_value());
 }
 
-TEST(sensor_settings_step_output_browse_list_fields)
+TEST(sensor_settings_step_output_browse_entities_fields)
 {
-    const telaviva::MqttStepResult r = telaviva::parseMqttStepResult(
-        R"json({"effects":[],"next_deadline_ms":null,"browse":{"state":"connected","error":null,"truncated":false,"topics":[)json"
-        R"json({"topic":"zigbee2mqtt/office","retained":true,"fields":[)json"
-        R"json({"field":"/illuminance","text":"142","kinds":["numeric"]},)json"
-        R"json({"field":"/occupancy","text":"true","kinds":["boolean"],"pair":["true","false"]},)json"
-        R"json({"field":"","text":"1","kinds":["numeric","boolean"],"pair":["1","0"]},)json"
-        R"json({"field":"/state","text":"online","kinds":[]}],)json"
-        R"json("availability_topic":"zigbee2mqtt/office/availability"}]}})json");
+    const telaviva::HaStepResult r = telaviva::parseHaStepResult(
+        R"json({"effects":[],"next_deadline_ms":null,"browse":{"state":"connected","error":null,"truncated":false,"entities":[)json"
+        R"json({"entity_id":"sensor.office_illuminance","name":"Office illuminance","kind":"numeric","device_class":"illuminance","unit":"lx","text":"142","relevant":true},)json"
+        R"json({"entity_id":"binary_sensor.desk_occupancy","name":"Desk occupancy","kind":"boolean","text":"off","relevant":false},)json"
+        R"json({"entity_id":"person.owner","name":"Owner","kind":"boolean","device_class":null,"unit":null,"text":"home","relevant":false}]}})json");
 
     CHECK(!r.nextDeadlineMs.has_value());
     CHECK(r.browse.has_value());
     if (!r.browse) {
         return;
     }
-    const telaviva::MqttBrowseSnapshot& browse = *r.browse;
-    CHECK(browse.state == telaviva::MqttConnection::Connected);
+    const telaviva::HaBrowseSnapshot& browse = *r.browse;
+    CHECK(browse.state == telaviva::HaConnection::Connected);
     CHECK(!browse.error.has_value());
     CHECK(!browse.truncated);
-    CHECK_EQ(browse.topics.size(), std::size_t{1});
-    if (browse.topics.size() != 1) {
+    CHECK_EQ(browse.entities.size(), std::size_t{3});
+    if (browse.entities.size() != 3) {
         return;
     }
-    const telaviva::MqttBrowseTopic& topic = browse.topics[0];
-    CHECK_EQ(topic.topic, std::string("zigbee2mqtt/office"));
-    CHECK(topic.retained);
-    CHECK_EQ(topic.availabilityTopic, std::string("zigbee2mqtt/office/availability"));
-    CHECK_EQ(topic.fields.size(), std::size_t{4});
-    if (topic.fields.size() != 4) {
-        return;
-    }
-    CHECK_EQ(topic.fields[0].field, std::string("/illuminance"));
-    CHECK_EQ(topic.fields[0].text, std::string("142"));
-    CHECK_EQ(topic.fields[0].kinds.size(), std::size_t{1});
-    CHECK(!topic.fields[0].pair.has_value());
+    const telaviva::HaBrowseEntity& illuminance = browse.entities[0];
+    CHECK_EQ(illuminance.entityId, std::string("sensor.office_illuminance"));
+    CHECK_EQ(illuminance.name, std::string("Office illuminance"));
+    CHECK(illuminance.kind == telaviva::SensorKind::Numeric);
+    CHECK(illuminance.deviceClass.has_value() && *illuminance.deviceClass == "illuminance");
+    CHECK(illuminance.unit.has_value() && *illuminance.unit == "lx");
+    CHECK_EQ(illuminance.text, std::string("142"));
+    CHECK(illuminance.relevant);
 
-    CHECK_EQ(topic.fields[1].kinds.size(), std::size_t{1});
-    CHECK(topic.fields[1].kinds.size() == 1 && topic.fields[1].kinds[0] == telaviva::SensorKind::Boolean);
-    CHECK(topic.fields[1].pair.has_value());
-    if (topic.fields[1].pair) {
-        CHECK_EQ(topic.fields[1].pair->first, std::string("true"));
-        CHECK_EQ(topic.fields[1].pair->second, std::string("false"));
-    }
+    const telaviva::HaBrowseEntity& occupancy = browse.entities[1];
+    CHECK(occupancy.kind == telaviva::SensorKind::Boolean);
+    CHECK(!occupancy.unit.has_value());
+    CHECK(!occupancy.relevant);
 
-    CHECK_EQ(topic.fields[2].kinds.size(), std::size_t{2});
-    CHECK(topic.fields[2].kinds.size() == 2 && topic.fields[2].kinds[0] == telaviva::SensorKind::Numeric &&
-          topic.fields[2].kinds[1] == telaviva::SensorKind::Boolean);
-    CHECK(topic.fields[2].pair.has_value());
-
-    CHECK(topic.fields[3].kinds.empty());
+    // A null device class and unit read as absent.
+    const telaviva::HaBrowseEntity& owner = browse.entities[2];
+    CHECK(!owner.deviceClass.has_value());
+    CHECK(!owner.unit.has_value());
+    CHECK_EQ(owner.text, std::string("home"));
 }
 
-TEST(sensor_settings_browse_topic_decodes_received_at_ms_when_present)
+TEST(sensor_settings_step_output_reads_the_normalized_address)
 {
-    const telaviva::MqttStepResult r = telaviva::parseMqttStepResult(
-        R"json({"effects":[],"next_deadline_ms":null,"browse":{"state":"connected","error":null,"truncated":false,"topics":[)json"
-        R"json({"topic":"t/x","retained":false,"fields":[],"availability_topic":"","received_at_ms":250},)json"
-        R"json({"topic":"t/y","retained":false,"fields":[],"availability_topic":""}]}})json");
-    CHECK(r.browse.has_value());
-    if (!r.browse || r.browse->topics.size() != 2) {
-        CHECK(false);
-        return;
-    }
-    CHECK(r.browse->topics[0].receivedAtMs.has_value());
-    CHECK_EQ(r.browse->topics[0].receivedAtMs.value_or(0), uint64_t{250});
-    CHECK(!r.browse->topics[1].receivedAtMs.has_value());
+    const telaviva::HaStepResult normalized = telaviva::parseHaStepResult(
+        R"json({"effects":[],"next_deadline_ms":null,"browse":null,"url":"http://homeassistant.local:8123"})json");
+    CHECK(normalized.url.has_value());
+    CHECK_EQ(normalized.url.value_or(""), std::string("http://homeassistant.local:8123"));
+
+    // The core refused the text: the address is empty.
+    const telaviva::HaStepResult refused = telaviva::parseHaStepResult(R"json({"effects":[],"url":null})json");
+    CHECK(!refused.url.has_value());
 }
 
+TEST(sensor_settings_step_output_browse_state_failed_reads_as_disconnected)
+{
+    const telaviva::HaStepResult r = telaviva::parseHaStepResult(
+        R"json({"effects":[],"next_deadline_ms":null,"browse":{"state":"failed","error":"auth","truncated":false,"entities":[]}})json");
+    CHECK(r.browse.has_value());
+    if (r.browse) {
+        CHECK(r.browse->state == telaviva::HaConnection::Disconnected);
+        CHECK_EQ(r.browse->error.value_or(""), std::string("auth"));
+    }
+}
+
+// One sensor with a curve of three points for monitor m1.
 namespace {
 
-// One numeric sensor with a curve of three points for monitor m1.
 telaviva::SensorSettings replaceFixture()
 {
     telaviva::SensorSettings sensors;
@@ -425,7 +402,7 @@ telaviva::SensorSettings replaceFixture()
     item.id = "s-lux";
     item.name = "Lux";
     item.kind = telaviva::SensorKind::Numeric;
-    item.topic = "t/lux";
+    item.entityId = "sensor.lux";
     sensors.items.push_back(item);
     sensors.monitors["m1"].sensorId = std::string("s-lux");
     sensors.monitors["m1"].curves["s-lux"] = {telaviva::SensorCurvePoint{5.0, 10.0}, telaviva::SensorCurvePoint{100.0, 50.0},
@@ -503,22 +480,22 @@ TEST(sensor_settings_replace_point_refuses_bad_input)
 
 TEST(sensor_settings_step_output_browse_error_and_truncated)
 {
-    const telaviva::MqttStepResult r = telaviva::parseMqttStepResult(
-        R"json({"effects":[{"type":"close","connection":2}],"next_deadline_ms":99,"browse":{"state":"disconnected","error":"unreachable","truncated":true,"topics":[]}})json");
+    const telaviva::HaStepResult r = telaviva::parseHaStepResult(
+        R"json({"effects":[{"type":"close","connection":2}],"next_deadline_ms":99,"browse":{"state":"disconnected","error":"unreachable","truncated":true,"entities":[]}})json");
     CHECK_EQ(r.effects.size(), std::size_t{1});
     CHECK_EQ(r.nextDeadlineMs.value_or(0), uint64_t{99});
     CHECK(r.browse.has_value());
     if (r.browse) {
-        CHECK(r.browse->state == telaviva::MqttConnection::Disconnected);
+        CHECK(r.browse->state == telaviva::HaConnection::Disconnected);
         CHECK_EQ(r.browse->error.value_or(""), std::string("unreachable"));
         CHECK(r.browse->truncated);
-        CHECK(r.browse->topics.empty());
+        CHECK(r.browse->entities.empty());
     }
 }
 
 TEST(sensor_settings_step_output_missing_keys_read_as_defaults)
 {
-    const telaviva::MqttStepResult r = telaviva::parseMqttStepResult("{}");
+    const telaviva::HaStepResult r = telaviva::parseHaStepResult("{}");
     CHECK(r.effects.empty());
     CHECK(!r.nextDeadlineMs.has_value());
     CHECK(!r.browse.has_value());
@@ -528,7 +505,7 @@ TEST(sensor_settings_step_output_rejects_unknown_or_untyped_effects)
 {
     bool unknownThrew = false;
     try {
-        telaviva::parseMqttStepResult(R"json({"effects":[{"type":"publish","topic":"x"}],"next_deadline_ms":null,"browse":null})json");
+        telaviva::parseHaStepResult(R"json({"effects":[{"type":"publish","topic":"x"}],"next_deadline_ms":null,"browse":null})json");
     } catch (const std::invalid_argument&) {
         unknownThrew = true;
     }
@@ -536,7 +513,7 @@ TEST(sensor_settings_step_output_rejects_unknown_or_untyped_effects)
 
     bool untypedThrew = false;
     try {
-        telaviva::parseMqttStepResult(R"json({"effects":[{"connection":1}]})json");
+        telaviva::parseHaStepResult(R"json({"effects":[{"connection":1}]})json");
     } catch (const std::invalid_argument&) {
         untypedThrew = true;
     }
@@ -544,7 +521,7 @@ TEST(sensor_settings_step_output_rejects_unknown_or_untyped_effects)
 
     bool malformedThrew = false;
     try {
-        telaviva::parseMqttStepResult(R"({"effects":)");
+        telaviva::parseHaStepResult(R"({"effects":)");
     } catch (const std::invalid_argument&) {
         malformedThrew = true;
     }
@@ -577,6 +554,7 @@ TEST(sensor_settings_add_sensor_uses_prefixed_lowercase_id)
     if (settings.items.size() == 1) {
         CHECK_EQ(settings.items[0].id, std::string("s-abcdef01"));
         CHECK_EQ(settings.items[0].name, std::string("Office light"));
+        CHECK_EQ(settings.items[0].entityId, std::string("sensor.office_illuminance"));
     }
 }
 
@@ -812,116 +790,74 @@ TEST(sensor_settings_usage_counts_a_monitor_with_points_for_the_sensor)
     CHECK(telaviva::sensorUsage(settings, "s-a").monitorIds.empty());
 }
 
-// Password keys
+// Access token erasure: the stored token of a previous address goes when the address changes or is cleared
 
-TEST(sensor_settings_password_keys_follow_the_address_and_port)
+TEST(sensor_settings_token_erasure_follows_the_address)
 {
     telaviva::SensorServerSettings before;
     before.enabled = true;
-    before.host = "192.168.1.10";
-    before.port = 1883;
-    before.username = "telaviva";
+    before.url = "http://homeassistant.local:8123";
 
-    // Unchanged: a user name, the TLS switch and the enabled switch erase nothing.
+    // Unchanged address: the enabled switch erases nothing.
     telaviva::SensorServerSettings sameAddress = before;
-    sameAddress.username = "someone-else";
-    sameAddress.tls = true;
     sameAddress.enabled = false;
-    CHECK(telaviva::passwordKeysToErase(before, before).empty());
-    CHECK(telaviva::passwordKeysToErase(before, sameAddress).empty());
+    CHECK(!telaviva::tokenToErase(before, before).has_value());
+    CHECK(!telaviva::tokenToErase(before, sameAddress).has_value());
 
-    // Address change: the password filed under the old address goes.
+    // Address change: the token filed under the old address goes.
     telaviva::SensorServerSettings moved = before;
-    moved.host = "192.168.1.11";
-    const std::vector<telaviva::SensorPasswordKey> addressKeys = telaviva::passwordKeysToErase(before, moved);
-    CHECK_EQ(addressKeys.size(), std::size_t{1});
-    if (addressKeys.size() == 1) {
-        CHECK_EQ(addressKeys[0].host, std::string("192.168.1.10"));
-        CHECK_EQ(addressKeys[0].port, uint16_t{1883});
-    }
-
-    // Port change: the password filed under the old port goes.
-    telaviva::SensorServerSettings repicked = before;
-    repicked.port = 8883;
-    const std::vector<telaviva::SensorPasswordKey> portKeys = telaviva::passwordKeysToErase(before, repicked);
-    CHECK_EQ(portKeys.size(), std::size_t{1});
-    if (portKeys.size() == 1) {
-        CHECK_EQ(portKeys[0].host, std::string("192.168.1.10"));
-        CHECK_EQ(portKeys[0].port, uint16_t{1883});
-    }
+    moved.url = "https://homeassistant.example";
+    CHECK_EQ(telaviva::tokenToErase(before, moved).value_or(""), std::string("http://homeassistant.local:8123"));
 
     // Server removed: the address is cleared, which counts as a change of address.
     telaviva::SensorServerSettings removed = before;
     removed.enabled = false;
-    removed.host.clear();
-    removed.username.clear();
-    const std::vector<telaviva::SensorPasswordKey> removedKeys = telaviva::passwordKeysToErase(before, removed);
-    CHECK_EQ(removedKeys.size(), std::size_t{1});
-    if (removedKeys.size() == 1) {
-        CHECK_EQ(removedKeys[0].host, std::string("192.168.1.10"));
-        CHECK_EQ(removedKeys[0].port, uint16_t{1883});
-    }
+    removed.url.clear();
+    CHECK_EQ(telaviva::tokenToErase(before, removed).value_or(""), std::string("http://homeassistant.local:8123"));
 
     // Nothing is filed under an empty address, so setting a first address erases nothing.
     const telaviva::SensorServerSettings empty{};
-    CHECK(telaviva::passwordKeysToErase(empty, before).empty());
+    CHECK(!telaviva::tokenToErase(empty, before).has_value());
 }
 
-// Server fields
+// Entity IDs and sensor kinds
 
-TEST(sensor_settings_host_rules)
+TEST(sensor_settings_entity_id_rules)
 {
-    CHECK(telaviva::isValidMqttHost(""));
-    CHECK(telaviva::isValidMqttHost("192.168.1.10"));
-    CHECK(telaviva::isValidMqttHost(std::string(253, 'a')));
-    CHECK(!telaviva::isValidMqttHost(std::string(254, 'a')));
-    CHECK(!telaviva::isValidMqttHost("mqtt://broker"));
-    CHECK(!telaviva::isValidMqttHost("user@broker"));
-    CHECK(!telaviva::isValidMqttHost("broker name"));
-    CHECK(!telaviva::isValidMqttHost("broker\tname"));
-    CHECK(!telaviva::isValidMqttHost("broker\n"));
+    CHECK(telaviva::isValidEntityId("sensor.office_illuminance"));
+    CHECK(telaviva::isValidEntityId("binary_sensor.desk_2"));
+    CHECK(!telaviva::isValidEntityId(""));
+    CHECK(!telaviva::isValidEntityId("sensor"));
+    CHECK(!telaviva::isValidEntityId("sensor."));
+    CHECK(!telaviva::isValidEntityId(".office"));
+    CHECK(!telaviva::isValidEntityId("sensor.a.b"));
+    CHECK(!telaviva::isValidEntityId("Sensor.office"));
+    CHECK(!telaviva::isValidEntityId("sensor.office-light"));
+    CHECK(!telaviva::isValidEntityId("sensor.office light"));
+    // 255 bytes is the most an entity ID may hold.
+    CHECK(telaviva::isValidEntityId("sensor." + std::string(248, 'a')));
+    CHECK(!telaviva::isValidEntityId("sensor." + std::string(249, 'a')));
 }
 
-TEST(sensor_settings_port_rules)
+TEST(sensor_settings_sensor_kind_follows_the_domain)
 {
-    CHECK(!telaviva::isValidMqttPort(0));
-    CHECK(telaviva::isValidMqttPort(1));
-    CHECK(telaviva::isValidMqttPort(1883));
-    CHECK(telaviva::isValidMqttPort(65535));
-    CHECK(!telaviva::isValidMqttPort(65536));
-    CHECK(!telaviva::isValidMqttPort(-1));
+    CHECK(telaviva::sensorKindForEntity("sensor.office_illuminance") == telaviva::SensorKind::Numeric);
+    CHECK(telaviva::sensorKindForEntity("number.volume") == telaviva::SensorKind::Numeric);
+    CHECK(telaviva::sensorKindForEntity("input_number.target") == telaviva::SensorKind::Numeric);
+    CHECK(telaviva::sensorKindForEntity("binary_sensor.desk_occupancy") == telaviva::SensorKind::Boolean);
+    CHECK(telaviva::sensorKindForEntity("input_boolean.away") == telaviva::SensorKind::Boolean);
+    CHECK(telaviva::sensorKindForEntity("person.owner") == telaviva::SensorKind::Boolean);
+    CHECK(telaviva::sensorKindForEntity("device_tracker.phone") == telaviva::SensorKind::Boolean);
+    // Other domains and invalid IDs have no sensor kind.
+    CHECK(!telaviva::sensorKindForEntity("light.kitchen").has_value());
+    CHECK(!telaviva::sensorKindForEntity("sensor").has_value());
+    CHECK(!telaviva::sensorKindForEntity("Sensor.office").has_value());
 }
 
-TEST(sensor_settings_username_rules)
+// Server address: the core's normalization is the contract; the sensor name rules are checked above.
+TEST(sensor_settings_server_url_defaults_to_empty)
 {
-    CHECK(telaviva::isValidMqttUsername(""));
-    CHECK(telaviva::isValidMqttUsername(std::string(128, 'u')));
-    CHECK(!telaviva::isValidMqttUsername(std::string(129, 'u')));
-    CHECK(!telaviva::isValidMqttUsername(std::string("a\0b", 3)));
-}
-
-TEST(sensor_settings_topic_field_and_boolean_pair_rules)
-{
-    CHECK(telaviva::isValidSensorTopic("zigbee2mqtt/office"));
-    CHECK(!telaviva::isValidSensorTopic(""));
-    CHECK(!telaviva::isValidSensorTopic("zigbee2mqtt/#"));
-    CHECK(!telaviva::isValidSensorTopic("zigbee2mqtt/+/state"));
-    CHECK(!telaviva::isValidSensorTopic(std::string("a\0b", 3)));
-    CHECK(telaviva::isValidSensorTopic(std::string(256, 'a')));
-    CHECK(!telaviva::isValidSensorTopic(std::string(257, 'a')));
-
-    CHECK(telaviva::isValidSensorField(""));
-    CHECK(telaviva::isValidSensorField("/illuminance"));
-    CHECK(!telaviva::isValidSensorField("illuminance"));
-    CHECK(!telaviva::isValidSensorField(std::string("/a\0b", 4)));
-    CHECK(!telaviva::isValidSensorField(std::string(257, '/')));
-
-    CHECK(telaviva::isValidBooleanPair("true", "false"));
-    CHECK(telaviva::isValidBooleanPair("ON", "off"));
-    // The two values must differ ignoring case.
-    CHECK(!telaviva::isValidBooleanPair("True", "true"));
-    CHECK(!telaviva::isValidBooleanPair("", "false"));
-    CHECK(!telaviva::isValidBooleanPair("true", ""));
-    CHECK(!telaviva::isValidBooleanPair(std::string(65, 'x'), "y"));
-    CHECK(telaviva::isValidBooleanPair(std::string(64, 'x'), "y"));
+    const telaviva::SensorServerSettings server;
+    CHECK(!server.enabled);
+    CHECK_EQ(server.url, std::string());
 }

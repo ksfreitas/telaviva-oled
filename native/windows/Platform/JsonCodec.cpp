@@ -622,15 +622,6 @@ std::optional<uint64_t> optionalUnsigned(const Object& object, std::string_view 
     return toUnsigned(*value);
 }
 
-uint16_t portOr(const Object& object, std::string_view key, uint16_t fallback)
-{
-    const std::optional<double> value = numberField(object, key);
-    if (!value || !std::isfinite(*value) || *value < 0.0 || *value > 65535.0) {
-        return fallback;
-    }
-    return static_cast<uint16_t>(*value);
-}
-
 uint32_t uintOr(const Object& object, std::string_view key, uint32_t fallback)
 {
     const std::optional<double> value = numberField(object, key);
@@ -640,19 +631,29 @@ uint32_t uintOr(const Object& object, std::string_view key, uint32_t fallback)
     return static_cast<uint32_t>(*value);
 }
 
-MqttConnection connectionOr(const Object& object, std::string_view key)
+HaConnection connectionOr(const Object& object, std::string_view key)
 {
     const std::string name = stringOr(object, key, "");
     if (name == "connecting") {
-        return MqttConnection::Connecting;
+        return HaConnection::Connecting;
     }
     if (name == "connected") {
-        return MqttConnection::Connected;
+        return HaConnection::Connected;
     }
     if (name == "disconnected") {
-        return MqttConnection::Disconnected;
+        return HaConnection::Disconnected;
     }
-    return MqttConnection::Disabled;
+    return HaConnection::Disabled;
+}
+
+// The browse state names the core uses: a session that ended without a list is "failed".
+HaConnection browseStateOr(const Object& object, std::string_view key)
+{
+    const std::string name = stringOr(object, key, "");
+    if (name == "failed") {
+        return HaConnection::Disconnected;
+    }
+    return connectionOr(object, key);
 }
 
 SensorStatus statusOr(const Object& object, std::string_view key)
@@ -682,31 +683,13 @@ PresenceSource presenceSourceOr(const Object& object, std::string_view key)
     return PresenceSource::Camera;
 }
 
-// Browse kinds are kept only when they name a known kind, so an unknown kind adds nothing.
-std::vector<SensorKind> kindsField(const Object& object, std::string_view key)
-{
-    std::vector<SensorKind> kinds;
-    for (const std::string& name : stringVectorField(object, key)) {
-        if (name == "numeric") {
-            kinds.push_back(SensorKind::Numeric);
-        } else if (name == "boolean") {
-            kinds.push_back(SensorKind::Boolean);
-        }
-    }
-    return kinds;
-}
-
 SensorItem parseSensorItem(const Object& object)
 {
     SensorItem item;
     item.id = stringOr(object, "id", "");
     item.name = stringOr(object, "name", "");
     item.kind = stringOr(object, "kind", "numeric") == "boolean" ? SensorKind::Boolean : SensorKind::Numeric;
-    item.topic = stringOr(object, "topic", "");
-    item.field = stringOr(object, "field", "");
-    item.availabilityTopic = stringOr(object, "availability_topic", "");
-    item.present = stringField(object, "present");
-    item.absent = stringField(object, "absent");
+    item.entityId = stringOr(object, "entity_id", "");
     return item;
 }
 
@@ -764,10 +747,7 @@ SensorSettings parseSensorSettings(const Object& object)
     SensorSettings sensors;
     if (const auto server = objectField(object, "server")) {
         sensors.server.enabled = boolOr(*server, "enabled", false);
-        sensors.server.host = stringOr(*server, "host", "");
-        sensors.server.port = portOr(*server, "port", 1883);
-        sensors.server.username = stringOr(*server, "username", "");
-        sensors.server.tls = boolOr(*server, "tls", false);
+        sensors.server.url = stringOr(*server, "url", "");
     }
     if (const auto items = arrayField(object, "items")) {
         for (uint32_t i = 0; i < items->Size(); ++i) {
@@ -821,78 +801,58 @@ PresenceSnapshot parsePresence(const Object& object)
     return presence;
 }
 
-MqttBrowseField parseBrowseField(const Object& object)
+HaBrowseEntity parseBrowseEntity(const Object& object)
 {
-    MqttBrowseField field;
-    field.field = stringOr(object, "field", "");
-    field.text = stringOr(object, "text", "");
-    field.kinds = kindsField(object, "kinds");
-    // A pair is offered only with both texts; any other length means none.
-    const std::vector<std::string> pair = stringVectorField(object, "pair");
-    if (pair.size() == 2) {
-        field.pair = std::make_pair(pair[0], pair[1]);
-    }
-    return field;
+    HaBrowseEntity entity;
+    entity.entityId = stringOr(object, "entity_id", "");
+    entity.name = stringOr(object, "name", "");
+    entity.kind = stringOr(object, "kind", "numeric") == "boolean" ? SensorKind::Boolean : SensorKind::Numeric;
+    entity.deviceClass = stringField(object, "device_class");
+    entity.unit = stringField(object, "unit");
+    entity.text = stringOr(object, "text", "");
+    entity.relevant = boolOr(object, "relevant", false);
+    return entity;
 }
 
-MqttBrowseTopic parseBrowseTopic(const Object& object)
+HaBrowseSnapshot parseHaBrowse(const Object& object)
 {
-    MqttBrowseTopic topic;
-    topic.topic = stringOr(object, "topic", "");
-    topic.retained = boolOr(object, "retained", false);
-    topic.availabilityTopic = stringOr(object, "availability_topic", "");
-    topic.receivedAtMs = optionalUnsigned(object, "received_at_ms");
-    if (const auto fields = arrayField(object, "fields")) {
-        for (uint32_t i = 0; i < fields->Size(); ++i) {
-            if (const auto field = asObject(fields->GetAt(i))) {
-                topic.fields.push_back(parseBrowseField(*field));
-            }
-        }
-    }
-    return topic;
-}
-
-MqttBrowseSnapshot parseMqttBrowse(const Object& object)
-{
-    MqttBrowseSnapshot browse;
-    browse.state = connectionOr(object, "state");
+    HaBrowseSnapshot browse;
+    browse.state = browseStateOr(object, "state");
     browse.error = stringField(object, "error");
     browse.truncated = boolOr(object, "truncated", false);
-    if (const auto topics = arrayField(object, "topics")) {
-        for (uint32_t i = 0; i < topics->Size(); ++i) {
-            if (const auto topic = asObject(topics->GetAt(i))) {
-                browse.topics.push_back(parseBrowseTopic(*topic));
+    if (const auto entities = arrayField(object, "entities")) {
+        for (uint32_t i = 0; i < entities->Size(); ++i) {
+            if (const auto entity = asObject(entities->GetAt(i))) {
+                browse.entities.push_back(parseBrowseEntity(*entity));
             }
         }
     }
     return browse;
 }
 
-MqttEffect parseMqttEffect(const Object& object)
+HaEffect parseHaEffect(const Object& object)
 {
     const std::optional<std::string> type = stringField(object, "type");
     if (!type) {
-        throw std::invalid_argument("mqtt result has an effect without a type");
+        throw std::invalid_argument("home assistant result has an effect without a type");
     }
-    MqttEffect effect;
+    HaEffect effect;
     if (*type == "open") {
-        effect.type = MqttEffectType::Open;
+        effect.type = HaEffectType::Open;
         effect.connection = unsignedOr(object, "connection");
-        effect.host = stringOr(object, "host", "");
-        effect.port = portOr(object, "port", 0);
-        effect.tls = boolOr(object, "tls", false);
+        effect.url = stringOr(object, "url", "");
     } else if (*type == "send") {
-        effect.type = MqttEffectType::Send;
+        effect.type = HaEffectType::Send;
         effect.connection = unsignedOr(object, "connection");
-        effect.hex = stringOr(object, "hex", "");
+        effect.text = stringOr(object, "text", "");
     } else if (*type == "close") {
-        effect.type = MqttEffectType::Close;
+        effect.type = HaEffectType::Close;
         effect.connection = unsignedOr(object, "connection");
     } else if (*type == "submit_command") {
-        effect.type = MqttEffectType::SubmitCommand;
+        effect.type = HaEffectType::SubmitCommand;
         effect.commandJson = stringOr(object, "command_json", "");
     } else {
-        throw std::invalid_argument("mqtt result has an unknown effect type");
+        throw std::invalid_argument("home assistant result has an unknown effect type");
     }
     return effect;
 }
@@ -1411,24 +1371,25 @@ ControlsResult parseControlsResult(const std::string& text)
     return result;
 }
 
-MqttStepResult parseMqttStepResult(const std::string& text)
+HaStepResult parseHaStepResult(const std::string& text)
 {
     const Object root = parseRoot(text);
 
-    MqttStepResult result;
+    HaStepResult result;
     if (const auto effects = arrayField(root, "effects")) {
         for (uint32_t i = 0; i < effects->Size(); ++i) {
             const std::optional<Object> object = asObject(effects->GetAt(i));
             if (!object) {
-                throw std::invalid_argument("mqtt result has an effect that is not an object");
+                throw std::invalid_argument("home assistant result has an effect that is not an object");
             }
-            result.effects.push_back(parseMqttEffect(*object));
+            result.effects.push_back(parseHaEffect(*object));
         }
     }
     result.nextDeadlineMs = optionalUnsigned(root, "next_deadline_ms");
     if (const auto browse = objectField(root, "browse")) {
-        result.browse = parseMqttBrowse(*browse);
+        result.browse = parseHaBrowse(*browse);
     }
+    result.url = stringField(root, "url");
     return result;
 }
 

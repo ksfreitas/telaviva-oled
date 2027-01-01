@@ -1114,13 +1114,12 @@ private struct CoreBridgeTests {
     /// The sensors object decodes from a settings snapshot, and a settings save never carries it.
     private static func sensorSettingsDecodeAndStayOutOfSaves() {
         let withSensors = decodeSettings(["sensors": [
-            "server": ["enabled": true, "host": "mqtt.local", "port": 1883, "username": "u", "tls": false],
-            "items": [["id": "s-1", "name": "Light", "kind": "numeric", "topic": "t/light", "field": "/lux",
-                       "availability_topic": ""]],
+            "server": ["enabled": true, "url": "http://ha.local:8123"],
+            "items": [["id": "s-1", "name": "Light", "kind": "numeric", "entity_id": "sensor.office_lux"]],
             "brightness_enabled": true, "monitors": [String: Any](), "presence_source": "camera",
             "presence_sensor_id": NSNull(), "absence_wait_s": 5
         ]])
-        expect(withSensors.sensors?.server.host == "mqtt.local" && withSensors.sensors?.items.first?.id == "s-1",
+        expect(withSensors.sensors?.server.url == "http://ha.local:8123" && withSensors.sensors?.items.first?.id == "s-1",
                "the sensors object decodes from a settings snapshot")
         expect(decodeSettings([:]).sensors == nil, "settings without sensors decode with them absent")
         expect(withSensors.json["sensors"] == nil, "a settings save never carries the sensors object")

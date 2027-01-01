@@ -1,39 +1,39 @@
 import Foundation
 
 /// Schedules `fire` once after `delay` seconds and returns a closure that cancels it. `fire` never runs inside the call.
-typealias MqttScheduler = (TimeInterval, @escaping () -> Void) -> () -> Void
+typealias HaScheduler = (TimeInterval, @escaping () -> Void) -> () -> Void
 
-/// Shell side of the MQTT core. It owns the handle and the transport, runs the effects of every reply in order,
+/// Shell side of the Home Assistant core. It owns the handle and the transport, runs the effects of every reply in order,
 /// keeps one timer armed for the core's next deadline, and runs the `sensor_tick` timer.
 ///
 /// All state lives on one serial queue. The public methods return at once and their work runs on that queue; the
 /// timers and transport callbacks hop onto it too. Times are milliseconds from `clock`, which must be monotonic.
-final class MqttDriver {
+final class HaDriver {
     /// Milliseconds of monotonic uptime. It stops while the computer sleeps, so a night's sleep is not an outage.
     static let uptimeClock: () -> Double = { ProcessInfo.processInfo.systemUptime * 1000 }
 
-    private static let timerQueue = DispatchQueue(label: "com.telaviva.mqtt-timer")
+    private static let timerQueue = DispatchQueue(label: "com.telaviva.ha-timer")
 
     /// Schedules on a private queue with a work item, so the fire never runs inside the call.
-    static let dispatchScheduler: MqttScheduler = { delay, fire in
+    static let dispatchScheduler: HaScheduler = { delay, fire in
         let item = DispatchWorkItem(block: fire)
-        MqttDriver.timerQueue.asyncAfter(deadline: .now() + delay, execute: item)
+        HaDriver.timerQueue.asyncAfter(deadline: .now() + delay, execute: item)
         return { item.cancel() }
     }
 
     /// The configuration last sent with `configure`. A new `configure` is sent only when it differs.
     private struct Configuration: Equatable {
         var server: SensorServer
-        var password: String
+        var token: String
         var items: [SensorItem]
     }
 
-    private let bridge: MqttStepping
-    private let transport: MqttTransport
+    private let bridge: HaStepping
+    private let transport: HaTransport
     private let submit: (String) -> Void
     private let clock: () -> Double
-    private let scheduler: MqttScheduler
-    private let queue = DispatchQueue(label: "com.telaviva.mqtt-driver")
+    private let scheduler: HaScheduler
+    private let queue = DispatchQueue(label: "com.telaviva.ha-driver")
 
     // Everything below is read and written on `queue` only.
     private var stopped = false
@@ -50,9 +50,9 @@ final class MqttDriver {
     private var sensorTickDue: Double?
     private var sensorTickEpoch: UInt64 = 0
 
-    init(bridge: MqttStepping, transport: MqttTransport, submit: @escaping (String) -> Void,
-         clock: @escaping () -> Double = MqttDriver.uptimeClock,
-         scheduler: @escaping MqttScheduler = MqttDriver.dispatchScheduler) {
+    init(bridge: HaStepping, transport: HaTransport, submit: @escaping (String) -> Void,
+         clock: @escaping () -> Double = HaDriver.uptimeClock,
+         scheduler: @escaping HaScheduler = HaDriver.dispatchScheduler) {
         self.bridge = bridge
         self.transport = transport
         self.submit = submit
@@ -69,9 +69,9 @@ final class MqttDriver {
         }
     }
 
-    /// The production driver: the Rust handle and the Network.framework transport.
+    /// The production driver: the Rust handle and the WebSocket transport.
     convenience init(submit: @escaping (String) -> Void) {
-        self.init(bridge: MqttBridge(), transport: NetworkMqttTransport(), submit: submit)
+        self.init(bridge: HaBridge(), transport: NetworkHaTransport(), submit: submit)
     }
 
     // MARK: Public API
@@ -83,16 +83,16 @@ final class MqttDriver {
         return Int(value)
     }
 
-    /// Sends `configure` when the server, the password or the items differ from the last configuration sent.
-    func configure(server: SensorServer, password: String, items: [SensorItem]) {
-        let configuration = Configuration(server: server, password: password, items: items)
+    /// Sends `configure` when the server, the token or the items differ from the last configuration sent.
+    func configure(server: SensorServer, token: String, items: [SensorItem]) {
+        let configuration = Configuration(server: server, token: token, items: items)
         queue.async { [weak self] in self?.configureNow(configuration) }
     }
 
-    /// Opens the browse session, which lists topics and tests the connection.
-    func browseStart(server: SensorServer, password: String) {
+    /// Opens the browse session, which lists the entities and tests the connection.
+    func browseStart(server: SensorServer, token: String) {
         queue.async { [weak self] in
-            self?.dispatch("browse_start", ["server": server.json, "password": password])
+            self?.dispatch("browse_start", ["url": server.url, "token": token])
         }
     }
 
@@ -101,7 +101,7 @@ final class MqttDriver {
         queue.async { [weak self] in self?.dispatch("browse_stop") }
     }
 
-    /// Asks the core for the topic list. `completion` runs on the main queue with the list, or with nil when the
+    /// Asks the core for the entity list. `completion` runs on the main queue with the list, or with nil when the
     /// browse session is not open or the bridge failed.
     func browseList(completion: @escaping (SensorBrowseResult?) -> Void) {
         queue.async { [weak self] in
@@ -142,12 +142,12 @@ final class MqttDriver {
     private func configureNow(_ configuration: Configuration) {
         guard !stopped, configuration != lastConfiguration else { return }
         lastConfiguration = configuration
-        dispatch("configure", MqttDriver.configureFields(configuration))
+        dispatch("configure", HaDriver.configureFields(configuration))
     }
 
-    /// The fields of a `configure` event. The password travels to the core only; nothing here logs it.
+    /// The fields of a `configure` event. The token travels to the core only; nothing here logs it.
     private static func configureFields(_ configuration: Configuration) -> [String: Any] {
-        ["server": configuration.server.json, "password": configuration.password,
+        ["server": configuration.server.json, "token": configuration.token,
          "items": configuration.items.map { $0.json }]
     }
 
@@ -182,7 +182,7 @@ final class MqttDriver {
         guard !stopped, epoch == sensorTickEpoch else { return }
         cancelSensorTick = nil
         sensorTickDue = nil
-        guard let text = MqttDriver.jsonText(["type": "sensor_tick", "at_ms": nowMs()]) else { return }
+        guard let text = HaDriver.jsonText(["type": "sensor_tick", "at_ms": nowMs()]) else { return }
         submit(text)
     }
 
@@ -190,9 +190,9 @@ final class MqttDriver {
         guard !stopped else { return }
         dispatch("browse_stop")
         // The main session is disabled through the core, so the core closes its own sockets.
-        var disabled = lastConfiguration ?? Configuration(server: .defaults, password: "", items: [])
+        var disabled = lastConfiguration ?? Configuration(server: .defaults, token: "", items: [])
         disabled.server.enabled = false
-        dispatch("configure", MqttDriver.configureFields(disabled))
+        dispatch("configure", HaDriver.configureFields(disabled))
         stopped = true
         cancelTimer?()
         cancelTimer = nil
@@ -209,7 +209,7 @@ final class MqttDriver {
     /// Steps the handle with one event, then runs the reply. Returns the reply, or nil when the driver has stopped or
     /// the bridge failed.
     @discardableResult
-    private func dispatch(_ type: String, _ fields: [String: Any] = [:]) -> MqttResult? {
+    private func dispatch(_ type: String, _ fields: [String: Any] = [:]) -> HaResult? {
         guard !stopped else { return nil }
         var event = fields
         event["type"] = type
@@ -220,19 +220,19 @@ final class MqttDriver {
     }
 
     /// Runs the effects of one reply in order, then re-arms the deadline timer.
-    private func execute(_ result: MqttResult) {
+    private func execute(_ result: HaResult) {
         for effect in result.effects {
             guard !stopped else { return }
             switch effect {
-            case .open(let connection, let host, let port, let tls):
+            case .open(let connection, let url):
                 // A reused id closes the old socket first, so the transport never holds two for one connection.
                 if !openConnections.insert(connection).inserted {
                     transport.close(connection: connection)
                 }
-                transport.open(connection: connection, host: host, port: port, tls: tls)
-            case .send(let connection, let data):
+                transport.open(connection: connection, url: url)
+            case .send(let connection, let text):
                 if openConnections.contains(connection) {
-                    transport.send(connection: connection, data: data)
+                    transport.send(connection: connection, text: text)
                 }
             case .close(let connection):
                 if openConnections.remove(connection) != nil {
@@ -283,13 +283,30 @@ final class MqttDriver {
 
     private func transportReceived(_ connection: UInt64, _ data: Data) {
         guard !stopped, openConnections.contains(connection) else { return }
+        // A message the core cannot take is refused here, so the core never sees it. A message above 16 MiB closes the
+        // connection as closed. An empty message is not JSON, so it closes as a protocol error.
+        if data.count > HaBridge.maximumMessageBytes {
+            endRefused(connection, code: "closed")
+            return
+        }
+        if data.isEmpty {
+            endRefused(connection, code: "protocol")
+            return
+        }
         guard let result = bridge.receive(connection: connection, nowMs: nowMs(), data: data) else { return }
         execute(result)
     }
 
+    /// Closes a connection whose message the driver refuses, and tells the core that it closed with `code`.
+    private func endRefused(_ connection: UInt64, code: String) {
+        openConnections.remove(connection)
+        transport.close(connection: connection)
+        dispatch("closed", ["connection": connection, "error": code])
+    }
+
     private func transportClosed(_ connection: UInt64, _ code: String?) {
         guard openConnections.remove(connection) != nil else { return }
-        dispatch("closed", ["connection": connection, "error": MqttDriver.nullable(code)])
+        dispatch("closed", ["connection": connection, "error": HaDriver.nullable(code)])
     }
 
     // MARK: Helpers

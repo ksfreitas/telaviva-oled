@@ -15,7 +15,7 @@ std::string_view connectionErrorKey(const std::string& code);
 
 // The resource key of the connection state: off when the server is disabled, otherwise connecting, connected
 // or not connected.
-std::string_view connectionStateKey(bool enabled, MqttConnection connection);
+std::string_view connectionStateKey(bool enabled, HaConnection connection);
 
 // A number without a fraction when it is whole, otherwise up to three decimals with trailing zeros removed.
 std::wstring formatSensorNumber(double value);
@@ -27,8 +27,5 @@ std::wstring sensorValueText(const SensorValueSnapshot& value, SensorKind kind);
 std::wstring receivedText(const SensorValueSnapshot& value, uint64_t nowMs);
 // The same wording for a message that arrived at receivedAtMs, on the sensorNowMs clock. Used where only the arrival time is known.
 std::wstring receivedAgoText(uint64_t receivedAtMs, uint64_t nowMs);
-
-// The default name of a sensor: the last segment of its field, or of its topic when it reads the whole message.
-std::string defaultSensorName(const std::string& topic, const std::string& field);
 
 }  // namespace telaviva::host

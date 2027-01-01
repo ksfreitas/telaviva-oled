@@ -328,7 +328,6 @@ const WINDOWS_ONLY: &[&str] = &[
     "settings.title",
     "keepAwake.monitoringTitle",
     "alwaysOnCameraWarningTitle",
-    "availability",
     "osd.caption",
     "inference.inUseTitle",
     // Version label: Windows shows the version as its own label; macOS folds it into
@@ -500,6 +499,166 @@ fn page_order_matches() {
     assert_eq!(
         macos, windows,
         "Settings page order differs: macOS SettingsTab (left) and Windows NavigationView (right)"
+    );
+}
+
+/// The Home Assistant sensor screen strings, from the "Screen strings" table of
+/// specs/archived/home-assistant-sensors/contracts.md: (key, en-US text, pt-BR text). Both
+/// platforms must carry each key with exactly these texts. Until the shells have them, this
+/// test fails.
+const SCREEN_STRINGS: &[(&str, &str, &str)] = &[
+    ("sensors.server.title", "Home Assistant", "Home Assistant"),
+    (
+        "sensors.server.toggle",
+        "Connect to Home Assistant",
+        "Conectar ao Home Assistant",
+    ),
+    ("sensors.address.label", "Address", "Endereço"),
+    (
+        "sensors.address.invalid",
+        "Enter an address such as http://homeassistant.local:8123.",
+        "Informe um endereço como http://homeassistant.local:8123.",
+    ),
+    (
+        "sensors.address.insecure",
+        "With http, the token crosses your network unencrypted.",
+        "Com http, o token trafega pela rede sem criptografia.",
+    ),
+    ("sensors.token.label", "Access token", "Token de acesso"),
+    (
+        "sensors.token.help",
+        "Create a long-lived access token in Home Assistant, in your profile under Security. A token can do everything its user can: use a non-administrator user made for this app.",
+        "Crie um token de acesso de longa duração no Home Assistant, no seu perfil, em Segurança. O token pode tudo o que o usuário dele pode: use um usuário sem administração criado para este app.",
+    ),
+    (
+        "sensors.token.saved",
+        "Saved. Type to replace it.",
+        "Salvo. Digite para substituir.",
+    ),
+    (
+        "sensors.token.saveFailed",
+        "The token could not be saved.",
+        "Não foi possível salvar o token.",
+    ),
+    (
+        "sensors.token.unreadable",
+        "The saved token could not be read. Enter it again.",
+        "Não foi possível ler o token salvo. Informe-o novamente.",
+    ),
+    (
+        "sensors.error.unreachable",
+        "The server did not answer. Check the address and port.",
+        "O servidor não respondeu. Confira o endereço e a porta.",
+    ),
+    (
+        "sensors.error.auth",
+        "Home Assistant refused the token.",
+        "O Home Assistant recusou o token.",
+    ),
+    (
+        "sensors.error.tlsFailed",
+        "The encrypted connection failed. Check that the address accepts https.",
+        "A conexão criptografada falhou. Confira se o endereço aceita https.",
+    ),
+    (
+        "sensors.error.subscribeDenied",
+        "This user is not allowed to read the chosen entities.",
+        "Este usuário não pode ler as entidades escolhidas.",
+    ),
+    (
+        "sensors.add.search",
+        "Search by name, value or ID",
+        "Buscar por nome, valor ou ID",
+    ),
+    ("sensors.add.entities", "Sensors found", "Sensores encontrados"),
+    ("sensors.add.showAll", "Show all", "Mostrar todos"),
+    (
+        "sensors.add.typeEntity",
+        "Type an entity ID",
+        "Digitar um ID de entidade",
+    ),
+    ("sensors.add.entityId.label", "Entity ID", "ID da entidade"),
+    (
+        "sensors.add.entityId.invalid",
+        "Enter an ID such as sensor.office_illuminance.",
+        "Informe um ID como sensor.office_illuminance.",
+    ),
+    ("sensors.add.listing", "Listing sensors…", "Listando sensores…"),
+    ("sensors.add.empty", "No sensor found.", "Nenhum sensor encontrado."),
+    (
+        "sensors.add.truncated",
+        "Only part of the list is shown. Type the entity ID to add one that is missing.",
+        "Só parte da lista é mostrada. Digite o ID da entidade para adicionar o que faltar.",
+    ),
+];
+
+/// Keys that the Home Assistant contract removes from both platforms: the MQTT password (now
+/// `sensors.token.*`), the MQTT error `rejected`, the add-dialog fields for topics, values and
+/// availability, and the TLS, user name and port settings.
+const REMOVED_SCREEN_STRINGS: &[&str] = &[
+    "sensors.password.label",
+    "sensors.password.saved",
+    "sensors.password.unreadable",
+    "sensors.password.saveFailed",
+    "sensors.error.rejected",
+    "sensors.add.topics",
+    "sensors.add.typeTopic",
+    "sensors.add.topic",
+    "sensors.add.field",
+    "sensors.add.type",
+    "sensors.add.present",
+    "sensors.add.absent",
+    "sensors.add.availability",
+    "sensors.add.refused",
+    "availability",
+    "sensors.tls.toggle",
+    "sensors.tls.notice",
+    "sensors.user",
+    "sensors.port",
+    "sensors.invalid.port",
+];
+
+#[test]
+fn screen_strings_follow_the_contract_table() {
+    let macos = parse_macos_texts(MACOS_LOCALIZATION);
+    let windows = windows_texts();
+    let mut problems = Vec::new();
+
+    for &(key, en_us, pt_br) in SCREEN_STRINGS {
+        for (lang, expected) in [("en-US", en_us), ("pt-BR", pt_br)] {
+            for (platform, found) in [
+                ("macOS", macos[lang].get(key)),
+                ("Windows", windows[lang].get(key)),
+            ] {
+                if found.map(String::as_str) != Some(expected) {
+                    problems.push(format!(
+                        "{platform} {lang} {key}: expected {expected:?}, found {}",
+                        shown(found)
+                    ));
+                }
+            }
+        }
+    }
+    for &key in REMOVED_SCREEN_STRINGS {
+        for lang in LANGUAGES {
+            if macos[lang].contains_key(key) {
+                problems.push(format!(
+                    "macOS {lang} {key}: removed by the contract; delete it"
+                ));
+            }
+            if windows[lang].contains_key(key) {
+                problems.push(format!(
+                    "Windows {lang} {key}: removed by the contract; delete it"
+                ));
+            }
+        }
+    }
+
+    let report = problems.join("\n");
+    assert!(
+        problems.is_empty(),
+        "screen strings differ from the Home Assistant contract table ({} lines):\n{report}",
+        problems.len()
     );
 }
 

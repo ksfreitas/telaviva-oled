@@ -12,7 +12,7 @@ extern "C" {
 typedef struct TvCore TvCore;
 typedef struct TvCameraLifecycle TvCameraLifecycle;
 typedef struct TvControls TvControls;
-typedef struct TvMqtt TvMqtt;
+typedef struct TvHa TvHa;
 typedef struct TvBuffer { uint8_t *data; size_t len; } TvBuffer;
 typedef void (*TvSnapshotReady)(uint64_t revision, void *userdata);
 
@@ -39,7 +39,7 @@ int32_t tv_diagnostics_drain(TvCore *core, TvBuffer *out_buffer);
 int32_t tv_shutdown(TvCore *core);
 void tv_destroy(TvCore *core);
 /* Frees and zeroes a buffer written by a call that documents one, such as tv_snapshot,
- * tv_camera_lifecycle_step, tv_controls_step, tv_mqtt_step or tv_mqtt_receive. */
+ * tv_camera_lifecycle_step, tv_controls_step, tv_ha_step or tv_ha_receive. */
 void tv_buffer_free(TvBuffer *buffer);
 
 /* Camera session timing, additive to ABI version 1. The camera lifecycle reads no clock: the
@@ -77,27 +77,27 @@ int32_t tv_controls_step(TvControls *controls, const uint8_t *json, size_t json_
 /* Destroys a controls handle; NULL is ignored. */
 void tv_controls_destroy(TvControls *controls);
 
-/* MQTT sensor sessions, additive to ABI version 1. The handle opens no socket and starts no
- * thread: the shell reports its socket events, passes "now" in milliseconds from its own
+/* Home Assistant sensor sessions, additive to ABI version 1. The handle opens no socket and starts
+ * no thread: the shell reports its socket events, passes "now" in milliseconds from its own
  * monotonic clock, and performs the returned effects in order. The event and result formats are
- * in specs/archived/mqtt-sensor-sources/contracts.md. The caller serializes calls on one handle. A
- * handle poisoned by an earlier panic returns TV_INTERNAL. Free every written buffer with
- * tv_buffer_free. */
-/* Creates an idle MQTT handle. Returns TV_ABI_MISMATCH when abi_version is not 1 and
- * TV_INVALID_ARGUMENT when out_mqtt is NULL. */
-int32_t tv_mqtt_create(uint32_t abi_version, TvMqtt **out_mqtt);
+ * in specs/archived/home-assistant-sensors/contracts.md. The caller serializes calls on one
+ * handle. A handle poisoned by an earlier panic returns TV_INTERNAL. Free every written buffer
+ * with tv_buffer_free. */
+/* Creates an idle Home Assistant handle. Returns TV_ABI_MISMATCH when abi_version is not 1 and
+ * TV_INVALID_ARGUMENT when out_ha is NULL. */
+int32_t tv_ha_create(uint32_t abi_version, TvHa **out_ha);
 /* Applies one UTF-8 JSON event (at most 64 KiB) and copies the JSON result into out. A longer
- * event, or a password longer than 512 bytes, returns TV_SIZE_LIMIT. Malformed JSON or an invalid
+ * event, or a token longer than 2048 bytes, returns TV_SIZE_LIMIT. Malformed JSON or an invalid
  * event returns TV_INVALID_ARGUMENT. Both failures leave the sessions unchanged and write no
  * buffer. */
-int32_t tv_mqtt_step(TvMqtt *mqtt, const uint8_t *event, size_t event_len, TvBuffer *out);
-/* Feeds the bytes received on one connection (at most 1 MiB per call) and copies the JSON result
- * into out. A longer chunk returns TV_SIZE_LIMIT and writes no buffer. Bytes that arrive on a
- * connection that is no longer current are ignored. */
-int32_t tv_mqtt_receive(TvMqtt *mqtt, uint64_t connection, uint64_t now_ms,
-                        const uint8_t *data, size_t data_len, TvBuffer *out);
-/* Destroys an MQTT handle; NULL is ignored. Sockets the shell still holds are not closed. */
-void tv_mqtt_destroy(TvMqtt *mqtt);
+int32_t tv_ha_step(TvHa *ha, const uint8_t *event, size_t event_len, TvBuffer *out);
+/* Feeds one complete WebSocket text message received on one connection (at most 16 MiB per call)
+ * and copies the JSON result into out. A longer message returns TV_SIZE_LIMIT and writes no
+ * buffer. Messages that arrive on a connection that is no longer current are ignored. */
+int32_t tv_ha_receive(TvHa *ha, uint64_t connection, uint64_t now_ms,
+                      const uint8_t *data, size_t data_len, TvBuffer *out);
+/* Destroys a Home Assistant handle; NULL is ignored. Sockets the shell still holds are not closed. */
+void tv_ha_destroy(TvHa *ha);
 
 /* Core version and update evaluation, additive to ABI version 1. Both are pure: no network and
  * no state. Free every written buffer with tv_buffer_free. */

@@ -1,19 +1,18 @@
-// End-to-end MQTT checks for Windows (SC-006, SC-007, SC-009, SC-011; plan T061 and T063).
+// End-to-end Home Assistant checks for Windows (SC-006, SC-007, SC-009, SC-011; plan T061 and T063).
 //
-// Runs headless: the real Rust core through its C ABI, the real MqttDriver with the monotonic
-// interrupt clock and the thread-pool timer, the real StreamSocket transport, and
-// tools/tests/mqtt-test-server.mjs on 127.0.0.1. No window is created and TelaViva.exe is never
-// started. Every wait is bounded. The credentials, topics and sensor names are throwaway values:
-// none is printed, and the core diagnostics of every test are checked for them when it ends.
+// Runs headless: the real Rust core through its C ABI, the real HaDriver with the monotonic interrupt clock and the
+// thread-pool timer, the real WebSocket transport, and tools/tests/ha-test-server.mjs on 127.0.0.1. No window is
+// created and TelaViva.exe is never started. Every wait is bounded. The token, the entity IDs and the sensor names are
+// throwaway values: none is printed, and the core diagnostics of every test are checked for them when it ends.
 #include "TestHarness.h"
 
 #include "Platform/CoreBridge.h"
+#include "Platform/HaApi.h"
+#include "Platform/HaDriver.h"
 #include "Platform/JsonCodec.h"
-#include "Platform/MqttApi.h"
-#include "Platform/MqttDriver.h"
 #include "Platform/Scheduler.h"
 #include "Platform/SensorSettings.h"
-#include "Platform/StreamSocketTransport.h"
+#include "Platform/WebSocketTransport.h"
 
 #include <telaviva_core.h>
 
@@ -45,9 +44,9 @@ namespace {
 
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-using telaviva::MqttBrowseSnapshot;
-using telaviva::MqttConnection;
-using telaviva::MqttDriver;
+using telaviva::HaBrowseSnapshot;
+using telaviva::HaConnection;
+using telaviva::HaDriver;
 using telaviva::PresenceSource;
 using telaviva::SensorItem;
 using telaviva::SensorKind;
@@ -59,13 +58,11 @@ using telaviva::Snapshot;
 
 // Throwaway values for this check only. They are distinctive, so a leak into the diagnostics is easy to see.
 constexpr const char* kHost = "127.0.0.1";
-constexpr const char* kUser = "tv-e2e-user-5c1d";
-constexpr const char* kPassword = "tv-e2e-pass-8b27-throwaway";
-constexpr const char* kWrongPassword = "tv-e2e-wrong-0f3e-throwaway";
-constexpr const char* kLuxTopic = "e2e-lab/lux-7f3a";
-constexpr const char* kLuxAvailability = "e2e-lab/lux-7f3a/avail";
-constexpr const char* kDeskTopic = "e2e-lab/desk-9b0e";
-constexpr const char* kDeskAvailability = "e2e-lab/desk-9b0e/avail";
+constexpr const char* kToken = "tv-e2e-token-5c1d-throwaway";
+constexpr const char* kWrongToken = "tv-e2e-wrong-0f3e-throwaway";
+// The server's own entities: the test server starts with them, so the suite names them here.
+constexpr const char* kLuxEntity = "sensor.office_illuminance";
+constexpr const char* kDeskEntity = "binary_sensor.desk_occupancy";
 constexpr const char* kLuxName = "E2E lux 7f3a";
 constexpr const char* kDeskName = "E2E desk 9b0e";
 
@@ -80,7 +77,7 @@ std::chrono::milliseconds remainingUntil(Clock::time_point until)
     return left.count() > 0 ? left : std::chrono::milliseconds(0);
 }
 
-// Makes this thread a multithreaded apartment, as mqtt_transport does.
+// Makes this thread a multithreaded apartment, as ha_transport does.
 void initApartment()
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -123,7 +120,7 @@ std::filesystem::path findServerScript()
     }
     std::filesystem::path dir = std::filesystem::path(std::wstring(module, length)).parent_path();
     for (int depth = 0; depth < 8 && !dir.empty(); ++depth, dir = dir.parent_path()) {
-        const std::filesystem::path candidate = dir / L"tools" / L"tests" / L"mqtt-test-server.mjs";
+        const std::filesystem::path candidate = dir / L"tools" / L"tests" / L"ha-test-server.mjs";
         std::error_code ec;
         if (std::filesystem::exists(candidate, ec)) {
             return candidate;
@@ -190,7 +187,7 @@ void readStdout(std::shared_ptr<ServerIo> io, HANDLE pipe)
     CloseHandle(pipe);
 }
 
-// Collects standard error; the server writes "bad command" or "error: client published" there.
+// Collects standard error; the server writes "bad command" there for a stdin line it cannot parse.
 void readStderr(std::shared_ptr<ServerIo> io, HANDLE pipe)
 {
     char chunk[512];
@@ -212,9 +209,8 @@ public:
     enum class Start { Started, NotInstalled, Failed };
 
     struct Options {
-        std::string username;
-        std::string password;
-        bool denyWildcard = false;
+        // The access token the server accepts.
+        std::string token = kToken;
         // Serve TLS with this certificate and key. Both or neither.
         std::filesystem::path tlsCert;
         std::filesystem::path tlsKey;
@@ -242,11 +238,32 @@ public:
                written == text.size();
     }
 
-    bool publish(const std::string& topic, const std::string& payload, bool retain)
+    // Changes an entity's state on the server, which sends the change to every subscriber.
+    bool setState(const std::string& entityId, const std::string& state)
     {
-        return sendLine("{\"cmd\":\"publish\",\"topic\":" + telaviva::jsonQuote(topic) +
-                        ",\"payload\":" + telaviva::jsonQuote(payload) +
-                        ",\"retain\":" + (retain ? "true" : "false") + "}");
+        return sendLine("{\"cmd\":\"set\",\"entity_id\":" + telaviva::jsonQuote(entityId) +
+                        ",\"state\":" + telaviva::jsonQuote(state) + "}");
+    }
+
+    // Asks for the server's message report and returns its JSON, or nullopt when none comes in time.
+    std::optional<std::string> report(std::chrono::milliseconds timeout)
+    {
+        if (!io_ || !sendLine(R"({"cmd":"report","reset":false})")) {
+            return std::nullopt;
+        }
+        const std::string prefix = "report ";
+        std::unique_lock<std::mutex> lock(io_->mutex);
+        std::optional<std::string> found;
+        io_->changed.wait_for(lock, timeout, [&] {
+            for (auto it = io_->lines.rbegin(); it != io_->lines.rend(); ++it) {
+                if (it->text.compare(0, prefix.size(), prefix) == 0) {
+                    found = it->text.substr(prefix.size());
+                    return true;
+                }
+            }
+            return io_->stdoutEnded;
+        });
+        return found;
     }
 
     // Sends quit and waits for the exit. Returns the exit code, or -1 when the server had to be killed.
@@ -267,7 +284,7 @@ public:
         return code;
     }
 
-    // The arrival time of every "connect" line the server printed: one per CONNECT it received.
+    // The arrival time of every "connect" line the server printed: one per WebSocket upgrade it accepted.
     std::vector<Clock::time_point> connectTimes() const
     {
         std::vector<Clock::time_point> times;
@@ -372,16 +389,7 @@ E2eServer::Start E2eServer::start(const std::filesystem::path& script, uint16_t 
     startup.hStdError = stderrWrite;
 
     std::wstring commandLine = L"node.exe \"" + script.wstring() + L"\" --host 127.0.0.1 --port " +
-                               std::to_wstring(fixedPort);
-    if (!options.username.empty()) {
-        commandLine += L" --username " + wideOf(options.username);
-    }
-    if (!options.password.empty()) {
-        commandLine += L" --password " + wideOf(options.password);
-    }
-    if (options.denyWildcard) {
-        commandLine += L" --deny-wildcard";
-    }
+                               std::to_wstring(fixedPort) + L" --token " + wideOf(options.token);
     if (!options.tlsCert.empty() && !options.tlsKey.empty()) {
         commandLine += L" --tls-cert \"" + options.tlsCert.wstring() + L"\" --tls-key \"" + options.tlsKey.wstring() + L"\"";
     }
@@ -429,7 +437,7 @@ E2eServer::Start E2eServer::start(const std::filesystem::path& script, uint16_t 
     return Start::Started;
 }
 
-// Starts the test server. A missing node skips the test, as in mqtt_transport; any other failure fails it.
+// Starts the test server. A missing node skips the test, as in ha_transport; any other failure fails it.
 bool launchServer(E2eServer& server, uint16_t port, const E2eServer::Options& options)
 {
     const std::filesystem::path script = findServerScript();
@@ -439,21 +447,19 @@ bool launchServer(E2eServer& server, uint16_t port, const E2eServer::Options& op
     }
     const E2eServer::Start started = server.start(script, port, options);
     if (started == E2eServer::Start::NotInstalled) {
-        MISSING_TOOL("mqtt_e2e: node is not on PATH, so the end-to-end checks were skipped");
+        MISSING_TOOL("ha_e2e: node is not on PATH, so the end-to-end checks were skipped");
         return false;
     }
     CHECK(started == E2eServer::Start::Started);
     return started == E2eServer::Start::Started;
 }
 
-// Quit must exit 0: the server exits 1 when a client sent a PUBLISH, and it writes "bad command" for
-// any stdin line it cannot parse, so neither may appear.
+// Quit must exit 0, and the server writes "bad command" for any stdin line it cannot parse, so it may not appear.
 void expectCleanQuit(E2eServer& server)
 {
     const int code = server.quit(5s);
     CHECK_EQ(code, 0);
     const std::string errors = server.errorText();
-    CHECK(errors.find("client published") == std::string::npos);
     CHECK(errors.find("bad command") == std::string::npos);
 }
 
@@ -736,28 +742,28 @@ bool statusIs(const Look& look, const char* id, SensorStatus status)
     return value != nullptr && value->status == status;
 }
 
-// The last message was not usable: the status is invalid and the sensor holds no value at all.
+// The last state was not usable: the status is invalid and the sensor holds no value at all.
 bool invalidWithoutValue(const Look& look, const char* id)
 {
     const SensorValueSnapshot* value = findValue(look, id);
     return value != nullptr && value->status == SensorStatus::Invalid && !value->number && !value->flag;
 }
 
-// A retained absence: the sensor reads false, but the message is not live.
-bool retainedAbsence(const Look& look, const char* id)
+// The state the server reported when the subscription started: the sensor reads false, and the state is not live.
+bool initialAbsence(const Look& look, const char* id)
 {
     const SensorValueSnapshot* value = findValue(look, id);
     return value != nullptr && value->status == SensorStatus::Ok && value->flag && !*value->flag && !value->live;
 }
 
-bool connectionIs(const Look& look, MqttConnection connection)
+bool connectionIs(const Look& look, HaConnection connection)
 {
     return look.parsed && look.snap.sensors.connection == connection;
 }
 
-bool connectedLook(const Look& look) { return connectionIs(look, MqttConnection::Connected); }
+bool connectedLook(const Look& look) { return connectionIs(look, HaConnection::Connected); }
 
-bool disconnectedLook(const Look& look) { return connectionIs(look, MqttConnection::Disconnected); }
+bool disconnectedLook(const Look& look) { return connectionIs(look, HaConnection::Disconnected); }
 
 bool presenceIs(const Look& look, const char* state)
 {
@@ -791,7 +797,7 @@ bool followingSensor(const Look& look, const char* monitorId)
 
 bool lux142(const Look& look) { return okNumber(look, "lux", 142.0); }
 
-// The diagnostics must hold none of the address, the user name, the passwords, the topics or the sensor names.
+// The diagnostics must hold none of the address, the token, the entity IDs or the sensor names.
 // A failure names the kind of leak, never the value.
 void checkNoSecretsIn(const std::vector<std::string>& lines)
 {
@@ -800,17 +806,16 @@ void checkNoSecretsIn(const std::vector<std::string>& lines)
         const char* value;
     };
     static const Secret secrets[] = {
-        {"server address", kHost},          {"user name", kUser},
-        {"password", kPassword},            {"wrong password", kWrongPassword},
-        {"topic", kLuxTopic},               {"topic", kLuxAvailability},
-        {"topic", kDeskTopic},              {"topic", kDeskAvailability},
-        {"sensor name", kLuxName},          {"sensor name", kDeskName},
+        {"server address", kHost},          {"token", kToken},
+        {"wrong token", kWrongToken},       {"entity ID", kLuxEntity},
+        {"entity ID", kDeskEntity},         {"sensor name", kLuxName},
+        {"sensor name", kDeskName},
     };
     int leaks = 0;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         for (const Secret& secret : secrets) {
             if (lines[i].find(secret.value) != std::string::npos) {
-                std::printf("mqtt_e2e: diagnostic line %zu holds a %s\n", i + 1, secret.label);
+                std::printf("ha_e2e: diagnostic line %zu holds a %s\n", i + 1, secret.label);
                 ++leaks;
             }
         }
@@ -822,42 +827,34 @@ void checkNoSecretsIn(const std::vector<std::string>& lines)
 // Sensor settings, as the app saves them and hands them to the driver
 // ---------------------------------------------------------------------------
 
-SensorServerSettings serverFor(uint16_t port)
+// The server as the user types it: http for ws, https for wss. The core adds the WebSocket path.
+SensorServerSettings serverFor(uint16_t port, bool tls = false)
 {
     SensorServerSettings server;
     server.enabled = true;
-    server.host = kHost;
-    server.port = port;
-    server.username = kUser;
-    server.tls = false;
+    server.url = std::string(tls ? "https://" : "http://") + kHost + ":" + std::to_string(port);
     return server;
 }
 
-// A numeric sensor: the whole message is the number.
+// A numeric sensor: the entity's state is the number.
 SensorItem luxItem()
 {
     SensorItem item;
     item.id = "lux";
     item.name = kLuxName;
     item.kind = SensorKind::Numeric;
-    item.topic = kLuxTopic;
-    item.field = "";
-    item.availabilityTopic = kLuxAvailability;
+    item.entityId = kLuxEntity;
     return item;
 }
 
-// A boolean sensor: "occupied" means present, "clear" means absent.
+// A boolean sensor: "on" means present, "off" means absent.
 SensorItem deskItem()
 {
     SensorItem item;
     item.id = "desk";
     item.name = kDeskName;
     item.kind = SensorKind::Boolean;
-    item.topic = kDeskTopic;
-    item.field = "";
-    item.availabilityTopic = kDeskAvailability;
-    item.present = std::string("occupied");
-    item.absent = std::string("clear");
+    item.entityId = kDeskEntity;
     return item;
 }
 
@@ -893,14 +890,14 @@ public:
     E2eRig& operator=(const E2eRig&) = delete;
 
     // The settings the app writes when the user saves them: one stable monitor the core can dim, AC power,
-    // presence protection and the lock. Then the driver is configured with the same server, password and items.
-    void begin(const SensorSettings& settings, const std::string& driverPassword);
+    // presence protection and the lock. Then the driver is configured with the same server, token and items.
+    void begin(const SensorSettings& settings, const std::string& token);
 
-    // The user saved another password: the driver is configured again with it.
-    void setDriverPassword(const std::string& driverPassword)
+    // The user saved another token: the driver is configured again with it.
+    void setDriverToken(const std::string& token)
     {
-        password_ = driverPassword;
-        driver_->configure(sensors_.server, password_, sensors_.items);
+        token_ = token;
+        driver_->configure(sensors_.server, token_, sensors_.items);
     }
 
     // One read of the core. Forwards the snapshot's sensor tick to the driver, as the app does, and drains the diagnostics.
@@ -912,15 +909,33 @@ public:
     // Polls for the duration. Returns false if keep failed for any read.
     bool holdWhile(const std::function<bool(const Look&)>& keep, std::chrono::milliseconds duration);
 
-    void startBrowse(const SensorServerSettings& server, const std::string& browsePassword)
+    // The browse session takes the normalized address, as the Settings page passes it.
+    void startBrowse(const SensorServerSettings& server, const std::string& token)
     {
-        driver_->browseStart(server, browsePassword);
+        const std::optional<std::string> address = telaviva::normalizeHaAddress(server.url);
+        CHECK(address.has_value());
+        driver_->browseStart(address.value_or(std::string()), token);
     }
 
     void stopBrowse() { driver_->browseStop(); }
 
     // The browse list as the driver reports it, or nullopt when no answer comes in time.
-    std::optional<MqttBrowseSnapshot> browseNow(std::chrono::milliseconds timeout);
+    std::optional<HaBrowseSnapshot> browseNow(std::chrono::milliseconds timeout);
+
+    // Polls the browse list until it reports an error or lists entities, or the timeout passes.
+    std::optional<HaBrowseSnapshot> browseUntilAnswer(std::chrono::milliseconds timeout)
+    {
+        const Clock::time_point deadline = Clock::now() + timeout;
+        std::optional<HaBrowseSnapshot> browse;
+        while (Clock::now() < deadline) {
+            browse = browseNow(1s);
+            if (browse && (browse->error || !browse->entities.empty())) {
+                break;
+            }
+            std::this_thread::sleep_for(100ms);
+        }
+        return browse;
+    }
 
     const std::filesystem::path& dir() const { return dir_; }
 
@@ -944,12 +959,12 @@ private:
     std::unique_ptr<E2eCore> core_;
     telaviva::ThreadpoolScheduler scheduler_;
     telaviva::UnbiasedInterruptClock clock_;
-    std::unique_ptr<telaviva::CoreMqttApi> api_;
-    std::unique_ptr<telaviva::StreamSocketTransport> transport_;
+    std::unique_ptr<telaviva::CoreHaApi> api_;
+    std::unique_ptr<telaviva::WebSocketTransport> transport_;
     std::unique_ptr<telaviva::SerialExecutor> executor_;
-    std::unique_ptr<MqttDriver> driver_;
+    std::unique_ptr<HaDriver> driver_;
     SensorSettings sensors_;
-    std::string password_;
+    std::string token_;
     std::vector<std::string> diagnostics_;
 };
 
@@ -961,12 +976,12 @@ E2eRig::E2eRig(const std::wstring& name)
     std::filesystem::create_directories(dir_, ignored);
     core_ = std::make_unique<E2eCore>(dir_ / L"config.json");
     CHECK(core_->open());
-    api_ = std::make_unique<telaviva::CoreMqttApi>();
-    transport_ = std::make_unique<telaviva::StreamSocketTransport>();
+    api_ = std::make_unique<telaviva::CoreHaApi>();
+    transport_ = std::make_unique<telaviva::WebSocketTransport>();
     executor_ = std::make_unique<telaviva::SerialExecutor>();
     E2eCore* core = core_.get();
-    driver_ = std::make_unique<MqttDriver>(*api_, *transport_, *executor_, scheduler_, clock_,
-                                           [core](const std::string& json) { static_cast<void>(core->submit(json)); });
+    driver_ = std::make_unique<HaDriver>(*api_, *transport_, *executor_, scheduler_, clock_,
+                                         [core](const std::string& json) { static_cast<void>(core->submit(json)); });
 }
 
 E2eRig::~E2eRig()
@@ -993,15 +1008,15 @@ E2eRig::~E2eRig()
     std::filesystem::remove_all(dir_, ignored);
 }
 
-void E2eRig::begin(const SensorSettings& settings, const std::string& driverPassword)
+void E2eRig::begin(const SensorSettings& settings, const std::string& token)
 {
     sensors_ = settings;
-    password_ = driverPassword;
+    token_ = token;
     submitChecked(R"({"type":"monitor_discovered","monitor":{"id":"m1","name":"m1","identity_status":"stable","connection_path":"usb","brightness":{"supported":true,"value":50,"raw":50,"min":0,"max":100},"volume":{"supported":false,"value":null,"raw":null,"min":0,"max":100}}})");
     submitChecked(R"({"type":"power","on_battery":false})");
     submitChecked(R"({"type":"update_settings","settings":{"presence_protection_enabled":true,"lock_on_absence":true,"lock_delay_s":5.0,"sensors":)" +
                   telaviva::buildSensorSettingsJson(sensors_) + "}}");
-    driver_->configure(sensors_.server, password_, sensors_.items);
+    driver_->configure(sensors_.server, token_, sensors_.items);
 }
 
 void E2eRig::forwardTick(const Snapshot& snap)
@@ -1062,16 +1077,16 @@ bool E2eRig::holdWhile(const std::function<bool(const Look&)>& keep, std::chrono
     }
 }
 
-std::optional<MqttBrowseSnapshot> E2eRig::browseNow(std::chrono::milliseconds timeout)
+std::optional<HaBrowseSnapshot> E2eRig::browseNow(std::chrono::milliseconds timeout)
 {
     // Shared with the callback, which runs on the executor and may outlive this call.
     struct Answer {
         std::mutex mutex;
         std::condition_variable changed;
-        std::optional<MqttBrowseSnapshot> snapshot;
+        std::optional<HaBrowseSnapshot> snapshot;
     };
     auto answer = std::make_shared<Answer>();
-    driver_->browseList([answer](const MqttBrowseSnapshot& snapshot) {
+    driver_->browseList([answer](const HaBrowseSnapshot& snapshot) {
         std::lock_guard<std::mutex> lock(answer->mutex);
         answer->snapshot = snapshot;
         answer->changed.notify_all();
@@ -1088,7 +1103,8 @@ std::optional<MqttBrowseSnapshot> E2eRig::browseNow(std::chrono::milliseconds ti
 // ---------------------------------------------------------------------------
 
 // Scenario 1: the server stops, the core reports the drop, and the link and the value come back after a restart.
-TEST(mqtt_e2e_restart_reconnects_and_the_value_arrives_again)
+// The server's own message report shows no message with a missing or repeated ID.
+TEST(ha_e2e_restart_reconnects_and_the_value_arrives_again)
 {
     initApartment();
     E2eServer server;
@@ -1097,9 +1113,8 @@ TEST(mqtt_e2e_restart_reconnects_and_the_value_arrives_again)
     }
     const uint16_t port = server.port();
     E2eRig rig(L"restart");
-    rig.begin(sensorsFor(port), kPassword);
+    rig.begin(sensorsFor(port), kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    server.publish(kLuxTopic, "142", true);
     CHECK(rig.waitFor(lux142, 15s));
 
     const Clock::time_point stopped = Clock::now();
@@ -1112,18 +1127,24 @@ TEST(mqtt_e2e_restart_reconnects_and_the_value_arrives_again)
     const Clock::time_point restarted = Clock::now();
     CHECK(rig.waitFor(connectedLook, 60s));
     const double connectedSeconds = secondsSince(restarted);
-    server.publish(kLuxTopic, "151", true);
+    CHECK(server.setState(kLuxEntity, "151"));
     CHECK(rig.waitFor([](const Look& l) { return okNumber(l, "lux", 151.0); }, 60s));
     const double valueSeconds = secondsSince(restarted);
-    std::printf("mqtt_e2e restart: disconnected %.1f s after the stop; connected %.1f s and value 151 %.1f s after the restart\n",
+    std::printf("ha_e2e restart: disconnected %.1f s after the stop; connected %.1f s and value 151 %.1f s after the restart\n",
                 downSeconds, connectedSeconds, valueSeconds);
     CHECK(connectedSeconds <= 60.0);
     CHECK(valueSeconds <= 60.0);
+
+    const std::optional<std::string> report = server.report(5s);
+    CHECK(report.has_value());
+    if (report) {
+        CHECK(report->find("\"bad_ids\":0") != std::string::npos);
+    }
     expectCleanQuit(server);
 }
 
 // Scenario 2: a server that stops answering drops the link through the keep-alive, and the link returns after resume.
-TEST(mqtt_e2e_stalled_server_drops_the_link_and_recovers_after_resume)
+TEST(ha_e2e_stalled_server_drops_the_link_and_recovers_after_resume)
 {
     initApartment();
     E2eServer server;
@@ -1131,12 +1152,11 @@ TEST(mqtt_e2e_stalled_server_drops_the_link_and_recovers_after_resume)
         return;
     }
     E2eRig rig(L"stall");
-    rig.begin(sensorsFor(server.port()), kPassword);
+    rig.begin(sensorsFor(server.port()), kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    server.publish(kLuxTopic, "142", true);
     CHECK(rig.waitFor(lux142, 15s));
 
-    // The server reads and answers nothing. The keep-alive (25 s) and its pong wait (10 s) drop the link.
+    // The server reads and answers nothing. The keep-alive (30 s of silence) and its pong wait (10 s) drop the link.
     const Clock::time_point stalled = Clock::now();
     CHECK(server.sendLine(R"({"cmd":"stall"})"));
     std::optional<std::string> dropError;
@@ -1146,35 +1166,34 @@ TEST(mqtt_e2e_stalled_server_drops_the_link_and_recovers_after_resume)
         }
         dropError = l.snap.sensors.error;
         return true;
-    }, 50s));
+    }, 60s));
     const double dropSeconds = secondsSince(stalled);
     CHECK(dropError == std::optional<std::string>("closed"));
 
     const Clock::time_point resumed = Clock::now();
     CHECK(server.sendLine(R"({"cmd":"resume"})"));
-    server.publish(kLuxTopic, "160", true);
+    CHECK(server.setState(kLuxEntity, "160"));
     CHECK(rig.waitFor(connectedLook, 60s));
     const double connectedSeconds = secondsSince(resumed);
     CHECK(rig.waitFor([](const Look& l) { return okNumber(l, "lux", 160.0); }, 60s));
     const double valueSeconds = secondsSince(resumed);
-    std::printf("mqtt_e2e stall: dropped %.1f s after the stall; connected %.1f s and value 160 %.1f s after resume\n",
+    std::printf("ha_e2e stall: dropped %.1f s after the stall; connected %.1f s and value 160 %.1f s after resume\n",
                 dropSeconds, connectedSeconds, valueSeconds);
     expectCleanQuit(server);
 }
 
-// Scenario 3: a wrong password reports "auth" and nothing else; the retry waits minutes, so there is no storm.
-TEST(mqtt_e2e_wrong_password_reports_auth_without_a_retry_storm)
+// Scenario 3: a wrong token reports "auth" and nothing else; the server accepts no retry, so there is no storm.
+TEST(ha_e2e_wrong_token_reports_auth_without_a_retry_storm)
 {
     initApartment();
     E2eServer::Options options;
-    options.username = kUser;
-    options.password = kPassword;
+    options.token = kToken;
     E2eServer server;
     if (!launchServer(server, 0, options)) {
         return;
     }
     E2eRig rig(L"auth");
-    rig.begin(sensorsFor(server.port()), kWrongPassword);
+    rig.begin(sensorsFor(server.port()), kWrongToken);
     CHECK(rig.waitFor([](const Look& l) { return errorIs(l, "auth"); }, 15s));
 
     const std::vector<Clock::time_point> connects = server.connectTimes();
@@ -1188,7 +1207,7 @@ TEST(mqtt_e2e_wrong_password_reports_auth_without_a_retry_storm)
             ++attempts;
         }
     }
-    std::printf("mqtt_e2e auth: %d CONNECT in the 10 s after the first\n", attempts);
+    std::printf("ha_e2e auth: %d WebSocket connect in the 10 s after the first\n", attempts);
     CHECK(attempts <= 1);
 
     const Look look = rig.look();
@@ -1200,43 +1219,63 @@ TEST(mqtt_e2e_wrong_password_reports_auth_without_a_retry_storm)
     expectCleanQuit(server);
 }
 
-// Scenario 4: the browse session asks for "#" against a server that refuses it, and the list reports the refusal.
-TEST(mqtt_e2e_browse_reports_a_refused_wildcard)
+// Scenario 4: the browse session with a token the server does not accept reports "auth" and lists nothing.
+TEST(ha_e2e_browse_reports_a_refused_token)
 {
     initApartment();
-    E2eServer::Options options;
-    options.username = kUser;
-    options.password = kPassword;
-    options.denyWildcard = true;
     E2eServer server;
-    if (!launchServer(server, 0, options)) {
+    if (!launchServer(server, 0, {})) {
         return;
     }
     E2eRig rig(L"browse");
-    rig.begin(disabledSensors(), kPassword);
+    rig.begin(disabledSensors(), kToken);
     const Clock::time_point began = Clock::now();
-    rig.startBrowse(serverFor(server.port()), kPassword);
-    std::optional<MqttBrowseSnapshot> browse;
-    const Clock::time_point deadline = Clock::now() + 10s;
-    while (Clock::now() < deadline) {
-        browse = rig.browseNow(1s);
-        if (browse && browse->error) {
-            break;
-        }
-        std::this_thread::sleep_for(100ms);
-    }
+    rig.startBrowse(serverFor(server.port()), kWrongToken);
+    const std::optional<HaBrowseSnapshot> browse = rig.browseUntilAnswer(10s);
     rig.stopBrowse();
     CHECK(browse.has_value());
     if (browse) {
-        std::printf("mqtt_e2e browse: refusal reported %.1f s after the start\n", secondsSince(began));
-        CHECK(browse->error == std::optional<std::string>("subscribe_denied"));
-        CHECK(browse->topics.empty());
+        std::printf("ha_e2e browse: refusal reported %.1f s after the start\n", secondsSince(began));
+        CHECK(browse->error == std::optional<std::string>("auth"));
+        CHECK(browse->entities.empty());
     }
     expectCleanQuit(server);
 }
 
-// Scenario 5: the desk sensor's availability says offline. The sensor is offline and presence is unknown: no dim, no lock.
-TEST(mqtt_e2e_offline_availability_never_dims_or_locks)
+// Scenario 5: the browse session lists the server's entities, with their kinds.
+TEST(ha_e2e_browse_lists_the_entities_of_the_server)
+{
+    initApartment();
+    E2eServer server;
+    if (!launchServer(server, 0, {})) {
+        return;
+    }
+    E2eRig rig(L"list");
+    rig.begin(disabledSensors(), kToken);
+    rig.startBrowse(serverFor(server.port()), kToken);
+    const std::optional<HaBrowseSnapshot> browse = rig.browseUntilAnswer(10s);
+    rig.stopBrowse();
+    CHECK(browse.has_value());
+    if (browse) {
+        CHECK(!browse->error);
+        const auto find = [&browse](const char* entityId) -> const telaviva::HaBrowseEntity* {
+            for (const telaviva::HaBrowseEntity& entity : browse->entities) {
+                if (entity.entityId == entityId) {
+                    return &entity;
+                }
+            }
+            return nullptr;
+        };
+        const telaviva::HaBrowseEntity* lux = find(kLuxEntity);
+        const telaviva::HaBrowseEntity* desk = find(kDeskEntity);
+        CHECK(lux != nullptr && lux->kind == SensorKind::Numeric);
+        CHECK(desk != nullptr && desk->kind == SensorKind::Boolean);
+    }
+    expectCleanQuit(server);
+}
+
+// Scenario 6: the desk sensor's state says unavailable. The sensor is offline and presence is unknown: no dim, no lock.
+TEST(ha_e2e_unavailable_state_never_dims_or_locks)
 {
     initApartment();
     E2eServer server;
@@ -1244,12 +1283,12 @@ TEST(mqtt_e2e_offline_availability_never_dims_or_locks)
         return;
     }
     E2eRig rig(L"offline");
-    rig.begin(sensorsFor(server.port()), kPassword);
+    rig.begin(sensorsFor(server.port()), kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    server.publish(kDeskTopic, "occupied", true);
+    CHECK(server.setState(kDeskEntity, "on"));
     CHECK(rig.waitFor([](const Look& l) { return presenceIs(l, "present"); }, 10s));
 
-    server.publish(kDeskAvailability, "offline", true);
+    CHECK(server.setState(kDeskEntity, "unavailable"));
     CHECK(rig.waitFor([](const Look& l) { return statusIs(l, "desk", SensorStatus::Offline); }, 10s));
     const Look look = rig.look();
     CHECK(presenceIs(look, "unknown"));
@@ -1261,34 +1300,33 @@ TEST(mqtt_e2e_offline_availability_never_dims_or_locks)
     expectCleanQuit(server);
 }
 
-// Scenario 6: a retained absence at launch does not count; a live present and then a live absence both do.
-TEST(mqtt_e2e_retained_absence_at_launch_counts_only_after_a_live_message)
+// Scenario 7: the state read when the subscription starts is not live. Presence waits for a change; a present and then
+// an absent change both count.
+TEST(ha_e2e_initial_absence_is_not_live_until_a_change_arrives)
 {
     initApartment();
     E2eServer server;
     if (!launchServer(server, 0, {})) {
         return;
     }
-    // The broker holds the desk sensor's last message from before the launch: "clear".
-    CHECK(server.publish(kDeskTopic, "clear", true));
-    E2eRig rig(L"retained");
-    rig.begin(sensorsFor(server.port()), kPassword);
+    E2eRig rig(L"initial");
+    rig.begin(sensorsFor(server.port()), kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    CHECK(rig.waitFor([](const Look& l) { return retainedAbsence(l, "desk"); }, 10s));
+    CHECK(rig.waitFor([](const Look& l) { return initialAbsence(l, "desk"); }, 10s));
     CHECK(rig.holdWhile([](const Look& l) { return presenceIs(l, "unknown") && dimNormal(l) && lockIdle(l); }, 2s));
 
-    server.publish(kDeskTopic, "occupied", true);
+    CHECK(server.setState(kDeskEntity, "on"));
     CHECK(rig.waitFor([](const Look& l) { return presenceIs(l, "present") && dimNormal(l); }, 5s));
-    server.publish(kDeskTopic, "clear", true);
+    CHECK(server.setState(kDeskEntity, "off"));
     CHECK(rig.waitFor([](const Look& l) { return presenceIs(l, "absent") && l.dim == Dim::Dimmed; }, 8s));
-    // Positive control for scenarios 5 and 8: the same confirmed absence requests a lock after the 5 s delay,
+    // Positive control for scenarios 6 and 9: the same confirmed absence requests a lock after the 5 s delay,
     // so their "no lock" checks can fail when a lock would be requested.
     CHECK(rig.waitFor([](const Look& l) { return l.parsed && l.snap.lock.requested; }, 12s));
     expectCleanQuit(server);
 }
 
-// Scenario 7: 2000 values in a burst. The core neither crashes nor loses the last one.
-TEST(mqtt_e2e_chatty_server_last_value_wins)
+// Scenario 8: 2000 states in a burst. The core neither crashes nor loses the last one.
+TEST(ha_e2e_chatty_server_last_state_wins)
 {
     initApartment();
     E2eServer server;
@@ -1296,25 +1334,25 @@ TEST(mqtt_e2e_chatty_server_last_value_wins)
         return;
     }
     E2eRig rig(L"chatty");
-    rig.begin(sensorsFor(server.port()), kPassword);
+    rig.begin(sensorsFor(server.port()), kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
 
     const Clock::time_point burst = Clock::now();
     bool allSent = true;
     for (int i = 0; i < 2000; ++i) {
-        allSent = server.publish(kLuxTopic, std::to_string(i), true) && allSent;
+        allSent = server.setState(kLuxEntity, std::to_string(i)) && allSent;
     }
     CHECK(allSent);
     CHECK(rig.waitFor([](const Look& l) { return okNumber(l, "lux", 1999.0); }, 30s));
-    std::printf("mqtt_e2e chatty: 2000 values sent; the last one (1999) reached the core %.2f s after the burst\n",
+    std::printf("ha_e2e chatty: 2000 states sent; the last one (1999) reached the core %.2f s after the burst\n",
                 secondsSince(burst));
     CHECK(connectedLook(rig.look()));
     expectCleanQuit(server);
 }
 
-// Scenario 8: the server stops while a monitor follows the lux sensor and presence comes from the desk sensor.
+// Scenario 9: the server stops while a monitor follows the lux sensor and presence comes from the desk sensor.
 // Nothing dims, and no lock is requested, through the lock delay.
-TEST(mqtt_e2e_stopping_the_server_while_following_and_present_never_dims_or_locks)
+TEST(ha_e2e_stopping_the_server_while_following_and_present_never_dims_or_locks)
 {
     initApartment();
     E2eServer server;
@@ -1328,10 +1366,10 @@ TEST(mqtt_e2e_stopping_the_server_while_following_and_present_never_dims_or_lock
     monitor.curves["lux"] = {telaviva::SensorCurvePoint{0.0, 10.0}, telaviva::SensorCurvePoint{1000.0, 90.0}};
     sensors.monitors["m1"] = monitor;
     E2eRig rig(L"follow");
-    rig.begin(sensors, kPassword);
+    rig.begin(sensors, kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    server.publish(kLuxTopic, "500", true);
-    server.publish(kDeskTopic, "occupied", true);
+    CHECK(server.setState(kLuxEntity, "500"));
+    CHECK(server.setState(kDeskEntity, "on"));
     CHECK(rig.waitFor([](const Look& l) {
         return okNumber(l, "lux", 500.0) && presenceIs(l, "present") && followingSensor(l, "m1");
     }, 20s));
@@ -1346,8 +1384,8 @@ TEST(mqtt_e2e_stopping_the_server_while_following_and_present_never_dims_or_lock
     CHECK(look.parsed && look.snap.presence.problem == "server_disconnected");
 }
 
-// Scenario 9: each server run ends with quit and exit code 0, which shows that no PUBLISH was ever sent.
-TEST(mqtt_e2e_each_server_run_exits_zero_after_quit)
+// Scenario 10: each server run ends with quit and exit code 0.
+TEST(ha_e2e_each_server_run_exits_zero_after_quit)
 {
     initApartment();
     E2eServer server;
@@ -1355,75 +1393,56 @@ TEST(mqtt_e2e_each_server_run_exits_zero_after_quit)
         return;
     }
     E2eRig rig(L"quit");
-    rig.begin(sensorsFor(server.port()), kPassword);
+    rig.begin(sensorsFor(server.port()), kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    server.publish(kLuxTopic, "142", true);
+    CHECK(server.setState(kLuxEntity, "142"));
     CHECK(rig.waitFor(lux142, 15s));
     CHECK(!server.connectTimes().empty());
     expectCleanQuit(server);
 }
 
-// Scenario 10: the diagnostics and the settings file hold no address, user, password, topic or sensor name.
-TEST(mqtt_e2e_diagnostics_and_settings_hold_no_secrets)
+// Scenario 11: the diagnostics and the settings file hold no token, and the diagnostics hold no address, entity ID or name.
+TEST(ha_e2e_diagnostics_and_settings_hold_no_secrets)
 {
     initApartment();
-    E2eServer::Options options;
-    options.username = kUser;
-    options.password = kPassword;
     E2eServer server;
-    if (!launchServer(server, 0, options)) {
+    if (!launchServer(server, 0, {})) {
         return;
     }
-    E2eServer::Options refusing = options;
-    refusing.denyWildcard = true;
-    E2eServer refusingServer;
-    if (!launchServer(refusingServer, 0, refusing)) {
-        return;
-    }
-
     E2eRig rig(L"secrets");
-    // A wrong password first, then the right one: the new configuration retries at once.
-    rig.begin(sensorsFor(server.port()), kWrongPassword);
+    // A wrong token first, then the right one: the new configuration retries at once.
+    rig.begin(sensorsFor(server.port()), kWrongToken);
     CHECK(rig.waitFor([](const Look& l) { return errorIs(l, "auth"); }, 15s));
-    rig.setDriverPassword(kPassword);
+    rig.setDriverToken(kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    server.publish(kLuxTopic, "142", true);
-    server.publish(kDeskTopic, "occupied", true);
+    CHECK(server.setState(kLuxEntity, "142"));
+    CHECK(server.setState(kDeskEntity, "on"));
     CHECK(rig.waitFor([](const Look& l) { return presenceIs(l, "present"); }, 10s));
-    server.publish(kDeskTopic, "clear", true);
+    CHECK(server.setState(kDeskEntity, "off"));
     CHECK(rig.waitFor([](const Look& l) { return presenceIs(l, "absent") && l.dim == Dim::Dimmed; }, 10s));
 
-    rig.startBrowse(serverFor(refusingServer.port()), kPassword);
-    std::optional<MqttBrowseSnapshot> browse;
-    const Clock::time_point deadline = Clock::now() + 10s;
-    while (Clock::now() < deadline) {
-        browse = rig.browseNow(1s);
-        if (browse && browse->error) {
-            break;
-        }
-        std::this_thread::sleep_for(100ms);
-    }
+    rig.startBrowse(serverFor(server.port()), kWrongToken);
+    const std::optional<HaBrowseSnapshot> browse = rig.browseUntilAnswer(10s);
     rig.stopBrowse();
-    CHECK(browse.has_value() && browse->error == std::optional<std::string>("subscribe_denied"));
-    expectCleanQuit(refusingServer);
+    CHECK(browse.has_value() && browse->error == std::optional<std::string>("auth"));
     expectCleanQuit(server);
 
     rig.drainNow();
     CHECK(!rig.diagnostics().empty());
     checkNoSecretsIn(rig.diagnostics());
 
-    // The settings file may hold the address, the user, the topics and the names, but never the password.
+    // The settings file may hold the address, the entity IDs and the names, but never the token.
     const std::string settings = readText(rig.dir() / L"config.json");
     CHECK(!settings.empty());
-    CHECK(settings.find(kPassword) == std::string::npos);
-    CHECK(settings.find(kWrongPassword) == std::string::npos);
+    CHECK(settings.find(kToken) == std::string::npos);
+    CHECK(settings.find(kWrongToken) == std::string::npos);
     const auto holds = [&settings](const char* text) { return settings.find(text) != std::string::npos ? "yes" : "no"; };
-    std::printf("mqtt_e2e secrets: %zu diagnostic lines checked; settings file holds the address %s, the user %s, the topics %s, the sensor names %s; the password is absent\n",
-                rig.diagnostics().size(), holds(kHost), holds(kUser), holds(kLuxTopic), holds(kLuxName));
+    std::printf("ha_e2e secrets: %zu diagnostic lines checked; settings file holds the address %s, the entity IDs %s, the sensor names %s; the token is absent\n",
+                rig.diagnostics().size(), holds(kHost), holds(kLuxEntity), holds(kLuxName));
 }
 
-// Scenario 11: a text on a numeric topic is not a value. The sensor is invalid with no value, and the next number makes it ok.
-TEST(mqtt_e2e_unreadable_text_on_a_numeric_topic_is_invalid_until_a_number_arrives)
+// Scenario 12: a text on a numeric entity is not a value. The sensor is invalid with no value, and the next number makes it ok.
+TEST(ha_e2e_unreadable_text_on_a_numeric_entity_is_invalid_until_a_number_arrives)
 {
     initApartment();
     E2eServer server;
@@ -1431,24 +1450,24 @@ TEST(mqtt_e2e_unreadable_text_on_a_numeric_topic_is_invalid_until_a_number_arriv
         return;
     }
     E2eRig rig(L"unreadable");
-    rig.begin(sensorsFor(server.port()), kPassword);
+    rig.begin(sensorsFor(server.port()), kToken);
     CHECK(rig.waitFor(connectedLook, 15s));
-    CHECK(server.publish(kLuxTopic, "not a number", true));
+    CHECK(server.setState(kLuxEntity, "not a number"));
     CHECK(rig.waitFor([](const Look& l) { return invalidWithoutValue(l, "lux"); }, 15s));
-    CHECK(server.publish(kLuxTopic, "142", true));
+    CHECK(server.setState(kLuxEntity, "142"));
     CHECK(rig.waitFor(lux142, 15s));
     expectCleanQuit(server);
 }
 
-// Scenario 12: a self-signed certificate is refused as untrusted. No CONNECT reaches the server, and the window after the
-// refusal shows no plaintext retry: the error stays tls_untrusted and the link stays down.
-TEST(mqtt_e2e_self_signed_certificate_is_refused_as_untrusted_without_a_connect)
+// Scenario 13: a self-signed certificate is refused as untrusted. No WebSocket upgrade reaches the server, and the
+// window after the refusal shows no retry that gets through: the error stays tls_untrusted and the link stays down.
+TEST(ha_e2e_self_signed_certificate_is_refused_as_untrusted_without_a_connect)
 {
     initApartment();
     SelfSignedCertificate certificate;
     const SelfSignedCertificate::Result made = certificate.make();
     if (made == SelfSignedCertificate::Result::ToolMissing) {
-        MISSING_TOOL("mqtt_e2e: openssl is not on PATH and not in Git's usr\\bin, so the TLS check was skipped");
+        MISSING_TOOL("ha_e2e: openssl is not on PATH and not in Git's usr\\bin, so the TLS check was skipped");
         return;
     }
     CHECK(made == SelfSignedCertificate::Result::Made);
@@ -1464,8 +1483,8 @@ TEST(mqtt_e2e_self_signed_certificate_is_refused_as_untrusted_without_a_connect)
     }
     E2eRig rig(L"tls");
     SensorSettings sensors = sensorsFor(server.port());
-    sensors.server.tls = true;
-    rig.begin(sensors, kPassword);
+    sensors.server = serverFor(server.port(), true);
+    rig.begin(sensors, kToken);
     CHECK(rig.waitFor([](const Look& l) { return errorIs(l, "tls_untrusted"); }, 30s));
     CHECK(rig.holdWhile([](const Look& l) { return errorIs(l, "tls_untrusted") && disconnectedLook(l); }, 8s));
     CHECK(server.connectTimes().empty());

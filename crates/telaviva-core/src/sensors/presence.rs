@@ -1,7 +1,7 @@
-//! Presence from a boolean MQTT sensor, alone or with the camera. Pure: the clock is passed in, in
-//! milliseconds of the sensor clock. The rules follow
-//! specs/archived/mqtt-sensor-sources/contracts.md (State Transitions and the combined verdict
-//! table) and architecture.md (Decisions 5 and 7).
+//! Presence from a boolean Home Assistant sensor, alone or with the camera. Pure: the clock is
+//! passed in, in milliseconds of the sensor clock. The entity rules are in
+//! specs/archived/home-assistant-sensors/spec.md (FR-015 to FR-017). The state transitions and the
+//! combined verdict table are unchanged from specs/archived/mqtt-sensor-sources/contracts.md.
 
 use crate::sensors::settings::{PresenceSource, SensorSettings};
 
@@ -15,29 +15,13 @@ pub(crate) const KEEP_AWAKE_INTERVAL_S: f64 = 10.0;
 pub(crate) struct Binding {
     source: PresenceSource,
     sensor_id: String,
-    topic: String,
-    field: String,
-    present: Option<String>,
-    absent: Option<String>,
+    entity_id: String,
 }
 
 impl PartialEq for Binding {
     fn eq(&self, other: &Self) -> bool {
-        (
-            self.source,
-            &self.sensor_id,
-            &self.topic,
-            &self.field,
-            &self.present,
-            &self.absent,
-        ) == (
-            other.source,
-            &other.sensor_id,
-            &other.topic,
-            &other.field,
-            &other.present,
-            &other.absent,
-        )
+        (self.source, &self.sensor_id, &self.entity_id)
+            == (other.source, &other.sensor_id, &other.entity_id)
     }
 }
 
@@ -55,10 +39,7 @@ impl Binding {
         Some(Self {
             source: settings.presence_source,
             sensor_id: item.id.clone(),
-            topic: item.topic.clone(),
-            field: item.field.clone(),
-            present: item.present.clone(),
-            absent: item.absent.clone(),
+            entity_id: item.entity_id.clone(),
         })
     }
 }
@@ -374,16 +355,13 @@ mod tests {
         Binding {
             source: PresenceSource::Sensor,
             sensor_id: "desk".into(),
-            topic: "zigbee/desk".into(),
-            field: "/occupancy".into(),
-            present: Some("true".into()),
-            absent: Some("false".into()),
+            entity_id: "binary_sensor.desk".into(),
         }
     }
 
-    fn other_topic() -> Binding {
+    fn other_entity() -> Binding {
         Binding {
-            topic: "zigbee/other".into(),
+            entity_id: "binary_sensor.other".into(),
             ..binding()
         }
     }
@@ -488,9 +466,9 @@ mod tests {
     fn a_changed_sensor_needs_presence_or_a_live_message_again() {
         let mut p = SensorPresence::new();
         present(&mut p, 0);
-        p.update(Some(&other_topic()), Some((false, false)), 1, WAIT_5_S);
+        p.update(Some(&other_entity()), Some((false, false)), 1, WAIT_5_S);
         assert_eq!(p.state(), State::Unknown);
-        p.update(Some(&other_topic()), Some((false, true)), 2, WAIT_5_S);
+        p.update(Some(&other_entity()), Some((false, true)), 2, WAIT_5_S);
         assert_eq!(p.state(), State::Waiting { since: 2 });
     }
 
@@ -673,11 +651,7 @@ mod tests {
             id: "desk".into(),
             name: "Desk".into(),
             kind: SensorKind::Boolean,
-            topic: "zigbee/desk".into(),
-            field: "/occupancy".into(),
-            availability_topic: String::new(),
-            present: Some("true".into()),
-            absent: Some("false".into()),
+            entity_id: "binary_sensor.desk".into(),
         };
         let mut settings = SensorSettings {
             items: vec![item],

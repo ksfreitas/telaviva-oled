@@ -1,9 +1,9 @@
 #include "pch.h"
 #include "Host/SensorService.h"
 
+#include "Platform/HaApi.h"
 #include "Platform/JsonCodec.h"
-#include "Platform/MqttApi.h"
-#include "Platform/StreamSocketTransport.h"
+#include "Platform/WebSocketTransport.h"
 
 #include <utility>
 
@@ -17,22 +17,17 @@ bool isDefaultSensors(const SensorSettings& sensors)
     return buildSensorSettingsJson(sensors) == buildSensorSettingsJson(SensorSettings{});
 }
 
-std::string passwordKey(const std::string& host, uint16_t port)
-{
-    return host + ":" + std::to_string(port);
-}
-
 }  // namespace
 
-// The parts of one MQTT session, built together. Destroying it follows the order MqttDriver.h requires, so the
+// The parts of one Home Assistant session, built together. Destroying it follows the order HaDriver.h requires, so the
 // driver's destructor always finds the transport alive and no event reaches a destroyed object.
 class SensorSession final {
 public:
-    SensorSession(IScheduler& scheduler, IMqttClock& clock, MqttCommandSink submit)
-        : api_(std::make_unique<CoreMqttApi>()),
-          transport_(std::make_unique<StreamSocketTransport>()),
+    SensorSession(IScheduler& scheduler, IHaClock& clock, HaCommandSink submit)
+        : api_(std::make_unique<CoreHaApi>()),
+          transport_(std::make_unique<WebSocketTransport>()),
           executor_(std::make_unique<SerialExecutor>()),
-          driver_(std::make_unique<MqttDriver>(*api_, *transport_, *executor_, scheduler, clock, std::move(submit)))
+          driver_(std::make_unique<HaDriver>(*api_, *transport_, *executor_, scheduler, clock, std::move(submit)))
     {
     }
 
@@ -52,13 +47,13 @@ public:
     SensorSession(const SensorSession&) = delete;
     SensorSession& operator=(const SensorSession&) = delete;
 
-    MqttDriver& driver() { return *driver_; }
+    HaDriver& driver() { return *driver_; }
 
 private:
-    std::unique_ptr<CoreMqttApi> api_;
-    std::unique_ptr<StreamSocketTransport> transport_;
+    std::unique_ptr<CoreHaApi> api_;
+    std::unique_ptr<WebSocketTransport> transport_;
     std::unique_ptr<SerialExecutor> executor_;
-    std::unique_ptr<MqttDriver> driver_;
+    std::unique_ptr<HaDriver> driver_;
 };
 
 SensorService::SensorService(IScheduler& scheduler, std::function<void(const std::string& commandJson)> submit)
@@ -86,52 +81,48 @@ void SensorService::publish(const SensorSettings& sensors, std::optional<uint64_
     configureLocked();
 }
 
-telaviva::SensorPasswordStatus SensorService::passwordStatus(const std::string& host, uint16_t port)
+SensorTokenStatus SensorService::tokenStatus(const std::string& url)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return passwordLocked(host, port).status;
+    return tokenLocked(url).status;
 }
 
-bool SensorService::savePassword(const std::string& host, uint16_t port, const std::string& password)
+bool SensorService::saveToken(const std::string& url, const std::string& token)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!accepting_ || password.empty() || !passwords_.save(host, port, password)) {
+    if (!accepting_ || token.empty() || !tokens_.save(url, token)) {
         return false;
     }
-    cache_ = CachedPassword{ passwordKey(host, port),
-                             telaviva::SensorPasswordRead{ telaviva::SensorPasswordStatus::Present, password } };
+    cache_ = CachedToken{ url, SensorTokenRead{ SensorTokenStatus::Present, token } };
     configureLocked();
     return true;
 }
 
-void SensorService::serverChanged(const telaviva::SensorServerSettings& previous, const telaviva::SensorServerSettings& updated)
+void SensorService::serverChanged(const SensorServerSettings& previous, const SensorServerSettings& updated)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!accepting_) {
         return;
     }
-    const std::vector<telaviva::SensorPasswordKey> keys = telaviva::passwordKeysToErase(previous, updated);
-    if (keys.empty()) {
-        return;
-    }
-    for (const telaviva::SensorPasswordKey& key : keys) {
-        passwords_.erase(key.host, key.port);
-        if (cache_ && cache_->key == passwordKey(key.host, key.port)) {
+    // Only the stored token goes here: the next snapshot carries the new configuration to the session.
+    const std::optional<std::string> url = tokenToErase(previous, updated);
+    if (url) {
+        tokens_.erase(*url);
+        if (cache_ && cache_->url == *url) {
             cache_.reset();
         }
     }
-    configureLocked();
 }
 
-void SensorService::browseStart(const SensorServerSettings& server)
+void SensorService::browseStart(const std::string& url, const std::string& typedToken)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!accepting_) {
         return;
     }
     // The user asked for the connection test, so the session is created here if the snapshot has not yet.
-    const std::string password = passwordLocked(server.host, server.port).password;
-    ensureSessionLocked().driver().browseStart(server, password);
+    const std::string token = typedToken.empty() ? tokenLocked(url).token : typedToken;
+    ensureSessionLocked().driver().browseStart(url, token);
 }
 
 void SensorService::browseStop()
@@ -142,7 +133,7 @@ void SensorService::browseStop()
     }
 }
 
-void SensorService::browseList(MqttBrowseCallback callback)
+void SensorService::browseList(HaBrowseCallback callback)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (session_) {
@@ -200,18 +191,17 @@ void SensorService::configureLocked()
         return;
     }
     const SensorServerSettings& server = last_->server;
-    // A disabled server gets no password: the driver is configured only to disconnect.
-    const std::string password = server.enabled ? passwordLocked(server.host, server.port).password : std::string();
-    MqttDriver& driver = session_->driver();
-    driver.configure(server, password, last_->items);
+    // A disabled server gets no token: the driver is configured only to disconnect.
+    const std::string token = server.enabled ? tokenLocked(server.url).token : std::string();
+    HaDriver& driver = session_->driver();
+    driver.configure(server, token, last_->items);
     driver.setSensorTick(lastTick_ ? std::optional<int64_t>(static_cast<int64_t>(*lastTick_)) : std::nullopt);
 }
 
-telaviva::SensorPasswordRead SensorService::passwordLocked(const std::string& host, uint16_t port)
+SensorTokenRead SensorService::tokenLocked(const std::string& url)
 {
-    const std::string key = passwordKey(host, port);
-    if (!cache_ || cache_->key != key) {
-        cache_ = CachedPassword{ key, passwords_.load(host, port) };
+    if (!cache_ || cache_->url != url) {
+        cache_ = CachedToken{ url, tokens_.load(url) };
     }
     return cache_->read;
 }

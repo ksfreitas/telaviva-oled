@@ -1,109 +1,89 @@
 import Foundation
 
-// The `sensors` settings object, the `sensors` snapshot key, the topic browse result and the editing rules of the
-// Sensors page. Pure: nothing here logs a host, user, password, topic or name.
+// The `sensors` settings object, the `sensors` snapshot key, the entity browse result and the editing rules of the
+// Sensors page. Pure: nothing here logs an address, token, entity ID or name.
 
 // MARK: - Settings
 
-/// The MQTT server the sensors are read from. Mirrors `settings.sensors.server`.
+/// The Home Assistant server the sensors are read from. Mirrors `settings.sensors.server`. `url` is the normalized address
+/// the core returns (`http://host[:port]` or `https://host[:port]`), or empty.
 struct SensorServer: Equatable {
     var enabled: Bool
-    var host: String
-    var port: Int
-    var username: String
-    var tls: Bool
+    var url: String
 
-    /// The core's defaults: disabled, no host, port 1883, no user, plain TCP.
-    static let defaults = SensorServer(enabled: false, host: "", port: 1_883, username: "", tls: false)
+    /// The core's defaults: disabled, no address.
+    static let defaults = SensorServer(enabled: false, url: "")
 
-    /// Host: 0 to 253 UTF-8 bytes, with no whitespace or control characters, no "/" (so no scheme) and no "@".
-    /// Empty is valid here; `isValid` requires a host while the server is enabled.
-    static func isValidHost(_ host: String) -> Bool {
-        guard host.utf8.count <= 253 else { return false }
-        return !host.unicodeScalars.contains { scalar in
-            scalar == "/" || scalar == "@"
-                || CharacterSet.whitespacesAndNewlines.contains(scalar)
-                || CharacterSet.controlCharacters.contains(scalar)
-        }
-    }
+    /// The longest address the core keeps, in UTF-8 bytes.
+    static let maximumURLBytes = 300
 
-    /// Port: 1 to 65535.
-    static func isValidPort(_ port: Int) -> Bool {
-        (1...65_535).contains(port)
-    }
-
-    /// Username: 0 to 128 UTF-8 bytes, with no NUL.
-    static func isValidUsername(_ username: String) -> Bool {
-        username.utf8.count <= 128 && !username.utf8.contains(0)
-    }
-
-    /// Whether the server can be saved: every field is valid, and a host is present while the server is enabled.
+    /// Whether the server can be saved: the address fits, and it is present while the server is enabled. The address
+    /// itself is normalized by the core (`HaBridge.normalizedURL`) before it is saved.
     var isValid: Bool {
-        SensorServer.isValidHost(host) && SensorServer.isValidPort(port)
-            && SensorServer.isValidUsername(username) && (!enabled || !host.isEmpty)
+        url.utf8.count <= SensorServer.maximumURLBytes && (!enabled || !url.isEmpty)
     }
 
-    /// The `server` object, exactly as the core reads it. The password is never part of it.
+    /// The `server` object, exactly as the core reads it. The token is never part of it.
     var json: [String: Any] {
-        ["enabled": enabled, "host": host, "port": port, "username": username, "tls": tls]
+        ["enabled": enabled, "url": url]
     }
 }
 
 extension SensorServer: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case enabled, host, port, username, tls
+        case enabled, url
     }
 
     /// Every key is optional on decode and takes its default when it is absent.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        host = try container.decodeIfPresent(String.self, forKey: .host) ?? ""
-        port = try container.decodeIfPresent(Int.self, forKey: .port) ?? 1_883
-        username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
-        tls = try container.decodeIfPresent(Bool.self, forKey: .tls) ?? false
+        url = try container.decodeIfPresent(String.self, forKey: .url) ?? ""
     }
 }
 
-/// The two kinds of sensor. A numeric sensor reads a number, a boolean sensor matches its text against `present` and `absent`.
+/// The two kinds of sensor: a number, or yes or no. The kind follows the domain of the entity the sensor reads.
 enum SensorKind: String, Equatable {
     case numeric
     case boolean
+
+    /// The kind an entity ID has by its domain, or nil for a domain no sensor can use. The lists are the core's.
+    static func forEntityID(_ entityID: String) -> SensorKind? {
+        guard let domain = SensorItem.domain(of: entityID) else { return nil }
+        switch domain {
+        case "sensor", "number", "input_number": return .numeric
+        case "binary_sensor", "input_boolean", "person", "device_tracker": return .boolean
+        default: return nil
+        }
+    }
 }
 
-/// One configured sensor, as in `settings.sensors.items`. `field` is "" for the whole message or a JSON Pointer.
-/// `present` and `absent` belong to boolean sensors only.
+/// One configured sensor, as in `settings.sensors.items`. `entityID` is the Home Assistant entity it reads.
 struct SensorItem: Equatable {
     var id: String
     var name: String
     var kind: SensorKind
-    var topic: String
-    var field: String
-    var availabilityTopic: String
-    var present: String?
-    var absent: String?
+    var entityID: String
 
-    /// The `items` entry, exactly as the core reads it. A numeric sensor carries no `present` or `absent`.
+    /// The domain of an entity ID (the text before the first dot), or nil when there is no dot.
+    static func domain(of entityID: String) -> String? {
+        guard let dot = entityID.firstIndex(of: ".") else { return nil }
+        return String(entityID[..<dot])
+    }
+
+    /// The `items` entry, exactly as the core reads it.
     var json: [String: Any] {
-        var object: [String: Any] = [
-            "id": id, "name": name, "kind": kind.rawValue, "topic": topic, "field": field,
-            "availability_topic": availabilityTopic
-        ]
-        if kind == .boolean {
-            object["present"] = present ?? ""
-            object["absent"] = absent ?? ""
-        }
-        return object
+        ["id": id, "name": name, "kind": kind.rawValue, "entity_id": entityID]
     }
 }
 
 extension SensorItem: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, kind, topic, field, present, absent
-        case availabilityTopic = "availability_topic"
+        case id, name, kind
+        case entityID = "entity_id"
     }
 
-    /// `id`, `name`, `kind` and `topic` are required. An unknown kind fails the item, so the whole object is refused.
+    /// `id`, `name`, `kind` and `entity_id` are required. An unknown kind fails the item, so the whole object is refused.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -114,11 +94,7 @@ extension SensorItem: Decodable {
                                                    debugDescription: "Unknown sensor kind")
         }
         kind = parsedKind
-        topic = try container.decode(String.self, forKey: .topic)
-        field = try container.decodeIfPresent(String.self, forKey: .field) ?? ""
-        availabilityTopic = try container.decodeIfPresent(String.self, forKey: .availabilityTopic) ?? ""
-        present = try container.decodeIfPresent(String.self, forKey: .present)
-        absent = try container.decodeIfPresent(String.self, forKey: .absent)
+        entityID = try container.decode(String.self, forKey: .entityID)
     }
 }
 
@@ -186,8 +162,7 @@ struct SensorSettings: Equatable {
     /// The longest sensor name, in characters after trimming.
     static let maxNameLength = 64
 
-    /// The `settings.sensors` object, exactly as the core accepts it. Numeric sensors carry no `present` or `absent`,
-    /// and an absent sensor id is sent as null.
+    /// The `settings.sensors` object, exactly as the core accepts it. An absent sensor id is sent as null.
     var json: [String: Any] {
         var monitorsJSON: [String: Any] = [:]
         for (monitorID, monitor) in monitors {
@@ -339,39 +314,51 @@ extension CorePresence {
     var needsAttention: Bool { problemKey != nil && problem != "sensor_waiting" }
 }
 
-// MARK: - Browse (topic list)
+// MARK: - Browse (entity list)
 
-/// One field of a topic that the browse session saw. `kinds` lists the sensor kinds the text suits, and `pair` is set
-/// when the text is one of two states.
-struct SensorBrowseField: Decodable, Equatable {
-    var field: String
+/// One entity that the browse session listed. `kind` is numeric or boolean; `deviceClass` and `unit` are nil when the
+/// entity has none; `text` is its state as the core reports it; `relevant` marks the entities the list shows by default.
+struct SensorBrowseEntity: Equatable {
+    var entityID: String
+    var name: String
+    var kind: SensorKind
+    var deviceClass: String?
+    var unit: String?
     var text: String
-    var kinds: [String]
-    var pair: [String]?
+    var relevant: Bool
 }
 
-/// One topic that the browse session saw, with its fields, the suggested availability topic and, when the core sends it,
-/// the monotonic time (the driver's clock, in milliseconds) of the last message on the topic.
-struct SensorBrowseTopic: Decodable, Equatable {
-    var topic: String
-    var retained: Bool
-    var fields: [SensorBrowseField]
-    var availabilityTopic: String?
-    var receivedAtMs: Int?
+extension SensorBrowseEntity: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case entityID = "entity_id"
+        case name, kind, unit, text, relevant
+        case deviceClass = "device_class"
+    }
 
-    enum CodingKeys: String, CodingKey {
-        case topic, retained, fields
-        case availabilityTopic = "availability_topic"
-        case receivedAtMs = "received_at_ms"
+    /// Every field the core sends is required except `device_class` and `unit`, which may be null.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        entityID = try container.decode(String.self, forKey: .entityID)
+        name = try container.decode(String.self, forKey: .name)
+        let kindText = try container.decode(String.self, forKey: .kind)
+        guard let parsedKind = SensorKind(rawValue: kindText) else {
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: container,
+                                                   debugDescription: "Unknown sensor kind")
+        }
+        kind = parsedKind
+        deviceClass = try container.decodeIfPresent(String.self, forKey: .deviceClass)
+        unit = try container.decodeIfPresent(String.self, forKey: .unit)
+        text = try container.decode(String.self, forKey: .text)
+        relevant = try container.decode(Bool.self, forKey: .relevant)
     }
 }
 
-/// The browse value of the MQTT core: the list of topics, and whether the limits cut it short.
+/// The browse value of the Home Assistant core: the entity list, and whether the limits cut it short.
 struct SensorBrowseResult: Decodable, Equatable {
     var state: String
     var error: String?
     var truncated: Bool
-    var topics: [SensorBrowseTopic]
+    var entities: [SensorBrowseEntity]
 }
 
 // MARK: - Editing rules
@@ -398,34 +385,24 @@ extension SensorSettings {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// A topic as the core accepts it: 1 to 256 UTF-8 bytes, with no "#", "+" or NUL.
-    static func isValidTopic(_ topic: String) -> Bool {
-        let hasWildcard = topic.unicodeScalars.contains(where: { $0 == "#" || $0 == "+" })
-        return !topic.isEmpty && topic.utf8.count <= 256 && !hasWildcard && !topic.utf8.contains(0)
-    }
+    /// The most UTF-8 bytes an entity ID may take, as the core accepts it.
+    static let maximumEntityIDBytes = 255
 
-    /// An availability topic: empty when the sensor has none, otherwise a valid topic.
-    static func isValidAvailabilityTopic(_ topic: String) -> Bool {
-        topic.isEmpty || isValidTopic(topic)
-    }
-
-    /// A field as the core accepts it: empty for the whole message, otherwise a JSON Pointer that starts with "/",
-    /// up to 256 UTF-8 bytes, with no NUL.
-    static func isValidField(_ field: String) -> Bool {
-        if field.isEmpty { return true }
-        return field.utf8.count <= 256 && field.hasPrefix("/") && !field.utf8.contains(0)
-    }
-
-    /// The two texts of a boolean sensor: 1 to 64 characters each, counted in Unicode scalars as the core counts them,
-    /// and not the same text when ASCII letters are folded to lower case.
-    static func isValidBooleanPair(_ present: String, _ absent: String) -> Bool {
-        guard (1...64).contains(present.unicodeScalars.count), (1...64).contains(absent.unicodeScalars.count) else {
+    /// An entity ID as the core accepts it: `<domain>.<object>`, with both parts of one or more letters a to z, digits
+    /// or underscores, at most 255 bytes, and a domain that a sensor can use. Upper-case letters are refused.
+    static func isValidEntityID(_ entityID: String) -> Bool {
+        guard entityID.utf8.count <= maximumEntityIDBytes else { return false }
+        let parts = entityID.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ part in !part.isEmpty && part.utf8.allSatisfy({ isEntityIDByte($0) }) })
+        else {
             return false
         }
-        let left = Array(present.utf8)
-        let right = Array(absent.utf8)
-        guard left.count == right.count else { return true }
-        return !zip(left, right).allSatisfy { pair in foldedASCII(pair.0) == foldedASCII(pair.1) }
+        return SensorKind.forEntityID(entityID) != nil
+    }
+
+    /// One byte of an entity ID part: a to z, 0 to 9 or an underscore.
+    private static func isEntityIDByte(_ byte: UInt8) -> Bool {
+        (97...122).contains(byte) || (48...57).contains(byte) || byte == 95
     }
 
     /// A new sensor id: "s-" and 8 random lowercase hex digits.
@@ -762,10 +739,4 @@ enum SensorBrightnessText {
 private func nullableText(_ value: String?) -> Any {
     guard let value else { return NSNull() }
     return value
-}
-
-/// The byte with ASCII capital letters folded to lower case; other bytes, including UTF-8 lead and continuation bytes,
-/// are returned as they are.
-private func foldedASCII(_ byte: UInt8) -> UInt8 {
-    (65...90).contains(byte) ? byte + 32 : byte
 }

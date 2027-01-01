@@ -919,7 +919,7 @@ struct AppController::Services {
     telaviva::WorkStationLocker sessionLocker;
     std::unique_ptr<telaviva::LockCoordinator> lockCoordinator;
 
-    // ---- MQTT sensors (T027). Built in the constructor, before the session and power callbacks, which reach it
+    // ---- Home Assistant sensors (T027). Built in the constructor, before the session and power callbacks, which reach it
     // through s.sensors. It creates no session until a snapshot carries a sensor configuration; stop() ends it in
     // shutdown(), before the bridge drains, and it is reset after the snapshot thread has been joined. ----
     std::unique_ptr<SensorService> sensors;
@@ -1681,7 +1681,7 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     s.keepAwake = std::make_shared<KeepAwakeController>(*s.keepAwakeBackend, s.scheduler, s.clock);
     const std::weak_ptr<Win32KeepAwakeBackend> keepAwakeBackendWeak = s.keepAwakeBackend;
 
-    // The MQTT service submits its sensor ticks through the bridge, which outlives it: shutdown() stops it before the
+    // The Home Assistant service submits its sensor ticks through the bridge, which outlives it: shutdown() stops it before the
     // bridge drains. Nothing connects until a snapshot carries a sensor configuration.
     {
         CoreBridge* sensorBridge = s.bridge.get();
@@ -1718,7 +1718,7 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
             backend->setSystemSleeping(false);
             reportKeepAwakeSession();
         }
-        // The MQTT session reconnects at once after a wake. Session lock events are not routed to it, so a lock never stops it.
+        // The Home Assistant session reconnects at once after a wake. Session lock events are not routed to it, so a lock never stops it.
         s.sensors->resume();
     };
     // Runs in the suspend notification with a tight time budget, so it does nothing else.
@@ -1727,7 +1727,7 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
             backend->setSystemSleeping(true);
             reportKeepAwakeSession();
         }
-        // Only posts work to the MQTT executor, so the budget holds.
+        // Only posts work to the Home Assistant executor, so the budget holds.
         s.sensors->suspend();
     };
     events.onSessionLock = [this, &s, keepAwakeBackendWeak](bool locked) {
@@ -1949,7 +1949,7 @@ AppController::AppController(PlatformWindow& window, std::function<void(FlyoutSt
     // thread, so no lock of publish() is held.
     s.bridge->addSink([this, &s](const Snapshot& snapshot) {
         s.publish(snapshot);
-        // The MQTT session takes its server and sensor settings, and its next tick, from the same snapshot.
+        // The Home Assistant session takes its server and sensor settings, and its next tick, from the same snapshot.
         s.sensors->publish(snapshot.settings.sensors, snapshot.sensors.nextTickInMs);
         // A core that stays suspended re-reports the local state, as the macOS menu bar does. A camera that rests
         // because the sensor sees someone is suspended too.
@@ -2000,7 +2000,7 @@ AppController::~AppController()
     // Joins the snapshot thread, which still calls ddc, controls, driver and calibration. The driver and the
     // controls must outlive this join, because publish() calls them on that thread.
     s.bridge.reset();
-    // The MQTT session was stopped in shutdown(), and the snapshot thread that used it has now been joined.
+    // The Home Assistant session was stopped in shutdown(), and the snapshot thread that used it has now been joined.
     s.sensors.reset();
     // Keep awake goes after the join, since the snapshot thread reaches it through the sink until then. The
     // controller goes first, because it releases the request through the backend.
@@ -2152,7 +2152,7 @@ void AppController::shutdown()
     s.screensaverOs.reset();
     // Closes the camera and cancels its timers while the core still drains.
     s.driver->shutdown();
-    // The MQTT session closes its connections and stops before the bridge drains, because its executor submits
+    // The Home Assistant session closes its connections and stops before the bridge drains, because its executor submits
     // through the bridge. The snapshot thread stops using it from here on.
     s.sensors->stop();
     // The controls stop before the protection flush and the core drain: no later draft, key or DDC
@@ -2356,21 +2356,21 @@ std::shared_ptr<telaviva::SensorPointSession> AppController::beginSensorPoint(co
     return s.sensorPoint;
 }
 
-// ---- MQTT sensors, for the Sensors page and the Add sensor dialog. The service keeps the password; the pages never get it back. ----
+// ---- Home Assistant sensors, for the Sensors page and the Add sensor dialog. The service keeps the token; the pages never get it back. ----
 
 uint64_t AppController::sensorNowMs()
 {
     return services_->sensors->nowMs();
 }
 
-telaviva::SensorPasswordStatus AppController::sensorPasswordStatus(const std::string& host, uint16_t port)
+telaviva::SensorTokenStatus AppController::sensorTokenStatus(const std::string& url)
 {
-    return services_->sensors->passwordStatus(host, port);
+    return services_->sensors->tokenStatus(url);
 }
 
-bool AppController::saveSensorPassword(const std::string& host, uint16_t port, const std::string& password)
+bool AppController::saveSensorToken(const std::string& url, const std::string& token)
 {
-    return services_->sensors->savePassword(host, port, password);
+    return services_->sensors->saveToken(url, token);
 }
 
 void AppController::sensorServerChanged(const telaviva::SensorServerSettings& previous, const telaviva::SensorServerSettings& updated)
@@ -2378,9 +2378,9 @@ void AppController::sensorServerChanged(const telaviva::SensorServerSettings& pr
     services_->sensors->serverChanged(previous, updated);
 }
 
-void AppController::startSensorBrowse(const telaviva::SensorServerSettings& server)
+void AppController::startSensorBrowse(const std::string& url, const std::string& typedToken)
 {
-    services_->sensors->browseStart(server);
+    services_->sensors->browseStart(url, typedToken);
 }
 
 void AppController::stopSensorBrowse()
@@ -2388,12 +2388,12 @@ void AppController::stopSensorBrowse()
     services_->sensors->browseStop();
 }
 
-void AppController::listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)> onResult)
+void AppController::listSensorEntities(std::function<void(const telaviva::HaBrowseSnapshot&)> onResult)
 {
     Services& s = *services_;
     // The executor delivers the result on its own thread; it is handed to the UI thread here. postToUi drops a result
     // that arrives after the controller starts to go.
-    s.sensors->browseList([ui = s.ui, onResult = std::move(onResult)](const telaviva::MqttBrowseSnapshot& snapshot) {
+    s.sensors->browseList([ui = s.ui, onResult = std::move(onResult)](const telaviva::HaBrowseSnapshot& snapshot) {
         postToUi(*ui, [onResult, snapshot] { onResult(snapshot); });
     });
 }

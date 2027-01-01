@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use telaviva_core::ffi::{
-    self, TvBuffer, TvCameraLifecycle, TvControls, TvCore, TvMqtt, TvSnapshotReady,
+    self, TvBuffer, TvCameraLifecycle, TvControls, TvCore, TvHa, TvSnapshotReady,
 };
 
 const HEADER: &str = include_str!("../../../include/telaviva_core.h");
@@ -60,18 +60,18 @@ fn exports() -> Vec<Export> {
         *mut TvBuffer,
     ) -> i32 = ffi::tv_controls_step;
     let controls_destroy: unsafe extern "C" fn(*mut TvControls) = ffi::tv_controls_destroy;
-    let mqtt_create: unsafe extern "C" fn(u32, *mut *mut TvMqtt) -> i32 = ffi::tv_mqtt_create;
-    let mqtt_step: unsafe extern "C" fn(*mut TvMqtt, *const u8, usize, *mut TvBuffer) -> i32 =
-        ffi::tv_mqtt_step;
-    let mqtt_receive: unsafe extern "C" fn(
-        *mut TvMqtt,
+    let ha_create: unsafe extern "C" fn(u32, *mut *mut TvHa) -> i32 = ffi::tv_ha_create;
+    let ha_step: unsafe extern "C" fn(*mut TvHa, *const u8, usize, *mut TvBuffer) -> i32 =
+        ffi::tv_ha_step;
+    let ha_receive: unsafe extern "C" fn(
+        *mut TvHa,
         u64,
         u64,
         *const u8,
         usize,
         *mut TvBuffer,
-    ) -> i32 = ffi::tv_mqtt_receive;
-    let mqtt_destroy: unsafe extern "C" fn(*mut TvMqtt) = ffi::tv_mqtt_destroy;
+    ) -> i32 = ffi::tv_ha_receive;
+    let ha_destroy: unsafe extern "C" fn(*mut TvHa) = ffi::tv_ha_destroy;
     let core_version: unsafe extern "C" fn(*mut TvBuffer) -> i32 = ffi::tv_core_version;
     let update_evaluate: unsafe extern "C" fn(
         *const u8,
@@ -153,24 +153,24 @@ fn exports() -> Vec<Export> {
             address: controls_destroy as usize,
         },
         Export {
-            name: "tv_mqtt_create",
-            prototype: "int32_t tv_mqtt_create(uint32_t, TvMqtt **)",
-            address: mqtt_create as usize,
+            name: "tv_ha_create",
+            prototype: "int32_t tv_ha_create(uint32_t, TvHa **)",
+            address: ha_create as usize,
         },
         Export {
-            name: "tv_mqtt_step",
-            prototype: "int32_t tv_mqtt_step(TvMqtt *, const uint8_t *, size_t, TvBuffer *)",
-            address: mqtt_step as usize,
+            name: "tv_ha_step",
+            prototype: "int32_t tv_ha_step(TvHa *, const uint8_t *, size_t, TvBuffer *)",
+            address: ha_step as usize,
         },
         Export {
-            name: "tv_mqtt_receive",
-            prototype: "int32_t tv_mqtt_receive(TvMqtt *, uint64_t, uint64_t, const uint8_t *, size_t, TvBuffer *)",
-            address: mqtt_receive as usize,
+            name: "tv_ha_receive",
+            prototype: "int32_t tv_ha_receive(TvHa *, uint64_t, uint64_t, const uint8_t *, size_t, TvBuffer *)",
+            address: ha_receive as usize,
         },
         Export {
-            name: "tv_mqtt_destroy",
-            prototype: "void tv_mqtt_destroy(TvMqtt *)",
-            address: mqtt_destroy as usize,
+            name: "tv_ha_destroy",
+            prototype: "void tv_ha_destroy(TvHa *)",
+            address: ha_destroy as usize,
         },
         Export {
             name: "tv_core_version",
@@ -602,7 +602,7 @@ fn header_constants_match_rust_status_codes() {
 #[test]
 fn header_declares_opaque_handles_as_incomplete_types() {
     let header = parse_header(HEADER);
-    for handle in ["TvCore", "TvCameraLifecycle", "TvControls", "TvMqtt"] {
+    for handle in ["TvCore", "TvCameraLifecycle", "TvControls", "TvHa"] {
         assert!(
             header.opaque.contains(handle),
             "include/telaviva_core.h must declare {handle} as an incomplete typedef"

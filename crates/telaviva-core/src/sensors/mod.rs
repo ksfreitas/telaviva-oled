@@ -1,5 +1,5 @@
-//! MQTT sensors as brightness and presence sources. This module holds the `sensors` settings
-//! object and the runtime state that the `sensor_state` and `sensor_tick` commands update.
+//! Home Assistant sensors as brightness and presence sources. This module holds the `sensors`
+//! settings object and the runtime state that the `sensor_state` and `sensor_tick` commands update.
 
 pub(crate) mod follow;
 pub(crate) mod presence;
@@ -10,28 +10,28 @@ use self::settings::{SensorItem, SensorPoint, SensorSettings};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-// Limits and words of the sensor commands, from specs/archived/mqtt-sensor-sources/contracts.md.
+// Limits and words of the sensor commands, from specs/archived/home-assistant-sensors/contracts.md.
+// Their rules are unchanged from the archived MQTT contracts.
 const MAX_STATE_VALUES: usize = 32;
 // Monitors that may be calibrating at once. A calibration for another monitor is accepted, unstored.
 const MAX_CALIBRATING: usize = 64;
 const CONNECTIONS: [&str; 4] = ["disabled", "connecting", "connected", "disconnected"];
 const STATUSES: [&str; 4] = ["ok", "waiting", "offline", "invalid"];
-const ERROR_CODES: [&str; 10] = [
+const ERROR_CODES: [&str; 9] = [
     "unreachable",
     "host_not_found",
     "local_network_denied",
     "tls_untrusted",
     "tls_failed",
     "auth",
-    "rejected",
     "subscribe_denied",
     "protocol",
     "closed",
 ];
 const VALUE_FIELDS: [&str; 5] = ["id", "status", "value", "live", "received_at_ms"];
 
-/// The sensor state of the core: the clock of the sensor commands, the MQTT connection, and every
-/// configured sensor with its last reported state, in settings order.
+/// The sensor state of the core: the clock of the sensor commands, the Home Assistant connection,
+/// and every configured sensor with its last reported state, in settings order.
 pub(crate) struct SensorRuntime {
     /// Latest accepted `at_ms`. It never moves backward.
     clock_ms: u64,
@@ -83,7 +83,8 @@ impl Default for Reading {
     }
 }
 
-/// A value of a numeric or boolean sensor. Shared with the MQTT session, which reads the values.
+/// A value of a numeric or boolean sensor. Shared with the Home Assistant session, which reads
+/// the values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SensorValue {
     Number(f64),
@@ -180,7 +181,7 @@ impl SensorRuntime {
         self.clock_ms
     }
 
-    /// The MQTT connection state.
+    /// The Home Assistant connection state.
     pub(crate) fn connection(&self) -> &'static str {
         self.connection
     }
@@ -366,8 +367,8 @@ fn configured_source<'a>(
     (points.len() >= 2).then_some((sensor_id, points.as_slice()))
 }
 
-/// The numeric value of a sensor when it can drive a monitor: the MQTT connection is up and the
-/// sensor's status is ok.
+/// The numeric value of a sensor when it can drive a monitor: the Home Assistant connection is up
+/// and the sensor's status is ok.
 fn reading_value(slots: &[Slot], connection: &str, sensor_id: &str) -> Option<f64> {
     if connection != "connected" {
         return None;

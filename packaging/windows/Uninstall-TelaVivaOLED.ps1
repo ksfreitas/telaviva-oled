@@ -6,8 +6,9 @@ Removes TelaViva OLED for the current user.
 Stops TelaViva.exe only when it runs from the install folder. Then it removes the HKCU Run
 value that launch at login writes, the Start menu shortcut, the Settings > Apps entry and the
 install folder. The settings, calibration and logs folder (%LOCALAPPDATA%\TelaVivaOLED), the
-HKCU\Software\TelaVivaOLED registry key and the saved MQTT sensor passwords (generic Credential Manager
-entries named TelaVivaOLED/mqtt/...) are kept unless -RemoveUserData is given. Nothing else is changed.
+HKCU\Software\TelaVivaOLED registry key and the saved sensor credentials (generic Credential Manager
+entries named TelaVivaOLED/homeassistant/... and the older TelaVivaOLED/mqtt/...) are kept unless
+-RemoveUserData is given. Nothing else is changed.
 
 When this script runs from inside the install folder, it copies itself to %TEMP%, runs that
 copy, waits for it and returns its exit code. The install folder can then be deleted.
@@ -21,7 +22,8 @@ otherwise %LOCALAPPDATA%\Programs\TelaVivaOLED.
 
 .PARAMETER RemoveUserData
 Also delete %LOCALAPPDATA%\TelaVivaOLED, the HKCU\Software\TelaVivaOLED registry key and the saved
-MQTT sensor passwords (Credential Manager entries whose name starts with TelaVivaOLED/mqtt/).
+sensor credentials (Credential Manager entries whose name starts with TelaVivaOLED/homeassistant/, and
+the older TelaVivaOLED/mqtt/ entries).
 Interactive runs ask for a typed DELETE first.
 With -Quiet the switch pair is the consent, and nothing is asked.
 
@@ -55,10 +57,11 @@ $uninstallKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\T
 $shortcutName = 'TelaViva OLED.lnk'
 # The app's per-user settings key (AppController writes it under HKCU\Software\TelaVivaOLED). Only -RemoveUserData deletes it.
 $userKeyPath = 'HKCU:\Software\TelaVivaOLED'
-# The saved MQTT passwords: one generic Credential Manager entry per server, named <prefix><host>:<port>
-# (native/windows/Platform/SensorPasswordStore.h). They are listed with CredEnumerateW, not cmdkey, so the
-# match does not depend on the language of cmdkey's output.
-$credentialPrefix = 'TelaVivaOLED/mqtt/'
+# The saved sensor credentials: one generic Credential Manager entry per Home Assistant address, named
+# <prefix><normalized address> (native/windows/Platform/SensorTokenStore.h). The credentials saved by an earlier
+# version's sensor support, named TelaVivaOLED/mqtt/<host>:<port>, are removed too. They are listed with CredEnumerateW, not
+# cmdkey, so the match does not depend on the language of cmdkey's output.
+$credentialPrefixes = @('TelaVivaOLED/homeassistant/', 'TelaVivaOLED/mqtt/')
 $credentialNativeSource = @'
 using System;
 using System.Collections.Generic;
@@ -165,16 +168,20 @@ function Add-Failure {
     [Console]::Error.WriteLine("ERROR: $Step failed: $Message")
 }
 
-# Target names of the saved MQTT passwords. Throws when the Credential Manager cannot be listed.
-function Get-SavedMqttPasswordTargets {
+# Target names of the saved sensor credentials. Throws when the Credential Manager cannot be listed.
+function Get-SavedSensorTargets {
     if (-not ('TelaVivaOLED.CredentialNative' -as [type])) {
         Add-Type -TypeDefinition $credentialNativeSource -Language CSharp
     }
-    return [TelaVivaOLED.CredentialNative]::ListGenericTargets($credentialPrefix)
+    $targets = @()
+    foreach ($prefix in $credentialPrefixes) {
+        $targets += @([TelaVivaOLED.CredentialNative]::ListGenericTargets($prefix))
+    }
+    return $targets
 }
 
-# Deletes one saved MQTT password by its target name. Throws when the entry cannot be deleted.
-function Remove-SavedMqttPassword {
+# Deletes one saved sensor credential by its target name. Throws when the entry cannot be deleted.
+function Remove-SavedSensorCredential {
     param([string]$Target)
     [TelaVivaOLED.CredentialNative]::DeleteGeneric($Target)
 }
@@ -331,23 +338,23 @@ try {
         }
     }
 
-    # The per-user data is the settings, calibration and logs folder, the registry key and the saved MQTT passwords.
+    # The per-user data is the settings, calibration and logs folder, the registry key and the saved sensor credentials.
     # -RemoveUserData deletes all of them after one consent (a typed DELETE, or the Quiet pair). Each deletion is its
     # own step, so a failure in one does not skip the others. An item that is absent is skipped without a message.
     $dataDir = Join-Path $env:LOCALAPPDATA 'TelaVivaOLED'
-    $mqttTargets = @()
+    $sensorTargets = @()
     try {
-        $mqttTargets = @(Get-SavedMqttPasswordTargets)
+        $sensorTargets = @(Get-SavedSensorTargets)
     }
     catch {
-        Add-Failure 'List the saved MQTT passwords' $_.Exception.Message
+        Add-Failure 'List the saved sensor credentials' $_.Exception.Message
     }
     try {
         $userDataItems = @()
         if (Test-Path -LiteralPath $dataDir -PathType Container) { $userDataItems += $dataDir }
         if (Test-Path -LiteralPath $userKeyPath) { $userDataItems += $userKeyPath }
         $userDataParts = @($userDataItems)
-        if ($mqttTargets.Count -gt 0) { $userDataParts += "$($mqttTargets.Count) saved MQTT password(s) in Credential Manager" }
+        if ($sensorTargets.Count -gt 0) { $userDataParts += "$($sensorTargets.Count) saved sensor credential(s) in Credential Manager" }
         $userDataList = $userDataParts -join ' and '
         if ($RemoveUserData -and $userDataParts.Count -gt 0) {
             if ($WhatIfPreference) {
@@ -369,13 +376,13 @@ try {
                             Add-Failure "Remove $item" $_.Exception.Message
                         }
                     }
-                    foreach ($target in $mqttTargets) {
+                    foreach ($target in $sensorTargets) {
                         try {
-                            Remove-SavedMqttPassword -Target $target
-                            Write-Host 'Deleted: a saved MQTT password'
+                            Remove-SavedSensorCredential -Target $target
+                            Write-Host 'Deleted: a saved sensor credential'
                         }
                         catch {
-                            Add-Failure 'Remove a saved MQTT password' $_.Exception.Message
+                            Add-Failure 'Remove a saved sensor credential' $_.Exception.Message
                         }
                     }
                 }

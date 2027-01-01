@@ -1,12 +1,11 @@
 #include "TestHarness.h"
 
-#include "Platform/IMqttTransport.h"
-#include "Platform/StreamSocketTransport.h"
+#include "Platform/IHaTransport.h"
+#include "Platform/WebSocketTransport.h"
 
 #include <windows.h>
 #include <objbase.h>
 
-#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -25,15 +24,15 @@
 
 #pragma comment(lib, "ole32.lib")
 
-using telaviva::IMqttTransportSink;
-using telaviva::StreamSocketTransport;
+using telaviva::IHaTransportSink;
+using telaviva::WebSocketTransport;
 
 namespace {
 
 using namespace std::chrono_literals;
 
-// Makes this thread a multithreaded apartment, which StreamSocket needs. Plain COM is used rather
-// than C++/WinRT, because the Tests project has no C++/WinRT package of its own.
+// Makes this thread a multithreaded apartment, which the WinRT socket needs. Plain COM is used rather than
+// C++/WinRT, because the Tests project has no C++/WinRT package of its own.
 void initApartment()
 {
     // S_FALSE means the thread already had the apartment; a different mode is reported by the checks that follow.
@@ -45,21 +44,21 @@ struct TransportEvent {
     enum class Kind { Opened, Received, Closed };
     Kind kind = Kind::Opened;
     uint64_t connection = 0;
-    std::vector<uint8_t> bytes;
+    std::string text;
     std::optional<std::string> error;
 };
 
 // Records the sink's events. Safe to read while transport threads write.
-class EventLog final : public IMqttTransportSink {
+class EventLog final : public IHaTransportSink {
 public:
     void onOpened(uint64_t connection) override
     {
         add(TransportEvent{TransportEvent::Kind::Opened, connection, {}, std::nullopt});
     }
 
-    void onReceived(uint64_t connection, std::vector<uint8_t> bytes) override
+    void onReceived(uint64_t connection, std::string text) override
     {
-        add(TransportEvent{TransportEvent::Kind::Received, connection, std::move(bytes), std::nullopt});
+        add(TransportEvent{TransportEvent::Kind::Received, connection, std::move(text), std::nullopt});
     }
 
     void onClosed(uint64_t connection, std::optional<std::string> error) override
@@ -116,16 +115,34 @@ private:
 
 bool hasOpened(const std::vector<TransportEvent>& events, uint64_t connection)
 {
-    return std::any_of(events.begin(), events.end(), [connection](const TransportEvent& event) {
-        return event.kind == TransportEvent::Kind::Opened && event.connection == connection;
-    });
+    for (const TransportEvent& event : events) {
+        if (event.kind == TransportEvent::Kind::Opened && event.connection == connection) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool hasClosed(const std::vector<TransportEvent>& events, uint64_t connection)
 {
-    return std::any_of(events.begin(), events.end(), [connection](const TransportEvent& event) {
-        return event.kind == TransportEvent::Kind::Closed && event.connection == connection;
-    });
+    for (const TransportEvent& event : events) {
+        if (event.kind == TransportEvent::Kind::Closed && event.connection == connection) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a text message containing the fragment has arrived on the connection.
+bool receivedContaining(const std::vector<TransportEvent>& events, uint64_t connection, const std::string& fragment)
+{
+    for (const TransportEvent& event : events) {
+        if (event.kind == TransportEvent::Kind::Received && event.connection == connection &&
+            event.text.find(fragment) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The error of the first closed event for a connection.
@@ -139,48 +156,6 @@ std::optional<std::string> closedError(const std::vector<TransportEvent>& events
     return std::nullopt;
 }
 
-// Every byte received on one connection, in order.
-std::vector<uint8_t> receivedOn(const std::vector<TransportEvent>& events, uint64_t connection)
-{
-    std::vector<uint8_t> all;
-    for (const TransportEvent& event : events) {
-        if (event.kind == TransportEvent::Kind::Received && event.connection == connection) {
-            all.insert(all.end(), event.bytes.begin(), event.bytes.end());
-        }
-    }
-    return all;
-}
-
-bool containsBytes(const std::vector<uint8_t>& haystack, const std::vector<uint8_t>& needle)
-{
-    return std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end()) != haystack.end();
-}
-
-// MQTT 3.1.1 CONNECT with clean session and a 60 s keep-alive. Bodies here stay under 128 bytes.
-std::vector<uint8_t> connectPacket(const std::string& clientId)
-{
-    std::vector<uint8_t> body{0x00, 0x04, 'M', 'Q', 'T', 'T', 0x04, 0x02, 0x00, 0x3C};
-    body.push_back(static_cast<uint8_t>(clientId.size() >> 8));
-    body.push_back(static_cast<uint8_t>(clientId.size() & 0xFF));
-    body.insert(body.end(), clientId.begin(), clientId.end());
-    std::vector<uint8_t> packet{0x10, static_cast<uint8_t>(body.size())};
-    packet.insert(packet.end(), body.begin(), body.end());
-    return packet;
-}
-
-// SUBSCRIBE with one filter at QoS 0.
-std::vector<uint8_t> subscribePacket(uint16_t packetId, const std::string& filter)
-{
-    std::vector<uint8_t> body{static_cast<uint8_t>(packetId >> 8), static_cast<uint8_t>(packetId & 0xFF)};
-    body.push_back(static_cast<uint8_t>(filter.size() >> 8));
-    body.push_back(static_cast<uint8_t>(filter.size() & 0xFF));
-    body.insert(body.end(), filter.begin(), filter.end());
-    body.push_back(0x00);
-    std::vector<uint8_t> packet{0x82, static_cast<uint8_t>(body.size())};
-    packet.insert(packet.end(), body.begin(), body.end());
-    return packet;
-}
-
 // Finds the test server script: the repository's tools/tests folder, searched upward from the test executable.
 std::filesystem::path findServerScript()
 {
@@ -191,7 +166,7 @@ std::filesystem::path findServerScript()
     }
     std::filesystem::path dir = std::filesystem::path(std::wstring(module, length)).parent_path();
     for (int depth = 0; depth < 8 && !dir.empty(); ++depth, dir = dir.parent_path()) {
-        const std::filesystem::path candidate = dir / L"tools" / L"tests" / L"mqtt-test-server.mjs";
+        const std::filesystem::path candidate = dir / L"tools" / L"tests" / L"ha-test-server.mjs";
         std::error_code ec;
         if (std::filesystem::exists(candidate, ec)) {
             return candidate;
@@ -200,16 +175,17 @@ std::filesystem::path findServerScript()
     return {};
 }
 
-// The Node test server on loopback, run as a hidden child process. Its stdin and stdout are pipes.
-class NodeMqttServer {
+// The Node test server on loopback, run as a hidden child process. Its standard input is a pipe the test writes
+// commands to. Its standard output is drained by a thread, so waitForLine can find the lines it prints later.
+class NodeHaServer {
 public:
     enum class Start { Started, NotInstalled, Failed };
 
-    NodeMqttServer() = default;
-    ~NodeMqttServer() { stop(); }
+    NodeHaServer() = default;
+    ~NodeHaServer() { stop(); }
 
-    NodeMqttServer(const NodeMqttServer&) = delete;
-    NodeMqttServer& operator=(const NodeMqttServer&) = delete;
+    NodeHaServer(const NodeHaServer&) = delete;
+    NodeHaServer& operator=(const NodeHaServer&) = delete;
 
     Start start(const std::filesystem::path& script)
     {
@@ -256,35 +232,16 @@ public:
         }
         CloseHandle(info.hThread);
         process_ = info.hProcess;
+        reader_ = std::thread([this] { drainStdout(); });
 
         // The server prints "listening <port>" once it is accepting connections.
-        std::string line;
-        const ULONGLONG deadline = GetTickCount64() + 10000;
-        while (GetTickCount64() < deadline) {
-            DWORD available = 0;
-            if (!PeekNamedPipe(stdoutRead_, nullptr, 0, nullptr, &available, nullptr)) {
-                break;
-            }
-            if (available == 0) {
-                if (WaitForSingleObject(process_, 0) == WAIT_OBJECT_0) {
-                    break;
-                }
-                Sleep(10);
-                continue;
-            }
-            char c = 0;
-            DWORD read = 0;
-            if (!ReadFile(stdoutRead_, &c, 1, &read, nullptr) || read == 0 || c == '\n') {
-                break;
-            }
-            line.push_back(c);
-        }
-        const std::string prefix = "listening ";
-        if (line.compare(0, prefix.size(), prefix) != 0) {
+        const std::optional<std::string> listening = waitForLine(
+            [](const std::string& line) { return line.rfind("listening ", 0) == 0; }, 10s);
+        if (!listening) {
             stop();
             return Start::Failed;
         }
-        const unsigned long port = std::strtoul(line.c_str() + prefix.size(), nullptr, 10);
+        const unsigned long port = std::strtoul(listening->c_str() + std::string("listening ").size(), nullptr, 10);
         if (port == 0 || port > 65535) {
             stop();
             return Start::Failed;
@@ -305,18 +262,73 @@ public:
                written == static_cast<DWORD>(text.size());
     }
 
+    // Waits until a line printed by the server matches, and returns it. Lines printed before the call count too.
+    std::optional<std::string> waitForLine(const std::function<bool(const std::string&)>& match,
+                                           std::chrono::milliseconds timeout)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        std::optional<std::string> found;
+        changed_.wait_for(lock, timeout, [&] {
+            for (const std::string& line : lines_) {
+                if (match(line)) {
+                    found = line;
+                    return true;
+                }
+            }
+            return ended_;
+        });
+        return found;
+    }
+
     void stop()
     {
         if (process_ != nullptr) {
             sendLine(R"({"cmd":"quit"})");
             if (WaitForSingleObject(process_, 3000) != WAIT_OBJECT_0) {
                 TerminateProcess(process_, 1);
+                WaitForSingleObject(process_, 3000);
             }
+        }
+        // The reader ends once the child's end of the standard output pipe is closed.
+        if (stdinWrite_ != nullptr) {
+            CloseHandle(stdinWrite_);
+            stdinWrite_ = nullptr;
+        }
+        if (reader_.joinable()) {
+            reader_.join();
         }
         closeHandles();
     }
 
 private:
+    // Reads the standard output line by line until the pipe ends, and keeps every line.
+    void drainStdout()
+    {
+        std::string line;
+        char c = 0;
+        DWORD read = 0;
+        while (ReadFile(stdoutRead_, &c, 1, &read, nullptr) && read == 1) {
+            if (c == '\n') {
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    lines_.push_back(line);
+                }
+                changed_.notify_all();
+                line.clear();
+            } else {
+                line.push_back(c);
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ended_ = true;
+        }
+        changed_.notify_all();
+    }
+
     void closeHandles()
     {
         for (HANDLE* handle : {&process_, &stdinWrite_, &stdoutRead_}) {
@@ -330,12 +342,22 @@ private:
     HANDLE process_ = nullptr;
     HANDLE stdinWrite_ = nullptr;
     HANDLE stdoutRead_ = nullptr;
+    std::thread reader_;
     uint16_t port_ = 0;
+    mutable std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<std::string> lines_;
+    bool ended_ = false;
 };
+
+std::string wsUrl(uint16_t port)
+{
+    return "ws://127.0.0.1:" + std::to_string(port) + "/api/websocket";
+}
 
 }  // namespace
 
-TEST(mqtt_transport_connects_exchanges_connack_and_receives_live_and_retained_messages)
+TEST(ha_transport_connects_authenticates_and_exchanges_text_messages)
 {
     initApartment();
     const std::filesystem::path script = findServerScript();
@@ -343,117 +365,145 @@ TEST(mqtt_transport_connects_exchanges_connack_and_receives_live_and_retained_me
     if (script.empty()) {
         return;
     }
-    NodeMqttServer node;
-    const NodeMqttServer::Start started = node.start(script);
-    if (started == NodeMqttServer::Start::NotInstalled) {
-        MISSING_TOOL("mqtt_transport: node is not on PATH, so the broker checks were skipped");
+    NodeHaServer node;
+    const NodeHaServer::Start started = node.start(script);
+    if (started == NodeHaServer::Start::NotInstalled) {
+        MISSING_TOOL("ha_transport: node is not on PATH, so the server checks were skipped");
         return;
     }
-    CHECK(started == NodeMqttServer::Start::Started);
-    if (started != NodeMqttServer::Start::Started) {
+    CHECK(started == NodeHaServer::Start::Started);
+    if (started != NodeHaServer::Start::Started) {
         return;
     }
 
     EventLog log;
-    StreamSocketTransport transport;
+    WebSocketTransport transport;
     transport.setSink(&log);
-    const uint16_t port = node.port();
-
-    // First client: CONNECT, then SUBSCRIBE; a publish reaches it live.
-    transport.open(1, "127.0.0.1", port, false);
+    transport.open(1, wsUrl(node.port()));
     CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) { return hasOpened(e, 1); }, 10s));
-    transport.send(1, connectPacket("telaviva-test-1"));
-    const std::vector<uint8_t> connack{0x20, 0x02, 0x00, 0x00};
-    CHECK(log.waitUntil([&connack](const std::vector<TransportEvent>& e) {
-        return containsBytes(receivedOn(e, 1), connack);
-    }, 10s));
-    transport.send(1, subscribePacket(1, "a/b"));
-    const std::vector<uint8_t> suback{0x90, 0x03, 0x00, 0x01, 0x00};
-    CHECK(log.waitUntil([&suback](const std::vector<TransportEvent>& e) {
-        return containsBytes(receivedOn(e, 1), suback);
+    CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) {
+        return receivedContaining(e, 1, "\"type\":\"auth_required\"");
     }, 10s));
 
-    // The publish is stored as retained and delivered to the subscriber at QoS 0, without the retain flag.
-    CHECK(node.sendLine(R"({"cmd":"publish","topic":"a/b","payload":"hello","retain":true})"));
-    const std::vector<uint8_t> live{0x30, 0x0A, 0x00, 0x03, 'a', '/', 'b', 'h', 'e', 'l', 'l', 'o'};
-    CHECK(log.waitUntil([&live](const std::vector<TransportEvent>& e) {
-        return containsBytes(receivedOn(e, 1), live);
+    // The token is sent as a text message; the answer is a whole text message too.
+    transport.send(1, R"({"type":"auth","access_token":"tv-ha-test-token"})");
+    CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) {
+        return receivedContaining(e, 1, "\"type\":\"auth_ok\"");
+    }, 10s));
+    transport.send(1, R"({"id":1,"type":"get_states"})");
+    CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) {
+        return receivedContaining(e, 1, "\"id\":1,\"type\":\"result\",\"success\":true");
     }, 10s));
 
-    // A second client that subscribes later receives the retained copy, with the retain flag set.
-    transport.open(2, "127.0.0.1", port, false);
-    CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) { return hasOpened(e, 2); }, 10s));
-    transport.send(2, connectPacket("telaviva-test-2"));
-    CHECK(log.waitUntil([&connack](const std::vector<TransportEvent>& e) {
-        return containsBytes(receivedOn(e, 2), connack);
-    }, 10s));
-    transport.send(2, subscribePacket(1, "a/b"));
-    const std::vector<uint8_t> retained{0x31, 0x0A, 0x00, 0x03, 'a', '/', 'b', 'h', 'e', 'l', 'l', 'o'};
-    CHECK(log.waitUntil([&retained](const std::vector<TransportEvent>& e) {
-        return containsBytes(receivedOn(e, 2), retained);
-    }, 10s));
-
-    // After close(), nothing more is delivered for either connection.
+    // After close(), nothing more is delivered for the connection.
     transport.close(1);
-    transport.close(2);
     log.markCloseCalled();
     std::this_thread::sleep_for(200ms);
     CHECK_EQ(log.lateEvents(), 0);
     node.stop();
 }
 
-TEST(mqtt_transport_refused_port_reports_unreachable)
+TEST(ha_transport_answers_a_server_ping_with_a_pong)
+{
+    initApartment();
+    const std::filesystem::path script = findServerScript();
+    CHECK(!script.empty());
+    if (script.empty()) {
+        return;
+    }
+    NodeHaServer node;
+    const NodeHaServer::Start started = node.start(script);
+    if (started == NodeHaServer::Start::NotInstalled) {
+        MISSING_TOOL("ha_transport: node is not on PATH, so the server checks were skipped");
+        return;
+    }
+    CHECK(started == NodeHaServer::Start::Started);
+    if (started != NodeHaServer::Start::Started) {
+        return;
+    }
+
+    EventLog log;
+    WebSocketTransport transport;
+    transport.setSink(&log);
+    transport.open(1, wsUrl(node.port()));
+    CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) { return hasOpened(e, 1); }, 10s));
+    transport.send(1, R"({"type":"auth","access_token":"tv-ha-test-token"})");
+    CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) {
+        return receivedContaining(e, 1, "\"type\":\"auth_ok\"");
+    }, 10s));
+
+    // The server pings the socket; the socket answers with a pong, which the server counts and prints.
+    CHECK(node.sendLine(R"({"cmd":"ping"})"));
+    CHECK(node.waitForLine([](const std::string& line) { return line == "pong 1"; }, 10s).has_value());
+    transport.close(1);
+    node.stop();
+}
+
+TEST(ha_transport_refused_port_reports_unreachable)
 {
     initApartment();
     EventLog log;
-    StreamSocketTransport transport;
+    WebSocketTransport transport;
     transport.setSink(&log);
 
     // Port 1 has no listener on loopback, so the connection is refused.
-    transport.open(1, "127.0.0.1", 1, false);
+    transport.open(1, "ws://127.0.0.1:1/api/websocket");
     CHECK(log.waitUntil([](const std::vector<TransportEvent>& e) { return hasClosed(e, 1); }, 10s));
     CHECK(closedError(log.snapshot(), 1) == std::optional<std::string>("unreachable"));
     transport.close(1);
 }
 
-TEST(mqtt_transport_invalid_host_name_reports_unreachable_at_once)
+TEST(ha_transport_invalid_host_name_reports_unreachable_at_once)
 {
     initApartment();
     EventLog log;
-    StreamSocketTransport transport;
+    WebSocketTransport transport;
     transport.setSink(&log);
 
-    // HostName rejects a name with spaces before any connect starts, so the report is immediate.
-    transport.open(1, "bad host name", 1883, false);
+    // The URI rejects a host name with spaces before any connect starts, so the report is immediate.
+    transport.open(1, "ws://bad host name:8123/api/websocket");
     CHECK(closedError(log.snapshot(), 1) == std::optional<std::string>("unreachable"));
     transport.close(1);
 }
 
-TEST(mqtt_transport_close_cancels_a_pending_connect_and_delivers_nothing_after)
+TEST(ha_transport_send_on_an_unknown_connection_is_ignored)
 {
     initApartment();
     EventLog log;
-    StreamSocketTransport transport;
+    WebSocketTransport transport;
+    transport.setSink(&log);
+
+    transport.send(7, R"({"type":"ping"})");
+    transport.close(7);
+    std::this_thread::sleep_for(100ms);
+    CHECK_EQ(log.snapshot().size(), static_cast<size_t>(0));
+}
+
+TEST(ha_transport_close_cancels_a_pending_connect_and_delivers_nothing_after)
+{
+    initApartment();
+    EventLog log;
+    WebSocketTransport transport;
     transport.setSink(&log);
 
     // A non-routable address: the connect would normally hang until its timeout.
-    transport.open(1, "10.255.255.1", 1883, false);
+    transport.open(1, "ws://10.255.255.1:8123/api/websocket");
     transport.close(1);
     log.markCloseCalled();
     std::this_thread::sleep_for(300ms);
     CHECK_EQ(log.lateEvents(), 0);
 }
 
-TEST(mqtt_transport_destruction_with_connections_pending_is_clean)
+TEST(ha_transport_destruction_with_connections_pending_is_clean)
 {
     initApartment();
     EventLog log;
     {
-        StreamSocketTransport transport;
+        WebSocketTransport transport;
         transport.setSink(&log);
-        transport.open(1, "10.255.255.1", 1883, false);
-        transport.open(2, "127.0.0.1", 1, false);
-        transport.send(1, connectPacket("telaviva-test-3"));
+        transport.open(1, "ws://10.255.255.1:8123/api/websocket");
+        transport.open(2, "ws://127.0.0.1:1/api/websocket");
+        transport.send(1, R"({"type":"auth","access_token":"tv-ha-test-token"})");
         // The transport is destroyed with one connect pending and one refused.
     }
     // Destruction closed everything, so no event can arrive after it returned.

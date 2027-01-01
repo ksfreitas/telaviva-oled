@@ -1,10 +1,10 @@
 #pragma once
-// MQTT adapter over the core's MQTT handle (tv_mqtt_*, architecture Decisions 1 and 3). It turns
-// configuration, browse, power, socket and timer calls into events, runs the returned effects in
-// order, and owns the two timers: the core's next deadline and the sensor_tick. It holds no
-// protocol or presence policy of its own. Everything runs on one serial executor. No windows.h here.
-#include "IMqttTransport.h"
-#include "MqttApi.h"
+// Home Assistant adapter over the core's handle (tv_ha_*, architecture Decisions 1 and 3). It turns configuration,
+// browse, power, socket and timer calls into events, runs the returned effects in order, and owns the two timers: the
+// core's next deadline and the sensor_tick. It holds no protocol or presence policy of its own. Everything runs on one
+// serial executor. No windows here.
+#include "HaApi.h"
+#include "IHaTransport.h"
 #include "Scheduler.h"
 #include "SensorSettings.h"
 
@@ -22,26 +22,26 @@
 namespace telaviva {
 
 // Monotonic milliseconds that do not advance while the computer sleeps.
-struct IMqttClock {
-    virtual ~IMqttClock() = default;
+struct IHaClock {
+    virtual ~IHaClock() = default;
     virtual uint64_t nowMs() const = 0;
 };
 
 // QueryUnbiasedInterruptTime, in milliseconds: it stops during sleep, so a night's sleep is not an outage.
-class UnbiasedInterruptClock final : public IMqttClock {
+class UnbiasedInterruptClock final : public IHaClock {
 public:
     uint64_t nowMs() const override;
 };
 
 // Runs posted work in the order it was posted.
-struct IMqttExecutor {
-    virtual ~IMqttExecutor() = default;
+struct IHaExecutor {
+    virtual ~IHaExecutor() = default;
     virtual void post(std::function<void()> work) = 0;
 };
 
 // One worker thread that runs posted work in FIFO order. The thread joins COM as a multithreaded
 // apartment, because the socket adapter is created on it. The destructor runs the queued work, then joins.
-class SerialExecutor final : public IMqttExecutor {
+class SerialExecutor final : public IHaExecutor {
 public:
     SerialExecutor();
     ~SerialExecutor() override;
@@ -62,34 +62,34 @@ private:
 };
 
 // Sends one core command as it is (tv_submit). Used for sensor_tick. Called on the executor.
-using MqttCommandSink = std::function<void(const std::string& commandJson)>;
+using HaCommandSink = std::function<void(const std::string& commandJson)>;
 
 // Receives the browse snapshot from browseList. Called on the executor.
-using MqttBrowseCallback = std::function<void(const MqttBrowseSnapshot& snapshot)>;
+using HaBrowseCallback = std::function<void(const HaBrowseSnapshot& snapshot)>;
 
-// Drives the MQTT handle. The driver holds references only, so every argument must outlive it.
+// Drives the Home Assistant handle. The driver holds references only, so every argument must outlive it.
 //
 // Destruction order: destroy the transport first (its destructor delivers no event after it returns),
 // then the executor (a SerialExecutor runs its queued work before it joins), then the driver. The
 // driver's destructor calls shutdown().
-class MqttDriver final : public IMqttTransportSink {
+class HaDriver final : public IHaTransportSink {
 public:
-    MqttDriver(IMqttApi& api, IMqttTransport& transport, IMqttExecutor& executor, IScheduler& scheduler,
-               IMqttClock& clock, MqttCommandSink submit);
-    ~MqttDriver() override;
+    HaDriver(IHaApi& api, IHaTransport& transport, IHaExecutor& executor, IScheduler& scheduler,
+             IHaClock& clock, HaCommandSink submit);
+    ~HaDriver() override;
 
-    MqttDriver(const MqttDriver&) = delete;
-    MqttDriver& operator=(const MqttDriver&) = delete;
+    HaDriver(const HaDriver&) = delete;
+    HaDriver& operator=(const HaDriver&) = delete;
 
-    // The main session. Sends the configure event only when the server, the password or the items
-    // differ from the last configuration sent. server.enabled false stops the session.
-    void configure(const SensorServerSettings& server, const std::string& password,
-                   const std::vector<SensorItem>& items);
+    // The main session. Sends the configure event only when the server, the token or the items differ from the last
+    // configuration sent. server.enabled false stops the session.
+    void configure(const SensorServerSettings& server, const std::string& token, const std::vector<SensorItem>& items);
 
-    // The browse session, which also serves as the connection test. browseList reports its state.
-    void browseStart(const SensorServerSettings& server, const std::string& password);
+    // The browse session, which also serves as the connection test. url is the normalized address.
+    // browseList reports its state.
+    void browseStart(const std::string& url, const std::string& token);
     void browseStop();
-    void browseList(MqttBrowseCallback callback);
+    void browseList(HaBrowseCallback callback);
 
     // Sleep and wake, from the shell's power events.
     void suspend();
@@ -108,19 +108,19 @@ public:
     // and later calls do nothing. Idempotent.
     void shutdown();
 
-    // IMqttTransportSink. Called on transport threads; each event is posted to the executor, and
+    // IHaTransportSink. Called on transport threads; each event is posted to the executor, and
     // events for a connection the driver no longer holds open are dropped.
     void onOpened(uint64_t connection) override;
-    void onReceived(uint64_t connection, std::vector<uint8_t> bytes) override;
+    void onReceived(uint64_t connection, std::string text) override;
     void onClosed(uint64_t connection, std::optional<std::string> error) override;
 
 private:
     // Runs one event: send it to the core, then apply the reply. Caller holds run_ and is not stopped.
-    std::optional<MqttStepResult> dispatch(const std::string& eventJson);
+    std::optional<HaStepResult> dispatch(const std::string& eventJson);
     // Parses one reply, arms the core timer and runs its effects in order. nullopt when the reply is invalid.
-    std::optional<MqttStepResult> apply(const std::string& replyJson);
+    std::optional<HaStepResult> apply(const std::string& replyJson);
     // Runs effects in order. Only close effects run while shutdown() is in progress.
-    void execute(const std::vector<MqttEffect>& effects);
+    void execute(const std::vector<HaEffect>& effects);
     // Arms the core timer for an absolute deadline, or cancels it for nullopt.
     void applyDeadline(std::optional<uint64_t> deadlineMs);
     void cancelCoreTimer();
@@ -129,12 +129,12 @@ private:
     // Cancels the sensor tick timer, if one is armed, and makes any callback already queued for it stale.
     void cancelSensorTimer();
 
-    IMqttApi& api_;
-    IMqttTransport& transport_;
-    IMqttExecutor& executor_;
+    IHaApi& api_;
+    IHaTransport& transport_;
+    IHaExecutor& executor_;
     IScheduler& scheduler_;
-    IMqttClock& clock_;
-    MqttCommandSink submit_;
+    IHaClock& clock_;
+    HaCommandSink submit_;
 
     // Serializes every task and shutdown. Recursive, because an inline executor and synchronous
     // transports may re-enter the driver on the same thread. Timers never take it, so a timer

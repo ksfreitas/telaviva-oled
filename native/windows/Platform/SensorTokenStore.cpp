@@ -1,4 +1,4 @@
-#include "SensorPasswordStore.h"
+#include "SensorTokenStore.h"
 
 #include <windows.h>
 #include <wincred.h>
@@ -15,8 +15,8 @@ namespace telaviva {
 
 namespace {
 
-// contracts.md: at most 512 UTF-8 bytes per password.
-constexpr std::size_t kMaxPasswordBytes = 512;
+// contracts.md: at most 2048 UTF-8 bytes per token.
+constexpr std::size_t kMaxTokenBytes = 2048;
 
 std::wstring toWide(const std::string& text)
 {
@@ -43,19 +43,19 @@ using CredentialHandle = std::unique_ptr<CREDENTIALW, CredentialCloser>;
 
 }  // namespace
 
-SensorPasswordStore::SensorPasswordStore(std::string prefix) : prefix_(std::move(prefix)) {}
+SensorTokenStore::SensorTokenStore(std::string prefix) : prefix_(std::move(prefix)) {}
 
-std::string SensorPasswordStore::targetName(const std::string& host, uint16_t port) const
+std::string SensorTokenStore::targetName(const std::string& url) const
 {
-    return prefix_ + "/" + host + ":" + std::to_string(port);
+    return prefix_ + "/" + url;
 }
 
-bool SensorPasswordStore::save(const std::string& host, uint16_t port, const std::string& password) const
+bool SensorTokenStore::save(const std::string& url, const std::string& token) const
 {
-    if (password.size() > kMaxPasswordBytes) {
+    if (token.size() > kMaxTokenBytes) {
         return false;
     }
-    const std::wstring target = toWide(targetName(host, port));
+    const std::wstring target = toWide(targetName(url));
     if (target.empty()) {
         return false;
     }
@@ -63,44 +63,44 @@ bool SensorPasswordStore::save(const std::string& host, uint16_t port, const std
     CREDENTIALW credential{};
     credential.Type = CRED_TYPE_GENERIC;
     credential.TargetName = const_cast<LPWSTR>(target.c_str());
-    credential.CredentialBlobSize = static_cast<DWORD>(password.size());
-    credential.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char*>(password.data()));
+    credential.CredentialBlobSize = static_cast<DWORD>(token.size());
+    credential.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char*>(token.data()));
     credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
     // CredWriteW copies the blob, so the local string only has to live for the call.
     return CredWriteW(&credential, 0) != FALSE;
 }
 
-SensorPasswordRead SensorPasswordStore::load(const std::string& host, uint16_t port) const
+SensorTokenRead SensorTokenStore::load(const std::string& url) const
 {
-    SensorPasswordRead read;
-    const std::wstring target = toWide(targetName(host, port));
+    SensorTokenRead read;
+    const std::wstring target = toWide(targetName(url));
     if (target.empty()) {
-        read.status = SensorPasswordStatus::Unreadable;
+        read.status = SensorTokenStatus::Unreadable;
         return read;
     }
 
     PCREDENTIALW raw = nullptr;
     if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &raw)) {
         // Only a missing entry is absent. Any other failure means the store did not give the entry back.
-        read.status = GetLastError() == ERROR_NOT_FOUND ? SensorPasswordStatus::Absent : SensorPasswordStatus::Unreadable;
+        read.status = GetLastError() == ERROR_NOT_FOUND ? SensorTokenStatus::Absent : SensorTokenStatus::Unreadable;
         return read;
     }
     const CredentialHandle credential(raw);
 
-    if (credential->CredentialBlobSize > kMaxPasswordBytes) {
-        read.status = SensorPasswordStatus::Unreadable;
+    if (credential->CredentialBlobSize > kMaxTokenBytes) {
+        read.status = SensorTokenStatus::Unreadable;
         return read;
     }
-    read.status = SensorPasswordStatus::Present;
+    read.status = SensorTokenStatus::Present;
     if (credential->CredentialBlobSize > 0 && credential->CredentialBlob != nullptr) {
-        read.password.assign(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
+        read.token.assign(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
     }
     return read;
 }
 
-bool SensorPasswordStore::erase(const std::string& host, uint16_t port) const
+bool SensorTokenStore::erase(const std::string& url) const
 {
-    const std::wstring target = toWide(targetName(host, port));
+    const std::wstring target = toWide(targetName(url));
     if (target.empty()) {
         return false;
     }

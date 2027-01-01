@@ -6,7 +6,7 @@
 #include "Platform/DeviceSelection.h"
 #include "Platform/JsonCodec.h"
 #include "Platform/LaunchAtLogin.h"
-#include "Platform/SensorPasswordStore.h"
+#include "Platform/SensorTokenStore.h"
 #include "Platform/SensorPointSession.h"
 #include "Platform/SensorSettings.h"
 #include "Platform/UpdateChecker.h"
@@ -105,10 +105,10 @@ struct ISettingsHost {
     // The controller keeps it current, including the changes the retry timer makes between snapshots. Safe from any thread.
     virtual std::wstring builtInNoticeText() = 0;
 
-    // MQTT sensors, for the Sensors page and the Add sensor dialog. The defaults keep existing implementations compiling.
-    // The password is written and removed here and is never returned; a page learns only whether one is saved.
-    // sensorNowMs is safe from any thread (it is on the clock the sensor times use). listSensorTopics delivers its
-    // result on the UI thread.
+    // Home Assistant sensors, for the Sensors page and the Add sensor dialog. The defaults keep existing implementations compiling.
+    // The access token is written and removed here and is never returned; a page learns only whether one is saved for an
+    // address. sensorNowMs is safe from any thread (it is on the clock the sensor times use). listSensorEntities delivers
+    // its result on the UI thread.
     // The sensor point dialog's brightness: the observed percent of a monitor (nullopt when unknown), and a write through the
     // same path as the flyout slider. Both run on the UI thread. The defaults keep existing implementations compiling.
     virtual std::optional<double> monitorBrightnessPercent(const std::string&) { return std::nullopt; }
@@ -118,13 +118,14 @@ struct ISettingsHost {
     // gives none, and the dialog then only shows the slider.
     virtual std::shared_ptr<telaviva::SensorPointSession> beginSensorPoint(const std::string&) { return nullptr; }
     virtual uint64_t sensorNowMs() { return 0; }
-    virtual telaviva::SensorPasswordStatus sensorPasswordStatus(const std::string&, uint16_t) { return telaviva::SensorPasswordStatus::Absent; }
-    virtual bool saveSensorPassword(const std::string&, uint16_t, const std::string&) { return false; }
-    // Erases the stored passwords the change from previous to updated leaves unused (see passwordKeysToErase).
+    virtual telaviva::SensorTokenStatus sensorTokenStatus(const std::string&) { return telaviva::SensorTokenStatus::Absent; }
+    virtual bool saveSensorToken(const std::string&, const std::string&) { return false; }
+    // Erases the stored token that the change from previous to updated leaves unused (see tokenToErase).
     virtual void sensorServerChanged(const telaviva::SensorServerSettings&, const telaviva::SensorServerSettings&) {}
-    virtual void startSensorBrowse(const telaviva::SensorServerSettings&) {}
+    // Starts the connection test with the address and the typed token (the stored one when the token is empty).
+    virtual void startSensorBrowse(const std::string&, const std::string&) {}
     virtual void stopSensorBrowse() {}
-    virtual void listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)>) {}
+    virtual void listSensorEntities(std::function<void(const telaviva::HaBrowseSnapshot&)>) {}
 };
 
 }  // namespace telaviva::host

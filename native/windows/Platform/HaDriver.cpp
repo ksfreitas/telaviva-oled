@@ -1,4 +1,4 @@
-#include "MqttDriver.h"
+#include "HaDriver.h"
 
 #include "JsonCodec.h"
 
@@ -22,9 +22,6 @@ namespace telaviva {
 
 namespace {
 
-// The largest chunk passed to the core in one receive call. The core accepts up to 1 MiB.
-constexpr std::size_t kMaxReceiveChunk = 65536;
-
 std::string jsonBool(bool value)
 {
     return value ? "true" : "false";
@@ -33,9 +30,7 @@ std::string jsonBool(bool value)
 // One settings.sensors.server object, as the configure and browse_start events carry it.
 std::string serverJson(const SensorServerSettings& server)
 {
-    return "{\"enabled\":" + jsonBool(server.enabled) + ",\"host\":" + jsonQuote(server.host) +
-           ",\"port\":" + std::to_string(server.port) + ",\"username\":" + jsonQuote(server.username) +
-           ",\"tls\":" + jsonBool(server.tls) + "}";
+    return "{\"enabled\":" + jsonBool(server.enabled) + ",\"url\":" + jsonQuote(server.url) + "}";
 }
 
 const char* kindName(SensorKind kind)
@@ -43,26 +38,15 @@ const char* kindName(SensorKind kind)
     return kind == SensorKind::Boolean ? "boolean" : "numeric";
 }
 
-// One sensor item. present and absent are written for boolean sensors only.
+// One sensor item: its id, name, kind and entity ID. The core rejects any other member.
 std::string itemJson(const SensorItem& item)
 {
-    std::string json = "{\"id\":" + jsonQuote(item.id) + ",\"name\":" + jsonQuote(item.name) +
-                       ",\"kind\":" + jsonQuote(kindName(item.kind)) + ",\"topic\":" + jsonQuote(item.topic) +
-                       ",\"field\":" + jsonQuote(item.field) +
-                       ",\"availability_topic\":" + jsonQuote(item.availabilityTopic);
-    if (item.kind == SensorKind::Boolean) {
-        if (item.present) {
-            json += ",\"present\":" + jsonQuote(*item.present);
-        }
-        if (item.absent) {
-            json += ",\"absent\":" + jsonQuote(*item.absent);
-        }
-    }
-    return json + "}";
+    return "{\"id\":" + jsonQuote(item.id) + ",\"name\":" + jsonQuote(item.name) +
+           ",\"kind\":" + jsonQuote(kindName(item.kind)) + ",\"entity_id\":" + jsonQuote(item.entityId) + "}";
 }
 
 // The configure event without its type and time: the part that decides whether a configuration changed.
-std::string configureBody(const SensorServerSettings& server, const std::string& password,
+std::string configureBody(const SensorServerSettings& server, const std::string& token,
                           const std::vector<SensorItem>& items)
 {
     std::string itemsJson;
@@ -72,47 +56,13 @@ std::string configureBody(const SensorServerSettings& server, const std::string&
         }
         itemsJson += itemJson(item);
     }
-    return "\"server\":" + serverJson(server) + ",\"password\":" + jsonQuote(password) + ",\"items\":[" +
-           itemsJson + "]}";
+    return "\"server\":" + serverJson(server) + ",\"token\":" + jsonQuote(token) + ",\"items\":[" + itemsJson + "]}";
 }
 
 // {"type": type, "now_ms": now, ...members}, where members starts with a comma or is empty.
 std::string eventWithNow(const char* type, uint64_t nowMs, const std::string& members = std::string())
 {
     return std::string("{\"type\":\"") + type + "\",\"now_ms\":" + std::to_string(nowMs) + members + "}";
-}
-
-int hexValue(char digit)
-{
-    if (digit >= '0' && digit <= '9') {
-        return digit - '0';
-    }
-    if (digit >= 'a' && digit <= 'f') {
-        return digit - 'a' + 10;
-    }
-    if (digit >= 'A' && digit <= 'F') {
-        return digit - 'A' + 10;
-    }
-    return -1;
-}
-
-// Two hex digits per byte. Returns nullopt for an odd length or a non-hex digit.
-std::optional<std::vector<uint8_t>> decodeHex(const std::string& hex)
-{
-    if (hex.size() % 2 != 0) {
-        return std::nullopt;
-    }
-    std::vector<uint8_t> bytes;
-    bytes.reserve(hex.size() / 2);
-    for (std::size_t i = 0; i < hex.size(); i += 2) {
-        const int high = hexValue(hex[i]);
-        const int low = hexValue(hex[i + 1]);
-        if (high < 0 || low < 0) {
-            return std::nullopt;
-        }
-        bytes.push_back(static_cast<uint8_t>(high * 16 + low));
-    }
-    return bytes;
 }
 
 // Whole milliseconds from now until an absolute deadline; zero when it has passed.
@@ -182,25 +132,25 @@ void SerialExecutor::run()
     }
 }
 
-MqttDriver::MqttDriver(IMqttApi& api, IMqttTransport& transport, IMqttExecutor& executor, IScheduler& scheduler,
-                       IMqttClock& clock, MqttCommandSink submit)
+HaDriver::HaDriver(IHaApi& api, IHaTransport& transport, IHaExecutor& executor, IScheduler& scheduler,
+                   IHaClock& clock, HaCommandSink submit)
     : api_(api), transport_(transport), executor_(executor), scheduler_(scheduler), clock_(clock),
       submit_(std::move(submit))
 {
     transport_.setSink(this);
 }
 
-MqttDriver::~MqttDriver()
+HaDriver::~HaDriver()
 {
     shutdown();
     // setSink waits for any transport callback in progress, so none reaches this object afterwards.
     transport_.setSink(nullptr);
 }
 
-void MqttDriver::configure(const SensorServerSettings& server, const std::string& password,
-                           const std::vector<SensorItem>& items)
+void HaDriver::configure(const SensorServerSettings& server, const std::string& token,
+                         const std::vector<SensorItem>& items)
 {
-    std::string body = configureBody(server, password, items);
+    std::string body = configureBody(server, token, items);
     executor_.post([this, body = std::move(body)] {
         std::lock_guard<std::recursive_mutex> lock(run_);
         if (stopped_ || (lastConfigure_ && *lastConfigure_ == body)) {
@@ -211,19 +161,19 @@ void MqttDriver::configure(const SensorServerSettings& server, const std::string
     });
 }
 
-void MqttDriver::browseStart(const SensorServerSettings& server, const std::string& password)
+void HaDriver::browseStart(const std::string& url, const std::string& token)
 {
-    executor_.post([this, server, password] {
+    executor_.post([this, url, token] {
         std::lock_guard<std::recursive_mutex> lock(run_);
         if (stopped_) {
             return;
         }
         dispatch(eventWithNow("browse_start", clock_.nowMs(),
-                              ",\"server\":" + serverJson(server) + ",\"password\":" + jsonQuote(password)));
+                              ",\"url\":" + jsonQuote(url) + ",\"token\":" + jsonQuote(token)));
     });
 }
 
-void MqttDriver::browseStop()
+void HaDriver::browseStop()
 {
     executor_.post([this] {
         std::lock_guard<std::recursive_mutex> lock(run_);
@@ -234,21 +184,21 @@ void MqttDriver::browseStop()
     });
 }
 
-void MqttDriver::browseList(MqttBrowseCallback callback)
+void HaDriver::browseList(HaBrowseCallback callback)
 {
     executor_.post([this, callback = std::move(callback)] {
         std::lock_guard<std::recursive_mutex> lock(run_);
         if (stopped_) {
             return;
         }
-        const std::optional<MqttStepResult> result = dispatch(eventWithNow("browse_list", clock_.nowMs()));
+        const std::optional<HaStepResult> result = dispatch(eventWithNow("browse_list", clock_.nowMs()));
         if (result && callback) {
-            callback(result->browse.value_or(MqttBrowseSnapshot{}));
+            callback(result->browse.value_or(HaBrowseSnapshot{}));
         }
     });
 }
 
-void MqttDriver::suspend()
+void HaDriver::suspend()
 {
     executor_.post([this] {
         std::lock_guard<std::recursive_mutex> lock(run_);
@@ -259,7 +209,7 @@ void MqttDriver::suspend()
     });
 }
 
-void MqttDriver::resume()
+void HaDriver::resume()
 {
     executor_.post([this] {
         std::lock_guard<std::recursive_mutex> lock(run_);
@@ -270,7 +220,7 @@ void MqttDriver::resume()
     });
 }
 
-void MqttDriver::setSensorTick(std::optional<int64_t> afterMs)
+void HaDriver::setSensorTick(std::optional<int64_t> afterMs)
 {
     executor_.post([this, afterMs] {
         std::lock_guard<std::recursive_mutex> lock(run_);
@@ -298,12 +248,12 @@ void MqttDriver::setSensorTick(std::optional<int64_t> afterMs)
     });
 }
 
-uint64_t MqttDriver::nowMs() const
+uint64_t HaDriver::nowMs() const
 {
     return clock_.nowMs();
 }
 
-void MqttDriver::shutdown()
+void HaDriver::shutdown()
 {
     std::lock_guard<std::recursive_mutex> lock(run_);
     if (stopped_) {
@@ -329,7 +279,7 @@ void MqttDriver::shutdown()
     }
 }
 
-void MqttDriver::onOpened(uint64_t connection)
+void HaDriver::onOpened(uint64_t connection)
 {
     executor_.post([this, connection] {
         std::lock_guard<std::recursive_mutex> lock(run_);
@@ -340,24 +290,27 @@ void MqttDriver::onOpened(uint64_t connection)
     });
 }
 
-void MqttDriver::onReceived(uint64_t connection, std::vector<uint8_t> bytes)
+void HaDriver::onReceived(uint64_t connection, std::string text)
 {
-    executor_.post([this, connection, bytes = std::move(bytes)] {
+    executor_.post([this, connection, text = std::move(text)] {
         std::lock_guard<std::recursive_mutex> lock(run_);
-        for (std::size_t offset = 0; offset < bytes.size(); offset += kMaxReceiveChunk) {
-            // A reply may close the connection, so the check runs for every chunk.
-            if (stopped_ || live_.count(connection) == 0) {
-                return;
-            }
-            const std::size_t count = std::min(kMaxReceiveChunk, bytes.size() - offset);
-            const std::vector<uint8_t> chunk(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
-                                             bytes.begin() + static_cast<std::ptrdiff_t>(offset + count));
-            apply(api_.receive(connection, clock_.nowMs(), chunk));
+        if (stopped_ || live_.count(connection) == 0) {
+            return;
         }
+        const HaReceiveReply reply = api_.receive(connection, clock_.nowMs(), text);
+        if (reply.tooLarge) {
+            // The core refuses a message over its limit: the socket is closed and reported as closed.
+            live_.erase(connection);
+            transport_.close(connection);
+            dispatch(eventWithNow("closed", clock_.nowMs(),
+                                  ",\"connection\":" + std::to_string(connection) + ",\"error\":\"closed\""));
+            return;
+        }
+        apply(reply.json);
     });
 }
 
-void MqttDriver::onClosed(uint64_t connection, std::optional<std::string> error)
+void HaDriver::onClosed(uint64_t connection, std::optional<std::string> error)
 {
     executor_.post([this, connection, error = std::move(error)] {
         std::lock_guard<std::recursive_mutex> lock(run_);
@@ -372,19 +325,19 @@ void MqttDriver::onClosed(uint64_t connection, std::optional<std::string> error)
     });
 }
 
-std::optional<MqttStepResult> MqttDriver::dispatch(const std::string& eventJson)
+std::optional<HaStepResult> HaDriver::dispatch(const std::string& eventJson)
 {
     return apply(api_.step(eventJson));
 }
 
-std::optional<MqttStepResult> MqttDriver::apply(const std::string& replyJson)
+std::optional<HaStepResult> HaDriver::apply(const std::string& replyJson)
 {
     if (replyJson.empty()) {
         return std::nullopt;
     }
-    MqttStepResult result;
+    HaStepResult result;
     try {
-        result = parseMqttStepResult(replyJson);
+        result = parseHaStepResult(replyJson);
     } catch (const std::exception&) {
         // A reply the driver cannot read changes nothing.
         return std::nullopt;
@@ -398,39 +351,34 @@ std::optional<MqttStepResult> MqttDriver::apply(const std::string& replyJson)
     return result;
 }
 
-void MqttDriver::execute(const std::vector<MqttEffect>& effects)
+void HaDriver::execute(const std::vector<HaEffect>& effects)
 {
-    for (const MqttEffect& effect : effects) {
-        if (closing_ && effect.type != MqttEffectType::Close) {
+    for (const HaEffect& effect : effects) {
+        if (closing_ && effect.type != HaEffectType::Close) {
             continue;
         }
         switch (effect.type) {
-        case MqttEffectType::Open:
+        case HaEffectType::Open:
             live_.insert(effect.connection);
-            transport_.open(effect.connection, effect.host, effect.port, effect.tls);
+            transport_.open(effect.connection, effect.url);
             break;
-        case MqttEffectType::Send: {
-            if (live_.count(effect.connection) == 0) {
-                break;
-            }
-            const std::optional<std::vector<uint8_t>> bytes = decodeHex(effect.hex);
-            if (bytes) {
-                transport_.send(effect.connection, *bytes);
+        case HaEffectType::Send:
+            if (live_.count(effect.connection) != 0) {
+                transport_.send(effect.connection, effect.text);
             }
             break;
-        }
-        case MqttEffectType::Close:
+        case HaEffectType::Close:
             live_.erase(effect.connection);
             transport_.close(effect.connection);
             break;
-        case MqttEffectType::SubmitCommand:
+        case HaEffectType::SubmitCommand:
             submit_(effect.commandJson);
             break;
         }
     }
 }
 
-void MqttDriver::applyDeadline(std::optional<uint64_t> deadlineMs)
+void HaDriver::applyDeadline(std::optional<uint64_t> deadlineMs)
 {
     if (!deadlineMs) {
         cancelCoreTimer();
@@ -449,7 +397,7 @@ void MqttDriver::applyDeadline(std::optional<uint64_t> deadlineMs)
     coreDeadlineMs_ = *deadlineMs;
 }
 
-void MqttDriver::cancelCoreTimer()
+void HaDriver::cancelCoreTimer()
 {
     if (coreArmed_) {
         scheduler_.cancel(coreTimer_);
@@ -460,7 +408,7 @@ void MqttDriver::cancelCoreTimer()
     ++coreEpoch_;
 }
 
-void MqttDriver::cancelSensorTimer()
+void HaDriver::cancelSensorTimer()
 {
     if (sensorArmed_) {
         scheduler_.cancel(sensorTimer_);
@@ -472,7 +420,7 @@ void MqttDriver::cancelSensorTimer()
     ++sensorEpoch_;
 }
 
-void MqttDriver::onCoreTimer(uint64_t epoch)
+void HaDriver::onCoreTimer(uint64_t epoch)
 {
     std::lock_guard<std::recursive_mutex> lock(run_);
     if (stopped_ || epoch != coreEpoch_) {
@@ -484,7 +432,7 @@ void MqttDriver::onCoreTimer(uint64_t epoch)
     dispatch(eventWithNow("tick", clock_.nowMs()));
 }
 
-void MqttDriver::onSensorTimer(uint64_t epoch)
+void HaDriver::onSensorTimer(uint64_t epoch)
 {
     std::lock_guard<std::recursive_mutex> lock(run_);
     if (stopped_ || epoch != sensorEpoch_) {

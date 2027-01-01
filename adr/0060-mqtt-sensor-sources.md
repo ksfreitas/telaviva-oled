@@ -1,6 +1,6 @@
 # ADR-0060: Read brightness and presence sensors from one MQTT server
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0061](0061-home-assistant-sensors.md)
 **Date:** 2026-12-30
 **Feature:** mqtt-sensor-sources
 **Spec:** [Spec](../specs/archived/mqtt-sensor-sources/spec.md), [Architecture](../specs/archived/mqtt-sensor-sources/architecture.md), [Contracts](../specs/archived/mqtt-sensor-sources/contracts.md)

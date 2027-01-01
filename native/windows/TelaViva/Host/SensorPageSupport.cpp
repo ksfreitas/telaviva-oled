@@ -27,9 +27,6 @@ std::string_view connectionErrorKey(const std::string& code)
     if (code == "auth") {
         return "sensors.error.auth";
     }
-    if (code == "rejected") {
-        return "sensors.error.rejected";
-    }
     if (code == "subscribe_denied") {
         return "sensors.error.subscribeDenied";
     }
@@ -42,18 +39,18 @@ std::string_view connectionErrorKey(const std::string& code)
     return {};
 }
 
-std::string_view connectionStateKey(bool enabled, MqttConnection connection)
+std::string_view connectionStateKey(bool enabled, HaConnection connection)
 {
-    if (!enabled || connection == MqttConnection::Disabled) {
+    if (!enabled || connection == HaConnection::Disabled) {
         return "sensors.state.off";
     }
     switch (connection) {
-    case MqttConnection::Connecting:
+    case HaConnection::Connecting:
         return "sensors.state.connecting";
-    case MqttConnection::Connected:
+    case HaConnection::Connected:
         return "sensors.state.connected";
-    case MqttConnection::Disconnected:
-    case MqttConnection::Disabled:
+    case HaConnection::Disconnected:
+    case HaConnection::Disabled:
         break;
     }
     return "sensors.state.disconnected";
@@ -117,14 +114,6 @@ std::wstring receivedAgoText(uint64_t receivedAtMs, uint64_t nowMs)
         return fillPlaceholder(Str("sensors.received.seconds"), L"{0}", std::to_wstring(elapsed / 1000));
     }
     return fillPlaceholder(Str("sensors.received.minutes"), L"{0}", std::to_wstring(elapsed / 60000));
-}
-
-std::string defaultSensorName(const std::string& topic, const std::string& field)
-{
-    const std::string& source = field.empty() ? topic : field;
-    const std::size_t slash = source.find_last_of('/');
-    std::string name = slash == std::string::npos ? source : source.substr(slash + 1);
-    return name.empty() ? topic : name;
 }
 
 }  // namespace telaviva::host

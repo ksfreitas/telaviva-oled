@@ -1,9 +1,9 @@
 #pragma once
-// MQTT sensor models: the settings.sensors object the core stores, the sensor state and browse
-// list read back in the snapshot, the output of the MQTT step, and the pure editing rules the
-// Settings UI applies before it saves. The limits mirror
-// specs/archived/mqtt-sensor-sources/contracts.md and crates/telaviva-core/src/sensors/settings.rs.
-// Parsing lives in JsonCodec.cpp.
+// Home Assistant sensor models: the settings.sensors object the core stores, the sensor state and
+// browse list read back in the snapshot, the output of the Home Assistant step, and the pure
+// editing rules the Settings UI applies before it saves. The limits mirror
+// specs/archived/home-assistant-sensors/contracts.md and
+// crates/telaviva-core/src/sensors/settings.rs. Parsing lives in JsonCodec.cpp.
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,20 +20,18 @@ enum class SensorKind { Numeric, Boolean };
 
 enum class PresenceSource { Camera, Sensor, CameraAndSensor };
 
-// The MQTT session state, as the core names it in the snapshot and in the browse list.
-enum class MqttConnection { Disabled, Connecting, Connected, Disconnected };
+// The Home Assistant session state, as the core names it in the snapshot and in the browse list.
+enum class HaConnection { Disabled, Connecting, Connected, Disconnected };
 
-// The state of one sensor's last reading: ok, waiting (no message since this connection),
-// offline (the availability topic says so) or invalid (the last message was not usable).
+// The state of one sensor's last reading: ok, waiting (no state received yet), offline (unavailable, missing or
+// the server is gone) or invalid (the state text is not usable).
 enum class SensorStatus { Ok, Waiting, Offline, Invalid };
 
-// settings.sensors.server. The password is never part of the object; it lives in the credential store.
+// settings.sensors.server. The token is never part of the object; it lives in the credential store under the url.
 struct SensorServerSettings {
     bool enabled = false;
-    std::string host;
-    uint16_t port = 1883;
-    std::string username;
-    bool tls = false;
+    // The normalized address, such as http://homeassistant.local:8123; empty when no server is set.
+    std::string url;
 };
 
 // One entry of settings.sensors.items.
@@ -41,14 +39,8 @@ struct SensorItem {
     std::string id;
     std::string name;
     SensorKind kind = SensorKind::Numeric;
-    std::string topic;
-    // Empty means the whole message; otherwise a JSON Pointer into it.
-    std::string field;
-    // Empty means no availability topic.
-    std::string availabilityTopic;
-    // Boolean sensors only: the text of the topic's value that means present, and the one that means absent.
-    std::optional<std::string> present;
-    std::optional<std::string> absent;
+    // <domain>.<object>, as Home Assistant names the entity.
+    std::string entityId;
 };
 
 // One point of a curve: a sensor value and the monitor brightness it maps to.
@@ -83,81 +75,70 @@ struct SensorValueSnapshot {
     std::optional<double> number;
     std::optional<bool> flag;
     bool live = false;
-    // Monotonic milliseconds of the last message. Empty when the snapshot does not carry it.
+    // Monotonic milliseconds of the last message that carried the state. Empty when the snapshot does not carry it.
     std::optional<uint64_t> receivedAtMs;
 };
 
 // The snapshot's top-level sensors object: the state of the configured sensors.
 struct SensorStateSnapshot {
-    MqttConnection connection = MqttConnection::Disabled;
+    HaConnection connection = HaConnection::Disabled;
     std::optional<std::string> error;
     // Milliseconds until the next sensor_tick is due, or empty when no timer is needed.
     std::optional<uint64_t> nextTickInMs;
     std::vector<SensorValueSnapshot> values;
 };
 
-// One field of a topic in the browse list.
-struct MqttBrowseField {
-    std::string field;
+// One entity of the browse list, as the add-sensor dialog shows it.
+struct HaBrowseEntity {
+    std::string entityId;
+    std::string name;
+    SensorKind kind = SensorKind::Numeric;
+    std::optional<std::string> deviceClass;
+    std::optional<std::string> unit;
+    // The current state text, cut by the core to 64 characters.
     std::string text;
-    std::vector<SensorKind> kinds;
-    // Offered for boolean fields only: the texts that mean present and absent.
-    std::optional<std::pair<std::string, std::string>> pair;
+    // True for the entities the dialog shows without "Show all".
+    bool relevant = false;
 };
 
-struct MqttBrowseTopic {
-    std::string topic;
-    bool retained = false;
-    std::vector<MqttBrowseField> fields;
-    std::string availabilityTopic;
-    // Monotonic milliseconds of the last message on the topic, on the clock of sensorNowMs. Empty when the list does not carry it.
-    std::optional<uint64_t> receivedAtMs;
-};
-
-// The browse value of the MQTT step output: the topics the temporary session has seen.
-struct MqttBrowseSnapshot {
-    MqttConnection state = MqttConnection::Disabled;
+// The browse value of the Home Assistant step output: the entities the temporary session has read.
+struct HaBrowseSnapshot {
+    HaConnection state = HaConnection::Disabled;
     std::optional<std::string> error;
     bool truncated = false;
-    std::vector<MqttBrowseTopic> topics;
+    std::vector<HaBrowseEntity> entities;
 };
 
-enum class MqttEffectType { Open, Send, Close, SubmitCommand };
+enum class HaEffectType { Open, Send, Close, SubmitCommand };
 
-// One effect of the MQTT step. The fields that matter depend on the type; the others keep their defaults.
-struct MqttEffect {
-    MqttEffectType type = MqttEffectType::Open;
+// One effect of the Home Assistant step. The fields that matter depend on the type; the others keep their defaults.
+struct HaEffect {
+    HaEffectType type = HaEffectType::Open;
     // Open, send and close.
     uint64_t connection = 0;
-    // Open only.
-    std::string host;
-    uint16_t port = 0;
-    bool tls = false;
-    // Send only: the packet bytes as lowercase hex.
-    std::string hex;
+    // Open only: the ws:// or wss:// address of the WebSocket.
+    std::string url;
+    // Send only: one text message, as the core wrote it.
+    std::string text;
     // Submit command only: a core command to submit as it is.
     std::string commandJson;
 };
 
-struct MqttStepResult {
-    std::vector<MqttEffect> effects;
+struct HaStepResult {
+    std::vector<HaEffect> effects;
     // Absolute monotonic milliseconds of the next tick, or empty when none is needed.
     std::optional<uint64_t> nextDeadlineMs;
     // Present only after browse_list.
-    std::optional<MqttBrowseSnapshot> browse;
+    std::optional<HaBrowseSnapshot> browse;
+    // Present only after normalize_url: the normalized address, or empty when the core refused the text.
+    std::optional<std::string> url;
 };
 
-// Which monitors take their brightness from a sensor, and whether presence uses it.
+// Which monitors and presence use a sensor, as the Settings UI shows before a removal.
 struct SensorUsage {
     // Every monitor that names the sensor or keeps curve points for it, in monitor id order, whatever the brightness source.
     std::vector<std::string> monitorIds;
     bool presence = false;
-};
-
-// The address and port a stored MQTT password is filed under.
-struct SensorPasswordKey {
-    std::string host;
-    uint16_t port = 0;
 };
 
 // Returns the settings.sensors object as the core accepts it. Numeric items never carry present or
@@ -183,28 +164,21 @@ void removeSensor(SensorSettings& settings, const std::string& id);
 // Reports which monitors and presence use a sensor, as the Settings UI shows before a removal.
 SensorUsage sensorUsage(const SensorSettings& settings, const std::string& sensorId);
 
-// Returns the stored passwords to erase when the server changes from previous to updated: the entry of the previous address
-// and port, when that address is set and either the address or the port changes. Removing the server clears the address, so
-// it counts as a change. A change of user name, TLS or the enabled switch erases nothing, and neither does an empty previous address.
-std::vector<SensorPasswordKey> passwordKeysToErase(const SensorServerSettings& previous, const SensorServerSettings& updated);
+// Returns the normalized address whose stored token must be erased when the server changes from previous to updated:
+// the previous address, when it is set and differs from the updated one. Removing the server clears the address, so
+// it counts as a change. Nothing is returned for an empty previous address.
+std::optional<std::string> tokenToErase(const SensorServerSettings& previous, const SensorServerSettings& updated);
 
 // Returns the name trimmed of surrounding ASCII whitespace, or nullopt when it is not 1 to 64
 // characters (UTF-8 code points) or contains a control character.
 std::optional<std::string> normalizeSensorName(std::string_view name);
 
-// Server field checks for the UI. Host: 0 to 253 bytes with no ASCII whitespace or control
-// character, and no "/" or "@". An empty host passes here; the UI requires one when the server is enabled.
-// Port: 1 to 65535. Username: 0 to 128 bytes with no NUL.
-bool isValidMqttHost(std::string_view host);
-bool isValidMqttPort(int port);
-bool isValidMqttUsername(std::string_view username);
+// An entity ID is <domain>.<object>, both parts made of a-z, 0-9 and "_", at most 255 bytes.
+bool isValidEntityId(std::string_view entityId);
 
-// Sensor checks for the Add sensor dialog, as the core applies them. A topic is 1 to 256 bytes with no "#", "+" or
-// NUL. An availability topic is empty or a valid topic. A field is empty (the whole message) or a JSON Pointer that
-// starts with "/", up to 256 bytes. A boolean pair is two texts of 1 to 64 characters that differ ignoring ASCII case.
-bool isValidSensorTopic(std::string_view topic);
-bool isValidSensorField(std::string_view field);
-bool isValidBooleanPair(std::string_view present, std::string_view absent);
+// The sensor kind of an entity, from its domain: numeric for sensor, number and input_number; boolean for
+// binary_sensor, input_boolean, person and device_tracker. nullopt for any other domain or an invalid ID.
+std::optional<SensorKind> sensorKindForEntity(std::string_view entityId);
 
 // Limits of the automatic brightness curves, as the core accepts them: points per curve, curves per monitor, and the
 // brightness range of a point. The Settings UI applies them before it saves.

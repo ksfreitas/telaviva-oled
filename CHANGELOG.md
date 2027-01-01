@@ -2,21 +2,18 @@
 
 ## Unreleased
 
-### Changed
-
-- Windows: the executable now carries version information (publisher, product and version).
-- Windows: `scripts\build-windows.ps1` scans `TelaViva.exe` and the release zip with Microsoft Defender after the tests, and fails the build when Defender flags them.
-
-## 0.2.0 - 2026-12-31
+## 0.3.0 - 2027-01-01
 
 ### Added
 
-- MQTT sensor sources, on macOS and Windows, off by default. When the user turns it on, the app connects to the one MQTT server the user configures, optionally over TLS, and only reads from it; it never publishes. A numeric sensor, such as a light sensor, can drive monitor brightness, with its own mapping for each monitor, and a boolean sensor can give presence, alone or together with the camera. The password is kept in the macOS Keychain or the Windows Credential Manager, never in `settings.json`. Without TLS, the user, the password and the values cross the network unencrypted. See ADR 0060.
+- Home Assistant sensors, on macOS and Windows, off by default. When the user turns it on, the app connects to the one Home Assistant server the user configures, which needs Home Assistant 2022.4 or later, over `http` or `https`. It only reads the states of the sensors the user picks and never calls a service on the server. A numeric sensor, such as a light sensor, can set the brightness of external monitors, with its own curve for each monitor, and a yes-or-no sensor, such as an occupancy, motion or presence sensor, can give presence, alone or together with the camera. The access token is kept in the macOS Keychain or the Windows Credential Manager, never in `settings.json`. Over `http`, the token and the sensor values cross the network unencrypted. See ADR 0061.
 
 ### Changed
 
 - macOS: the popup's transition is turned off while Reduce Motion is on.
-- Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `sensors`, which is written only after the MQTT feature is configured. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
+- Windows: the executable now carries version information (publisher, product and version).
+- Windows: `scripts\build-windows.ps1` scans `TelaViva.exe` and the release zip with Microsoft Defender after the tests, and fails the build when Defender flags them.
+- Upgrade note: a build older than this one resets its settings when it reads a `settings.json` that contains `sensors`, which is written only once a Home Assistant sensor setting differs from its default. It renames the file to `settings.json.corrupt` and starts from defaults. Keep a copy of `settings.json` before going back to an older build.
 
 ## 0.1.9 - 2026-12-26
 

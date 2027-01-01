@@ -164,7 +164,7 @@ pub struct Core {
     // absence at once. Some(0): the last valid result was a face. Some(1..=3): that many no-face
     // checks since the face; the next one after Some(3) confirms the absence. Runtime only.
     misses_since_face: Option<u8>,
-    // MQTT sensor state from the sensor_state commands. Runtime only, never persisted.
+    // Home Assistant sensor state from the sensor_state commands. Runtime only, never persisted.
     sensors: SensorRuntime,
     // Presence from the boolean sensor and the verdict it last reported. Runtime only.
     sensor_presence: SensorPresence,
@@ -922,8 +922,8 @@ impl Core {
                 "infrared_presence" => {
                     next.infrared_presence = val.as_bool().ok_or("setting must be boolean")?
                 }
-                // Replaces the whole object. The message is fixed so it never echoes a host, user
-                // name, topic or sensor name; validate() below checks the rules.
+                // Replaces the whole object. The message is fixed so it never echoes an address,
+                // token, entity ID or sensor name; validate() below checks the rules.
                 "sensors" => {
                     next.sensors = serde_json::from_value(val.clone())
                         .map_err(|_| "invalid sensors settings".to_owned())?

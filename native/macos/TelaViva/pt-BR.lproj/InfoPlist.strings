@@ -1,3 +1,3 @@
 "CFBundleDisplayName" = "TelaViva OLED";
 "NSCameraUsageDescription" = "O TelaViva usa a câmera localmente para detectar se alguém está presente e proteger sua tela OLED.";
-"NSLocalNetworkUsageDescription" = "O TelaViva OLED se conecta ao servidor MQTT que você configurar para ler seus sensores.";
+"NSLocalNetworkUsageDescription" = "O TelaViva OLED se conecta ao servidor Home Assistant que você configurar para ler seus sensores.";

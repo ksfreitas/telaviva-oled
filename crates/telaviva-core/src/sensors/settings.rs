@@ -1,15 +1,13 @@
+use crate::ha::url::{self, MAX_URL_BYTES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// Limits of the sensors object, from specs/archived/mqtt-sensor-sources/contracts.md (Data Models).
-const MAX_SERVER_HOST_BYTES: usize = 253;
-const MAX_USERNAME_BYTES: usize = 128;
+// Limits of the sensors object, from specs/archived/home-assistant-sensors/contracts.md
+// (settings.sensors).
 const MAX_ITEMS: usize = 32;
 const MAX_ITEM_ID_BYTES: usize = 32;
 const MAX_NAME_CHARS: usize = 64;
-const MAX_TOPIC_BYTES: usize = 256;
-const MAX_FIELD_BYTES: usize = 256;
-const MAX_STATE_CHARS: usize = 64;
+const MAX_ENTITY_ID_BYTES: usize = 255;
 const MAX_MONITORS: usize = 128;
 const MAX_MONITOR_ID_BYTES: usize = 512;
 const MAX_CURVES: usize = 16;
@@ -17,8 +15,10 @@ const MAX_CURVE_POINTS: usize = 32;
 const MAX_ABSENCE_WAIT_S: u32 = 600;
 // A command is limited to 64 KiB, so the stored object is limited well below it.
 const MAX_OBJECT_BYTES: usize = 48 * 1024;
-const DEFAULT_PORT: u16 = 1883;
 const DEFAULT_ABSENCE_WAIT_S: u32 = 5;
+// The domains of each sensor kind.
+const NUMERIC_DOMAINS: [&str; 3] = ["sensor", "number", "input_number"];
+const BOOLEAN_DOMAINS: [&str; 4] = ["binary_sensor", "input_boolean", "person", "device_tracker"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -32,15 +32,14 @@ pub struct SensorSettings {
     pub absence_wait_s: u32,
 }
 
-// The password is never part of this object. It is kept in the operating system's credential store.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// The access token is never part of this object. It is kept in the operating system's credential
+// store.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ServerSettings {
     pub enabled: bool,
-    pub host: String,
-    pub port: u16,
-    pub username: String,
-    pub tls: bool,
+    /// The normalized address of the Home Assistant server, or empty. See `ha::url`.
+    pub url: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,17 +48,7 @@ pub struct SensorItem {
     pub id: String,
     pub name: String,
     pub kind: SensorKind,
-    pub topic: String,
-    #[serde(default)]
-    pub field: String,
-    #[serde(default)]
-    pub availability_topic: String,
-    // Boolean sensors only: the text of the topic's value that means present, and the one that
-    // means absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub present: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub absent: Option<String>,
+    pub entity_id: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,6 +56,35 @@ pub struct SensorItem {
 pub enum SensorKind {
     Numeric,
     Boolean,
+}
+
+impl SensorKind {
+    /// The kind that the entities of `domain` have, or None for a domain that no sensor may use.
+    pub(crate) fn of_domain(domain: &str) -> Option<Self> {
+        if NUMERIC_DOMAINS.contains(&domain) {
+            Some(Self::Numeric)
+        } else if BOOLEAN_DOMAINS.contains(&domain) {
+            Some(Self::Boolean)
+        } else {
+            None
+        }
+    }
+}
+
+/// The domain of an entity ID, which is `<domain>.<object>` with both parts made of `a`-`z`, `0`-`9`
+/// and `_`. None for anything else.
+pub(crate) fn entity_domain(entity_id: &str) -> Option<&str> {
+    if entity_id.len() > MAX_ENTITY_ID_BYTES {
+        return None;
+    }
+    let (domain, object) = entity_id.split_once('.')?;
+    let part_valid = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    (part_valid(domain) && part_valid(object)).then_some(domain)
 }
 
 // One monitor's sensor curves. Each curve maps a numeric sensor's value to a monitor brightness.
@@ -107,19 +125,7 @@ impl Default for SensorSettings {
     }
 }
 
-impl Default for ServerSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            host: String::new(),
-            port: DEFAULT_PORT,
-            username: String::new(),
-            tls: false,
-        }
-    }
-}
-
-// Every error message is fixed text: none of them echoes a host, user name, topic or sensor name.
+// Every error message is fixed text: none of them echoes an address, entity ID or sensor name.
 impl SensorSettings {
     pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
@@ -180,23 +186,17 @@ impl SensorSettings {
 }
 
 impl ServerSettings {
+    /// Empty is allowed unless the server is enabled. Otherwise the address must already be in
+    /// the normalized form, so that the token key and the connection always use the same text.
     fn validate(&self) -> Result<(), String> {
-        if self.host.len() > MAX_SERVER_HOST_BYTES
-            || self
-                .host
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '@'))
-        {
-            return Err("invalid MQTT server host".into());
+        if self.url.is_empty() {
+            if self.enabled {
+                return Err("Home Assistant address is required when the server is enabled".into());
+            }
+            return Ok(());
         }
-        if self.enabled && self.host.is_empty() {
-            return Err("MQTT server host is required when the server is enabled".into());
-        }
-        if self.port == 0 {
-            return Err("MQTT server port out of range".into());
-        }
-        if self.username.len() > MAX_USERNAME_BYTES || self.username.contains('\0') {
-            return Err("invalid MQTT user name".into());
+        if self.url.len() > MAX_URL_BYTES || !url::is_normalized(&self.url) {
+            return Err("invalid Home Assistant address".into());
         }
         Ok(())
     }
@@ -222,32 +222,9 @@ impl SensorItem {
         {
             return Err("invalid sensor name".into());
         }
-        if self.topic.is_empty() || !valid_topic(&self.topic) {
-            return Err("invalid sensor topic".into());
-        }
-        if !valid_topic(&self.availability_topic) {
-            return Err("invalid sensor availability topic".into());
-        }
-        if !valid_field(&self.field) {
-            return Err("invalid sensor field".into());
-        }
-        match self.kind {
-            SensorKind::Numeric => {
-                if self.present.is_some() || self.absent.is_some() {
-                    return Err("numeric sensors have no present or absent value".into());
-                }
-            }
-            SensorKind::Boolean => {
-                let (Some(present), Some(absent)) = (&self.present, &self.absent) else {
-                    return Err("boolean sensors need present and absent values".into());
-                };
-                if !valid_state_text(present) || !valid_state_text(absent) {
-                    return Err("invalid present or absent value".into());
-                }
-                if present.to_lowercase() == absent.to_lowercase() {
-                    return Err("present and absent values must differ".into());
-                }
-            }
+        let domain = entity_domain(&self.entity_id).ok_or("invalid sensor entity ID")?;
+        if SensorKind::of_domain(domain) != Some(self.kind) {
+            return Err("sensor kind does not match its entity domain".into());
         }
         Ok(())
     }
@@ -258,35 +235,6 @@ fn valid_item_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
-}
-
-fn valid_topic(topic: &str) -> bool {
-    topic.len() <= MAX_TOPIC_BYTES && !topic.contains(['#', '+', '\0'])
-}
-
-// Empty means the whole message. Otherwise it is a JSON Pointer (RFC 6901): "/" starts it, and "~"
-// is only written as "~0" or "~1".
-fn valid_field(field: &str) -> bool {
-    if field.len() > MAX_FIELD_BYTES {
-        return false;
-    }
-    if field.is_empty() {
-        return true;
-    }
-    if !field.starts_with('/') {
-        return false;
-    }
-    let mut chars = field.chars();
-    while let Some(c) = chars.next() {
-        if c == '~' && !matches!(chars.next(), Some('0' | '1')) {
-            return false;
-        }
-    }
-    true
-}
-
-fn valid_state_text(text: &str) -> bool {
-    (1..=MAX_STATE_CHARS).contains(&text.chars().count())
 }
 
 fn validate_curve(points: &[SensorPoint]) -> Result<(), String> {

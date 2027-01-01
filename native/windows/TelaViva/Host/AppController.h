@@ -113,20 +113,20 @@ public:
     // ISettingsHost, built-in notice. Safe from any thread: read from a value cached under settingsMutex.
     std::wstring builtInNoticeText() override;
 
-    // ISettingsHost, MQTT sensors. sensorNowMs is safe from any thread; the rest run on the UI thread. The topic list
-    // result reaches the callback on the UI thread.
+    // ISettingsHost, Home Assistant sensors. sensorNowMs is safe from any thread; the rest run on the UI thread. The entity
+    // list result reaches the callback on the UI thread.
     // The sensor point dialog reads and sets a monitor's brightness. Both run on the UI thread.
     std::optional<double> monitorBrightnessPercent(const std::string& monitorId) override;
     void setMonitorBrightness(const std::string& monitorId, double value) override;
     // Starts the monitor's trial session for the dialog. A session still open is ended first; shutdown ends the last one.
     std::shared_ptr<telaviva::SensorPointSession> beginSensorPoint(const std::string& monitorId) override;
     uint64_t sensorNowMs() override;
-    telaviva::SensorPasswordStatus sensorPasswordStatus(const std::string& host, uint16_t port) override;
-    bool saveSensorPassword(const std::string& host, uint16_t port, const std::string& password) override;
+    telaviva::SensorTokenStatus sensorTokenStatus(const std::string& url) override;
+    bool saveSensorToken(const std::string& url, const std::string& token) override;
     void sensorServerChanged(const telaviva::SensorServerSettings& previous, const telaviva::SensorServerSettings& updated) override;
-    void startSensorBrowse(const telaviva::SensorServerSettings& server) override;
+    void startSensorBrowse(const std::string& url, const std::string& typedToken) override;
     void stopSensorBrowse() override;
-    void listSensorTopics(std::function<void(const telaviva::MqttBrowseSnapshot&)> onResult) override;
+    void listSensorEntities(std::function<void(const telaviva::HaBrowseSnapshot&)> onResult) override;
 
 private:
     // Sends the keep-awake session state to the core. Callable from the UI thread, the snapshot thread and

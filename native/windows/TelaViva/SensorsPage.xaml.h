@@ -16,8 +16,8 @@
 
 namespace winrt::TelaViva::implementation
 {
-    // The Sensors page: the MQTT server (connection, address, port, user name, password, encryption, test) and
-    // the sensors it lists. It edits settings.sensors through the host; the password goes only to the host's store.
+    // The Sensors page: the Home Assistant server (connection switch, address, access token, test, removal) and the
+    // sensors it lists. It edits settings.sensors through the host; the token goes only to the host's store.
     struct SensorsPage : SensorsPageT<SensorsPage>
     {
         SensorsPage();
@@ -41,22 +41,23 @@ namespace winrt::TelaViva::implementation
         void startPolling();
         void onPoll();
         void syncServerState(const telaviva::Snapshot& snapshot);
-        void updatePasswordPlaceholder(const telaviva::SensorServerSettings& server);
-        // Shows what the store holds for the server: the placeholder for a saved password, and the warning for an unreadable one.
-        void showPasswordStatus(telaviva::SensorPasswordStatus status);
+        void updateTokenPlaceholder(const telaviva::SensorServerSettings& server);
+        // Shows what the store holds for the address: the placeholder for a saved token, and the warning for an unreadable one.
+        void showTokenStatus(telaviva::SensorTokenStatus status);
         void buildSensorRows(const telaviva::Snapshot& snapshot);
         void updateSensorRows(const telaviva::Snapshot& snapshot);
 
-        // Reads the server fields and checks them. False when one is not valid: the reason is shown and the field is put back.
+        // Reads the server fields and checks them. The address is normalized by the core; a refused one is put back
+        // with its reason. False when a field is not valid.
         std::optional<telaviva::SensorServerSettings> readServerFields(const telaviva::SensorServerSettings& base);
         // Submits the server fields as the page shows them, in one settings update. False when a field is not valid.
         bool commitServer();
-        void onPasswordCommit();
+        void onTokenCommit();
         void onRemoveServer();
 
         void startTest();
         void onTestTick();
-        void onTestResult(const telaviva::MqttBrowseSnapshot& result);
+        void onTestResult(const telaviva::HaBrowseSnapshot& result);
         void finishTest(bool succeeded, std::string_view errorKey);
         void stopTest();
 
@@ -76,9 +77,9 @@ namespace winrt::TelaViva::implementation
         bool rebuilding_ = false;
         // Set while a control is changed in code, so the change is not sent back.
         bool suppress_ = false;
-        // The sensor list the rows were built for, and the password key the placeholder reflects.
+        // The sensor list the rows were built for, and the address the token placeholder reflects.
         std::string rowsSignature_;
-        std::string passwordKey_;
+        std::string tokenKey_;
         std::vector<SensorRow> sensorRows_;
 
         // The connection test: running, the 500 ms ticks so far, and the timer that drives them.
@@ -90,13 +91,11 @@ namespace winrt::TelaViva::implementation
         winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch enabledSwitch_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::InfoBar noticeBar_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBox addressBox_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBox portBox_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBox userBox_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::PasswordBox passwordBox_{ nullptr };
-        // Warning under the password box while the saved password cannot be read.
-        winrt::Microsoft::UI::Xaml::FrameworkElement passwordLine_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch tlsSwitch_{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::InfoBar tlsNoticeBar_{ nullptr };
+        // Warning under the address while it starts with http://, so the token would cross the network unencrypted.
+        winrt::Microsoft::UI::Xaml::Controls::InfoBar insecureBar_{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::PasswordBox tokenBox_{ nullptr };
+        // Warning under the token box while the saved token cannot be read.
+        winrt::Microsoft::UI::Xaml::FrameworkElement tokenLine_{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button testButton_{ nullptr };
         winrt::Microsoft::UI::Xaml::FrameworkElement testLine_{ nullptr };
         winrt::Microsoft::UI::Xaml::FrameworkElement stateLine_{ nullptr };

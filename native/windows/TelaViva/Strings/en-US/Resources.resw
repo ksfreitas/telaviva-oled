@@ -254,7 +254,7 @@
     <value>Presence source</value>
   </data>
   <data name="presenceSource.help" xml:space="preserve">
-    <value>Camera uses the webcam. Sensor uses a yes-or-no MQTT sensor. Camera and sensor reports presence when either one detects it.</value>
+    <value>Camera uses the webcam. Sensor uses a yes-or-no Home Assistant sensor. Camera and sensor reports presence when either one detects it.</value>
   </data>
   <data name="presenceSource.camera" xml:space="preserve">
     <value>Camera</value>
@@ -411,9 +411,6 @@
   </data>
   <data name="returnHelp" xml:space="preserve">
     <value>Time between checks while the screen is dimmed, to restore brightness quickly.</value>
-  </data>
-  <data name="availability" xml:space="preserve">
-    <value>Availability</value>
   </data>
   <data name="camera" xml:space="preserve">
     <value>Camera</value>
@@ -994,39 +991,6 @@
   <data name="sensors.openPage" xml:space="preserve">
     <value>Open the Sensors page</value>
   </data>
-  <data name="sensors.server.title" xml:space="preserve">
-    <value>Server</value>
-  </data>
-  <data name="sensors.server.toggle" xml:space="preserve">
-    <value>Connect to an MQTT server</value>
-  </data>
-  <data name="sensors.address" xml:space="preserve">
-    <value>Address</value>
-  </data>
-  <data name="sensors.port" xml:space="preserve">
-    <value>Port</value>
-  </data>
-  <data name="sensors.user" xml:space="preserve">
-    <value>User name</value>
-  </data>
-  <data name="sensors.password.label" xml:space="preserve">
-    <value>Password</value>
-  </data>
-  <data name="sensors.password.saved" xml:space="preserve">
-    <value>Saved. Type to replace it.</value>
-  </data>
-  <data name="sensors.password.saveFailed" xml:space="preserve">
-    <value>The password could not be saved.</value>
-  </data>
-  <data name="sensors.password.unreadable" xml:space="preserve">
-    <value>The saved password could not be read. Enter it again.</value>
-  </data>
-  <data name="sensors.tls.toggle" xml:space="preserve">
-    <value>Encrypt the connection (TLS)</value>
-  </data>
-  <data name="sensors.tls.notice" xml:space="preserve">
-    <value>Without encryption, the password and sensor values cross your network in plain text.</value>
-  </data>
   <data name="sensors.test.button" xml:space="preserve">
     <value>Test connection</value>
   </data>
@@ -1035,6 +999,75 @@
   </data>
   <data name="sensors.test.success" xml:space="preserve">
     <value>Connection works.</value>
+  </data>
+  <data name="sensors.server.title" xml:space="preserve">
+    <value>Home Assistant</value>
+  </data>
+  <data name="sensors.server.toggle" xml:space="preserve">
+    <value>Connect to Home Assistant</value>
+  </data>
+  <data name="sensors.address.label" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="sensors.address.invalid" xml:space="preserve">
+    <value>Enter an address such as http://homeassistant.local:8123.</value>
+  </data>
+  <data name="sensors.address.insecure" xml:space="preserve">
+    <value>With http, the token crosses your network unencrypted.</value>
+  </data>
+  <data name="sensors.token.label" xml:space="preserve">
+    <value>Access token</value>
+  </data>
+  <data name="sensors.token.help" xml:space="preserve">
+    <value>Create a long-lived access token in Home Assistant, in your profile under Security. A token can do everything its user can: use a non-administrator user made for this app.</value>
+  </data>
+  <data name="sensors.token.saved" xml:space="preserve">
+    <value>Saved. Type to replace it.</value>
+  </data>
+  <data name="sensors.token.saveFailed" xml:space="preserve">
+    <value>The token could not be saved.</value>
+  </data>
+  <data name="sensors.token.unreadable" xml:space="preserve">
+    <value>The saved token could not be read. Enter it again.</value>
+  </data>
+  <data name="sensors.error.unreachable" xml:space="preserve">
+    <value>The server did not answer. Check the address and port.</value>
+  </data>
+  <data name="sensors.error.auth" xml:space="preserve">
+    <value>Home Assistant refused the token.</value>
+  </data>
+  <data name="sensors.error.tlsFailed" xml:space="preserve">
+    <value>The encrypted connection failed. Check that the address accepts https.</value>
+  </data>
+  <data name="sensors.error.subscribeDenied" xml:space="preserve">
+    <value>This user is not allowed to read the chosen entities.</value>
+  </data>
+  <data name="sensors.add.search" xml:space="preserve">
+    <value>Search by name, value or ID</value>
+  </data>
+  <data name="sensors.add.entities" xml:space="preserve">
+    <value>Sensors found</value>
+  </data>
+  <data name="sensors.add.showAll" xml:space="preserve">
+    <value>Show all</value>
+  </data>
+  <data name="sensors.add.typeEntity" xml:space="preserve">
+    <value>Type an entity ID</value>
+  </data>
+  <data name="sensors.add.entityId.label" xml:space="preserve">
+    <value>Entity ID</value>
+  </data>
+  <data name="sensors.add.entityId.invalid" xml:space="preserve">
+    <value>Enter an ID such as sensor.office_illuminance.</value>
+  </data>
+  <data name="sensors.add.listing" xml:space="preserve">
+    <value>Listing sensors…</value>
+  </data>
+  <data name="sensors.add.empty" xml:space="preserve">
+    <value>No sensor found.</value>
+  </data>
+  <data name="sensors.add.truncated" xml:space="preserve">
+    <value>Only part of the list is shown. Type the entity ID to add one that is missing.</value>
   </data>
   <data name="sensors.server.remove" xml:space="preserve">
     <value>Remove server</value>
@@ -1051,38 +1084,17 @@
   <data name="sensors.state.disconnected" xml:space="preserve">
     <value>Not connected</value>
   </data>
-  <data name="sensors.error.unreachable" xml:space="preserve">
-    <value>The server did not answer. Check the address and port.</value>
-  </data>
   <data name="sensors.error.hostNotFound" xml:space="preserve">
     <value>This address was not found.</value>
   </data>
   <data name="sensors.error.tlsUntrusted" xml:space="preserve">
     <value>The server's certificate is not trusted, expired or made for another name.</value>
   </data>
-  <data name="sensors.error.tlsFailed" xml:space="preserve">
-    <value>The encrypted connection failed. Check that the port accepts TLS.</value>
-  </data>
-  <data name="sensors.error.auth" xml:space="preserve">
-    <value>The server refused the user name or password.</value>
-  </data>
-  <data name="sensors.error.rejected" xml:space="preserve">
-    <value>The server refused the connection.</value>
-  </data>
-  <data name="sensors.error.subscribeDenied" xml:space="preserve">
-    <value>The server does not allow reading some topics.</value>
-  </data>
   <data name="sensors.error.protocol" xml:space="preserve">
     <value>The server sent an invalid answer.</value>
   </data>
   <data name="sensors.error.closed" xml:space="preserve">
     <value>The connection was closed.</value>
-  </data>
-  <data name="sensors.invalid.address" xml:space="preserve">
-    <value>Enter an address without spaces, “/” or “@”.</value>
-  </data>
-  <data name="sensors.invalid.port" xml:space="preserve">
-    <value>The port is a number from 1 to 65535.</value>
   </data>
   <data name="sensors.needAddress" xml:space="preserve">
     <value>Enter the server address first.</value>
@@ -1153,46 +1165,10 @@
   <data name="sensors.add.confirm" xml:space="preserve">
     <value>Add</value>
   </data>
-  <data name="sensors.add.search" xml:space="preserve">
-    <value>Search topics</value>
-  </data>
-  <data name="sensors.add.topics" xml:space="preserve">
-    <value>Topics</value>
-  </data>
-  <data name="sensors.add.typeTopic" xml:space="preserve">
-    <value>Type a topic</value>
-  </data>
-  <data name="sensors.add.topic" xml:space="preserve">
-    <value>Topic</value>
-  </data>
-  <data name="sensors.add.field" xml:space="preserve">
-    <value>Field (JSON Pointer)</value>
-  </data>
-  <data name="sensors.add.type" xml:space="preserve">
-    <value>Type</value>
-  </data>
   <data name="sensors.add.name" xml:space="preserve">
     <value>Name</value>
   </data>
-  <data name="sensors.add.present" xml:space="preserve">
-    <value>Value that means present</value>
-  </data>
-  <data name="sensors.add.absent" xml:space="preserve">
-    <value>Value that means absent</value>
-  </data>
-  <data name="sensors.add.availability" xml:space="preserve">
-    <value>Online/offline topic (optional)</value>
-  </data>
   <data name="sensors.add.current" xml:space="preserve">
     <value>Current value: {0}</value>
-  </data>
-  <data name="sensors.add.truncated" xml:space="preserve">
-    <value>Only part of the list is shown. Type the topic to add one that is missing.</value>
-  </data>
-  <data name="sensors.add.listing" xml:space="preserve">
-    <value>Listing topics…</value>
-  </data>
-  <data name="sensors.add.refused" xml:space="preserve">
-    <value>The server does not allow listing topics. Type the topic instead.</value>
   </data>
 </root>

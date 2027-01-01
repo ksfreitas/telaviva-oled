@@ -8,7 +8,7 @@ if [ ! -f "$CORE_LIB" ]; then
   exit 2
 fi
 if ! command -v node >/dev/null 2>&1; then
-  printf '%s\n' "Node.js is required to run tools/tests/mqtt-test-server.mjs" >&2
+  printf '%s\n' "Node.js is required to run tools/tests/ha-test-server.mjs" >&2
   exit 2
 fi
 if ! command -v openssl >/dev/null 2>&1; then
@@ -36,12 +36,12 @@ swiftc -D TELAVIVA_CORE \
   -import-objc-header "$ROOT/native/macos/TelaViva/TelaViva-Bridging-Header.h" \
   -I "$ROOT/include" \
   "$ROOT/native/macos/TelaViva/SensorSettings.swift" \
-  "$ROOT/native/macos/TelaViva/MqttBridge.swift" \
-  "$ROOT/native/macos/TelaViva/MqttTransport.swift" \
-  "$ROOT/native/macos/TelaViva/MqttDriver.swift" \
-  "$ROOT/native/macos/Tests/MqttEndToEndTests.swift" \
+  "$ROOT/native/macos/TelaViva/HaBridge.swift" \
+  "$ROOT/native/macos/TelaViva/HaTransport.swift" \
+  "$ROOT/native/macos/TelaViva/HaDriver.swift" \
+  "$ROOT/native/macos/Tests/HaEndToEndTests.swift" \
   "$CORE_LIB" -lc++ -lz \
   -framework Network -framework Security \
-  -o "$TEMP_DIR/mqtt-end-to-end-tests"
-"$TEMP_DIR/mqtt-end-to-end-tests" "$ROOT/tools/tests/mqtt-test-server.mjs" \
+  -o "$TEMP_DIR/ha-end-to-end-tests"
+"$TEMP_DIR/ha-end-to-end-tests" "$ROOT/tools/tests/ha-test-server.mjs" \
   "$TEMP_DIR/tls-cert.pem" "$TEMP_DIR/tls-key.pem"

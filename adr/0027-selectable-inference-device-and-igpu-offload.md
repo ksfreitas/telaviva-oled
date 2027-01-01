@@ -44,3 +44,7 @@ The self-test budget is 250 ms on macOS and Windows instead of 125 ms, by owner 
 ## Amendment 2026-10-19: macOS validator wiring
 
 The macOS shell wired the accelerator self-test as `validate: { [weak self] in self?.validate($0) ?? .sessionFailed }`, but `validate` returns nil when the self-test passes. Optional chaining flattens that nil into the same result as a missing owner, so the `?? .sessionFailed` fallback turned every passing self-test into a failure. Since 0.1.1 (commit 666d331), Automatic, Neural Engine and GPU therefore always used the CPU on macOS, and Settings showed "In use: CPU" with reason `session_failed` even though CoreML had created the session. The fix adds `InferenceDeviceSelection.validate(_:_:using:)`, which decides the missing-owner case before it calls the check, so a pass, a failure and a missing owner stay apart. The self-test still compares presence only and does not show where CoreML places the work, and the latency budget was not the cause.
+
+## Amendment 2027-01-01: network use
+
+The statement above that the About release check remains the only network request is no longer true. The optional Home Assistant connection of [ADR 0061](0061-home-assistant-sensors.md) is a second network use, off by default. This decision itself is unaffected: it adds no network use.

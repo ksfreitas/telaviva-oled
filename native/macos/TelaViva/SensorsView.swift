@@ -15,7 +15,6 @@ enum SensorDisplay {
         case "tls_untrusted": return "sensors.error.tlsUntrusted"
         case "tls_failed": return "sensors.error.tlsFailed"
         case "auth": return "sensors.error.auth"
-        case "rejected": return "sensors.error.rejected"
         case "subscribe_denied": return "sensors.error.subscribeDenied"
         case "protocol": return "sensors.error.protocol"
         case "closed": return "sensors.error.closed"
@@ -89,39 +88,25 @@ enum SensorDisplay {
             .replacingOccurrences(of: "{0}", with: String(elapsed / 60_000))
     }
 
-    /// The default name of a sensor: the last segment of its field, or of its topic when it reads the whole message.
-    static func defaultName(topic: String, field: String) -> String {
-        let source = field.isEmpty ? topic : field
-        let last = source.components(separatedBy: "/").last ?? ""
-        return last.isEmpty ? topic : last
-    }
-
-    /// The port from its text: 1 to 5 ASCII digits that form a port from 1 to 65535, or nil.
-    static func parsePort(_ text: String) -> Int? {
-        let bytes = text.utf8
-        guard (1...5).contains(bytes.count), bytes.allSatisfy({ (48...57).contains($0) }),
-              let value = Int(text), SensorServer.isValidPort(value) else { return nil }
-        return value
-    }
-
-    /// The text without the ASCII spaces at either end, which is how the Windows page trims its address and port.
+    /// The text without the ASCII spaces at either end, which is how the Windows page trims its address.
     static func trimmedSpaces(_ text: String) -> String {
         text.trimmingCharacters(in: CharacterSet(charactersIn: " "))
     }
 }
 
-/// The Sensors page of Settings: the MQTT server and its connection test, then the sensors the app reads. It follows
-/// the Windows SensorsPage: the same sections, the same checks on each field, and the same texts.
+/// The Sensors page of Settings: the Home Assistant server and its connection test, then the sensors the app reads. It
+/// follows the Windows SensorsPage: the same sections, the same checks on each field, and the same texts.
 struct SensorsView: View {
+    /// The address shown as the example in the empty address field.
+    private static let addressExample = "http://homeassistant.local:8123"
+
     @ObservedObject var core: CoreBridge
     @ObservedObject var service: SensorService
     /// The fields and switches are drafts: the snapshot fills them once, and the user owns them until a commit.
     @State private var address = ""
-    @State private var port = ""
-    @State private var user = ""
-    @State private var passwordDraft = ""
+    /// The token typed in the box. It is never filled from storage, and it is cleared once it is saved.
+    @State private var tokenDraft = ""
     @State private var enabledDraft = false
-    @State private var tlsDraft = false
     /// Why the last commit was refused, as text. Nil when there is no notice.
     @State private var notice: String?
     @State private var loaded = false
@@ -132,23 +117,24 @@ struct SensorsView: View {
     @FocusState private var focus: Field?
 
     private enum Field: Hashable {
-        case address, port, user, password
+        case address, token
     }
 
     /// The sensor settings the page shows: the latest snapshot's, or the defaults before the first one.
     private var sensorSettings: SensorSettings { core.snapshot.settings?.sensors ?? .defaults }
     private var server: SensorServer { sensorSettings.server }
     private var locale: String? { core.snapshot.settings?.locale }
-    /// The Keychain account of the stored server: its password state is looked up by this key.
-    private var passwordKey: String { SensorPasswordStore.account(host: server.host, port: server.port) }
-    /// The password state of the stored server, or nil when the service has not answered for it yet.
+    /// The token state of the stored server, or nil when the service has not answered for its address yet.
     private var shownPasswordState: SensorPasswordState? {
-        guard let status = service.passwordStatus, status.key == passwordKey else { return nil }
+        guard let status = service.passwordStatus, status.key == server.url else { return nil }
         return status.state
     }
     private var connectionState: String { core.snapshot.sensors?.connection ?? "disabled" }
     private var connectionError: String? { core.snapshot.sensors?.error }
-    private var hostIsValid: Bool { !server.host.isEmpty && SensorServer.isValidHost(server.host) }
+    /// Whether the address draft asks for plain http, which sends the token without encryption.
+    private var addressIsInsecure: Bool {
+        SensorDisplay.trimmedSpaces(address).lowercased().hasPrefix("http://")
+    }
 
     var body: some View {
         Form {
@@ -158,18 +144,18 @@ struct SensorsView: View {
         .formStyle(.grouped)
         .onAppear {
             loadDrafts()
-            service.refreshPasswordStatus(host: server.host, port: server.port)
+            service.refreshPasswordStatus(url: server.url)
         }
         .onChange(of: core.snapshot.revision) { _, _ in
             if loaded { syncSwitches() } else { loadDrafts() }
         }
-        .onChange(of: passwordKey) { _, _ in
-            service.refreshPasswordStatus(host: server.host, port: server.port)
+        .onChange(of: server.url) { _, _ in
+            service.refreshPasswordStatus(url: server.url)
         }
         .onChange(of: focus) { old, new in
-            // Leaving the password box saves it; leaving an address, port or user field commits the server fields.
-            if old == .password && new != .password { commitPassword() }
-            if let old, old != .password, new != old { commitServer() }
+            // Leaving the token box saves it; leaving the address field commits the server.
+            if old == .token && new != .token { commitToken() }
+            if old == .address && new != .address { commitServer() }
         }
         .onDisappear { connectionTest.stop() }
         .sheet(isPresented: $showsAddSheet) {
@@ -201,54 +187,39 @@ struct SensorsView: View {
                     .foregroundStyle(.orange)
             }
             serverFields
-            Toggle(AppText.string("sensors.tls.toggle", locale: locale), isOn: Binding(
-                get: { tlsDraft },
-                set: { tlsDraft = $0; commitServer() }
-            ))
-            if !tlsDraft {
-                Label(AppText.string("sensors.tls.notice", locale: locale), systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
-            }
             connectionRows
         } header: {
             Text(AppText.string("sensors.server.title", locale: locale))
         }
     }
 
-    /// Address, port, user name and password. The stored password is never shown: the box stays empty, and its
-    /// placeholder says that one is saved.
+    /// The address and the token. The stored token is never shown: the box stays empty, and its placeholder says that one
+    /// is saved.
     private var serverFields: some View {
         Group {
-            LabeledContent(AppText.string("sensors.address", locale: locale)) {
-                TextField("", text: $address)
+            LabeledContent(AppText.string("sensors.address.label", locale: locale)) {
+                TextField(Self.addressExample, text: $address)
                     .frame(width: 260)
                     .focused($focus, equals: .address)
                     .onSubmit { commitServer() }
-                    .accessibilityLabel(AppText.string("sensors.address", locale: locale))
+                    .accessibilityLabel(AppText.string("sensors.address.label", locale: locale))
             }
-            LabeledContent(AppText.string("sensors.port", locale: locale)) {
-                TextField("", text: $port)
-                    .frame(width: 120)
-                    .focused($focus, equals: .port)
-                    .onSubmit { commitServer() }
-                    .accessibilityLabel(AppText.string("sensors.port", locale: locale))
+            if addressIsInsecure {
+                Label(AppText.string("sensors.address.insecure", locale: locale), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
             }
-            LabeledContent(AppText.string("sensors.user", locale: locale)) {
-                TextField("", text: $user)
+            LabeledContent(AppText.string("sensors.token.label", locale: locale)) {
+                SecureField(tokenPlaceholder, text: $tokenDraft)
                     .frame(width: 260)
-                    .focused($focus, equals: .user)
-                    .onSubmit { commitServer() }
-                    .accessibilityLabel(AppText.string("sensors.user", locale: locale))
+                    .focused($focus, equals: .token)
+                    .onSubmit { commitToken() }
+                    .accessibilityLabel(AppText.string("sensors.token.label", locale: locale))
             }
-            LabeledContent(AppText.string("sensors.password.label", locale: locale)) {
-                SecureField(passwordPlaceholder, text: $passwordDraft)
-                    .frame(width: 260)
-                    .focused($focus, equals: .password)
-                    .onSubmit { commitPassword() }
-                    .accessibilityLabel(AppText.string("sensors.password.label", locale: locale))
-            }
+            Text(AppText.string("sensors.token.help", locale: locale))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             if shownPasswordState == .unreadable {
-                Label(AppText.string("sensors.password.unreadable", locale: locale), systemImage: "exclamationmark.triangle")
+                Label(AppText.string("sensors.token.unreadable", locale: locale), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
         }
@@ -286,8 +257,8 @@ struct SensorsView: View {
         }
     }
 
-    private var passwordPlaceholder: String {
-        shownPasswordState == .saved ? AppText.string("sensors.password.saved", locale: locale) : ""
+    private var tokenPlaceholder: String {
+        shownPasswordState == .saved ? AppText.string("sensors.token.saved", locale: locale) : ""
     }
 
     /// Green while connected, a warning while enabled with an error, neutral otherwise.
@@ -297,9 +268,9 @@ struct SensorsView: View {
         return .neutral
     }
 
-    /// The Test button is enabled only for a stored server that is on and has a valid address, as on Windows.
+    /// The Test button is enabled only for a stored server that is on and has an address, as on Windows.
     private var canTest: Bool {
-        server.enabled && hostIsValid && !connectionTest.isRunning
+        server.enabled && !server.url.isEmpty && !connectionTest.isRunning
     }
 
     // MARK: Sensors
@@ -348,114 +319,99 @@ struct SensorsView: View {
         guard let settings = core.snapshot.settings else { return }
         let stored = settings.sensors ?? .defaults
         loaded = true
-        address = stored.server.host
-        port = String(stored.server.port)
-        user = stored.server.username
+        address = stored.server.url
         enabledDraft = stored.server.enabled
-        tlsDraft = stored.server.tls
     }
 
-    /// Copies the switches from the stored settings on each snapshot, so a refused change goes back to what is stored.
+    /// Copies the switch from the stored settings on each snapshot, so a refused change goes back to what is stored.
     private func syncSwitches() {
         enabledDraft = server.enabled
-        tlsDraft = server.tls
     }
 
     // MARK: Commits
 
-    /// Reads and checks the server drafts. A draft that is not valid is put back and its reason is shown. Nothing is
-    /// saved here; the caller decides.
+    /// Reads and checks the server drafts. An address that the core refuses stays in its field, with its reason shown.
+    /// A valid address is shown in the form the core stores it. Nothing is saved here; the caller decides. Nil when the
+    /// draft cannot be used.
     private func readServerDraft() -> SensorServer? {
-        let stored = server
-        var next = stored
+        var next = server
         next.enabled = enabledDraft
-        next.tls = tlsDraft
-        next.host = SensorDisplay.trimmedSpaces(address)
-        next.username = user
-        guard let parsedPort = SensorDisplay.parsePort(SensorDisplay.trimmedSpaces(port)) else {
-            notice = AppText.string("sensors.invalid.port", locale: locale)
-            port = String(stored.port)
-            return nil
-        }
-        next.port = parsedPort
-        if next.host.isEmpty {
-            if next.enabled {
+        let typed = SensorDisplay.trimmedSpaces(address)
+        if typed.isEmpty {
+            if enabledDraft {
                 notice = AppText.string("sensors.needAddress", locale: locale)
-                address = stored.host
                 enabledDraft = false
                 return nil
             }
-        } else if !SensorServer.isValidHost(next.host) {
-            notice = AppText.string("sensors.invalid.address", locale: locale)
-            address = stored.host
-            return nil
+            next.url = ""
+        } else {
+            guard let normalized = service.normalizedAddress(typed) else {
+                notice = AppText.string("sensors.address.invalid", locale: locale)
+                return nil
+            }
+            next.url = normalized
+            address = normalized
         }
-        guard SensorServer.isValidUsername(next.username) else {
-            user = stored.username
+        guard next.isValid else {
+            notice = AppText.string("sensors.address.invalid", locale: locale)
             return nil
         }
         notice = nil
         return next
     }
 
-    /// Submits the server drafts in one settings update. A changed address or port takes the password of the old one.
+    /// Submits the server draft in one settings update, when it differs from the stored server.
     private func commitServer() {
-        guard loaded, let next = readServerDraft() else { return }
-        let old = server
-        guard next != old else { return }
-        service.forgetPasswords(oldServer: old, newServer: next)
+        guard loaded, let next = readServerDraft(), next != server else { return }
+        applyServer(next)
+    }
+
+    /// Stores a new server. The token of the old address goes with it when the address changes or the server is removed.
+    private func applyServer(_ next: SensorServer) {
+        service.forgetPasswords(oldServer: server, newServer: next)
         var sensors = sensorSettings
         sensors.server = next
         core.updateSensors(sensors)
     }
 
-    /// Saves the typed password for the address and port in the fields. The box is cleared at once, saved or not.
-    private func commitPassword() {
-        guard loaded, !passwordDraft.isEmpty else { return }
-        let password = passwordDraft
-        passwordDraft = ""
-        let host = SensorDisplay.trimmedSpaces(address)
-        guard !host.isEmpty else {
+    /// Saves the typed token for the server address. A changed address is stored first, so the token goes with the
+    /// address it was typed for. The box is cleared once the token is saved; a refused address keeps the typed token.
+    private func commitToken() {
+        guard loaded, !tokenDraft.isEmpty, let next = readServerDraft() else { return }
+        guard !next.url.isEmpty else {
             notice = AppText.string("sensors.needAddress", locale: locale)
             return
         }
-        guard SensorServer.isValidHost(host) else {
-            notice = AppText.string("sensors.invalid.address", locale: locale)
-            return
+        let token = tokenDraft
+        tokenDraft = ""
+        if next != server {
+            applyServer(next)
         }
-        guard let parsedPort = SensorDisplay.parsePort(SensorDisplay.trimmedSpaces(port)) else {
-            notice = AppText.string("sensors.invalid.port", locale: locale)
-            return
-        }
-        if service.savePassword(host: host, port: parsedPort, password: password) {
+        if service.savePassword(url: next.url, token: token) {
             notice = nil
         } else {
-            notice = AppText.string("sensors.password.saveFailed", locale: locale)
+            notice = AppText.string("sensors.token.saveFailed", locale: locale)
         }
     }
 
-    /// Disables the server, clears its address and user name, and deletes the password stored for it.
+    /// Disables the server, clears its address, and deletes the token stored for it.
     private func removeServer() {
         guard loaded else { return }
-        let old = server
         connectionTest.stop()
-        service.forgetPasswords(oldServer: old, newServer: nil)
+        service.forgetPasswords(oldServer: server, newServer: nil)
         var sensors = sensorSettings
-        sensors.server.enabled = false
-        sensors.server.host = ""
-        sensors.server.username = ""
+        sensors.server = .defaults
         core.updateSensors(sensors)
         enabledDraft = false
         address = ""
-        user = ""
-        passwordDraft = ""
+        tokenDraft = ""
         notice = nil
     }
 
     private func startTest() {
         guard !connectionTest.isRunning else { return }
-        commitPassword()
-        guard let next = readServerDraft(), next.enabled, !next.host.isEmpty else { return }
+        commitToken()
+        guard let next = readServerDraft(), next.enabled, !next.url.isEmpty else { return }
         connectionTest.start(server: next, service: service)
     }
 
@@ -636,11 +592,13 @@ final class SensorConnectionTest: ObservableObject {
             return
         }
         service.browseList { [weak self] list in
-            guard let self, self.isRunning else { return }
-            if list?.state == "connected" {
+            guard let self, self.isRunning, let list else { return }
+            if list.state == "connected" {
                 self.finish(.succeeded)
-            } else if let key = SensorDisplay.errorKey(list?.error) {
+            } else if let key = SensorDisplay.errorKey(list.error) {
                 self.finish(.failed(key))
+            } else if list.state == "failed" {
+                self.finish(.failed("sensors.error.unreachable"))
             }
         }
     }

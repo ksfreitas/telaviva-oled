@@ -64,9 +64,9 @@
 		A100000000000000000000B5 /* FaceConfidence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceConfidence.swift; sourceTree = "<group>"; };
 		A100000000000000000000B7 /* MonitorCardStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorCardStatus.swift; sourceTree = "<group>"; };
 		A100000000000000000000B9 /* StatusItemMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItemMenu.swift; sourceTree = "<group>"; };
-		A100000000000000000000C1 /* MqttBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MqttBridge.swift; sourceTree = "<group>"; };
-		A100000000000000000000C2 /* MqttDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MqttDriver.swift; sourceTree = "<group>"; };
-		A100000000000000000000C3 /* MqttTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MqttTransport.swift; sourceTree = "<group>"; };
+		A100000000000000000000C1 /* HaBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HaBridge.swift; sourceTree = "<group>"; };
+		A100000000000000000000C2 /* HaDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HaDriver.swift; sourceTree = "<group>"; };
+		A100000000000000000000C3 /* HaTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HaTransport.swift; sourceTree = "<group>"; };
 		A100000000000000000000C4 /* SensorPasswordStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorPasswordStore.swift; sourceTree = "<group>"; };
 		A100000000000000000000C5 /* SensorSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorSettings.swift; sourceTree = "<group>"; };
 		A100000000000000000000E1 /* SensorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorService.swift; sourceTree = "<group>"; };

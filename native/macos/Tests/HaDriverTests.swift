@@ -1,11 +1,11 @@
 import Foundation
 
 private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
-    guard condition() else { fatalError("MqttDriverTests: \(message)") }
+    guard condition() else { fatalError("HaDriverTests: \(message)") }
 }
 
 /// Collects what the driver does, in order. The fake transport and the submit closure share it, so the order across
-/// them is kept. Nothing here is a real host or password.
+/// them is kept. Nothing here is a real host or token.
 private final class Recorder {
     private let lock = NSLock()
     private var storedEntries: [String] = []
@@ -111,7 +111,7 @@ private final class TestScheduler {
 }
 
 /// Records the driver's socket calls into the shared recorder. The test raises socket events through the callbacks.
-private final class TestTransport: MqttTransport {
+private final class TestTransport: HaTransport {
     var onOpened: ((UInt64) -> Void)?
     var onReceived: ((UInt64, Data) -> Void)?
     var onClosed: ((UInt64, String?) -> Void)?
@@ -121,12 +121,12 @@ private final class TestTransport: MqttTransport {
         self.recorder = recorder
     }
 
-    func open(connection: UInt64, host: String, port: Int, tls: Bool) {
-        recorder.record("open \(connection) \(host):\(port) tls=\(tls)")
+    func open(connection: UInt64, url: String) {
+        recorder.record("open \(connection) \(url)")
     }
 
-    func send(connection: UInt64, data: Data) {
-        recorder.record("send \(connection) \(data.count)")
+    func send(connection: UInt64, text: String) {
+        recorder.record("send \(connection) \(text.utf8.count)")
     }
 
     func close(connection: UInt64) {
@@ -134,10 +134,10 @@ private final class TestTransport: MqttTransport {
     }
 }
 
-/// Replies to the driver with scripted effects, and records every event and every received packet.
-private final class TestBridge: MqttStepping {
+/// Replies to the driver with scripted effects, and records every event and every received message.
+private final class TestBridge: HaStepping {
     /// The effects of the next replies, one list per call. Calls past the end of the list get no effects.
-    var scriptedEffects: [[MqttEffect]] = []
+    var scriptedEffects: [[HaEffect]] = []
     /// The deadline every reply carries.
     var nextDeadline: Double?
     /// The browse value every reply carries.
@@ -145,19 +145,19 @@ private final class TestBridge: MqttStepping {
     private(set) var events: [[String: Any]] = []
     private(set) var receives: [(connection: UInt64, nowMs: Int, data: Data)] = []
 
-    func step(_ event: [String: Any]) -> MqttResult? {
+    func step(_ event: [String: Any]) -> HaResult? {
         events.append(event)
         return reply()
     }
 
-    func receive(connection: UInt64, nowMs: Int, data: Data) -> MqttResult? {
+    func receive(connection: UInt64, nowMs: Int, data: Data) -> HaResult? {
         receives.append((connection: connection, nowMs: nowMs, data: data))
         return reply()
     }
 
-    private func reply() -> MqttResult {
+    private func reply() -> HaResult {
         let effects = scriptedEffects.isEmpty ? [] : scriptedEffects.removeFirst()
-        return MqttResult(effects: effects, nextDeadline: nextDeadline, browse: browse)
+        return HaResult(effects: effects, nextDeadline: nextDeadline, browse: browse)
     }
 
     /// The `type` of every event stepped so far, in order.
@@ -173,7 +173,7 @@ private final class Harness {
     let transport: TestTransport
     let clock: TestClock
     let scheduler: TestScheduler
-    let driver: MqttDriver
+    let driver: HaDriver
 
     init() {
         let recorder = Recorder()
@@ -186,10 +186,10 @@ private final class Harness {
         self.transport = transport
         self.clock = clock
         self.scheduler = scheduler
-        self.driver = MqttDriver(bridge: bridge, transport: transport,
-                                 submit: { json in recorder.submit(json) },
-                                 clock: { clock.now },
-                                 scheduler: scheduler.schedule)
+        self.driver = HaDriver(bridge: bridge, transport: transport,
+                               submit: { json in recorder.submit(json) },
+                               clock: { clock.now },
+                               scheduler: scheduler.schedule)
     }
 
     /// Blocks until the driver has run the work queued so far.
@@ -198,19 +198,21 @@ private final class Harness {
     }
 }
 
-private let testServer = SensorServer(enabled: true, host: "192.168.1.10", port: 1_883, username: "", tls: false)
+private let testServer = SensorServer(enabled: true, url: "http://192.168.1.10:8123")
+/// The WebSocket address the core returns for `testServer`.
+private let testURL = "ws://192.168.1.10:8123/api/websocket"
 
 private func testItem(_ id: String = "s-1f3a") -> SensorItem {
-    SensorItem(id: id, name: "Office light", kind: .numeric, topic: "zigbee2mqtt/office", field: "/illuminance",
-               availabilityTopic: "", present: nil, absent: nil)
+    SensorItem(id: id, name: "Office illuminance", kind: .numeric, entityID: "sensor.office_illuminance")
 }
 
 @main
-private struct MqttDriverTests {
+private struct HaDriverTests {
     static func main() {
         effectsRunInOrder()
         sendAndCloseFollowTheOpenConnections()
         transportEventsStopAtTheConnectionTheCoreClosed()
+        refusedMessagesCloseTheConnection()
         deadlineArmsOneTimerAndTicksAtIt()
         unchangedDeadlineKeepsItsTimer()
         suspendAndResumeAreForwarded()
@@ -221,21 +223,21 @@ private struct MqttDriverTests {
         shutdownStopsEverything()
         nowMsFollowsTheClock()
         defaultConfigurationOpensNoSocket()
-        print("MQTT driver tests passed")
+        print("Home Assistant driver tests passed")
     }
 
     /// Effects run in the order the core returned them, and a submit reaches the submit closure unchanged.
     private static func effectsRunInOrder() {
         let h = Harness()
         h.bridge.scriptedEffects = [[
-            .open(connection: 7, host: "192.168.1.10", port: 1_883, tls: false),
-            .send(connection: 7, data: Data([0xC0, 0x00])),
+            .open(connection: 7, url: testURL),
+            .send(connection: 7, text: "{}"),
             .submitCommand(json: "{\"type\":\"sensor_state\"}"),
             .close(connection: 7)
         ]]
-        h.driver.configure(server: testServer, password: "", items: [])
+        h.driver.configure(server: testServer, token: "", items: [])
         h.settle()
-        expect(h.recorder.entries == ["open 7 192.168.1.10:1883 tls=false", "send 7 2", "submit", "close 7"],
+        expect(h.recorder.entries == ["open 7 \(testURL)", "send 7 2", "submit", "close 7"],
                "effects run in the order the core returned them")
         expect(h.recorder.submits == ["{\"type\":\"sensor_state\"}"], "the command reaches submit unchanged")
         expect(h.bridge.eventTypes == ["configure"], "configure is the event that was stepped")
@@ -244,8 +246,8 @@ private struct MqttDriverTests {
     /// Send and close only act on connections the driver has open.
     private static func sendAndCloseFollowTheOpenConnections() {
         let h = Harness()
-        h.bridge.scriptedEffects = [[.send(connection: 9, data: Data([0x01])), .close(connection: 9)]]
-        h.driver.configure(server: testServer, password: "", items: [])
+        h.bridge.scriptedEffects = [[.send(connection: 9, text: "{}"), .close(connection: 9)]]
+        h.driver.configure(server: testServer, token: "", items: [])
         h.settle()
         expect(h.recorder.entries.isEmpty, "send and close for a connection that was never opened reach no socket")
     }
@@ -254,17 +256,17 @@ private struct MqttDriverTests {
     /// are dropped, whether the core or the socket ended it.
     private static func transportEventsStopAtTheConnectionTheCoreClosed() {
         let h = Harness()
-        h.bridge.scriptedEffects = [[.open(connection: 7, host: "192.168.1.10", port: 1_883, tls: false)]]
-        h.driver.configure(server: testServer, password: "", items: [])
+        h.bridge.scriptedEffects = [[.open(connection: 7, url: testURL)]]
+        h.driver.configure(server: testServer, token: "", items: [])
         h.settle()
 
         h.transport.onOpened?(7)
-        h.transport.onReceived?(7, Data([0x20, 0x02]))
+        h.transport.onReceived?(7, Data("{\"type\":\"auth_ok\"}".utf8))
         h.settle()
         expect(h.bridge.eventTypes.last == "opened", "the core hears that the connection opened")
         expect(h.bridge.receives.count == 1 && h.bridge.receives[0].connection == 7
-               && h.bridge.receives[0].data == Data([0x20, 0x02]),
-               "received bytes reach the core for the open connection")
+               && h.bridge.receives[0].data == Data("{\"type\":\"auth_ok\"}".utf8),
+               "received messages reach the core for the open connection")
 
         h.transport.onClosed?(7, "unreachable")
         h.settle()
@@ -273,7 +275,7 @@ private struct MqttDriverTests {
 
         let eventsBefore = h.bridge.events.count
         let receivesBefore = h.bridge.receives.count
-        h.transport.onReceived?(7, Data([0x20, 0x02]))
+        h.transport.onReceived?(7, Data("{}".utf8))
         h.transport.onOpened?(7)
         h.transport.onClosed?(7, nil)
         h.settle()
@@ -281,7 +283,7 @@ private struct MqttDriverTests {
                "late events for a connection that already closed never reach the core")
 
         // A connection the core closes itself: its late socket events are dropped too.
-        h.bridge.scriptedEffects = [[.open(connection: 8, host: "192.168.1.10", port: 1_883, tls: false)],
+        h.bridge.scriptedEffects = [[.open(connection: 8, url: testURL)],
                                     [.close(connection: 8)]]
         h.driver.suspend()
         h.driver.resume()
@@ -289,11 +291,35 @@ private struct MqttDriverTests {
         expect(h.recorder.entries.last == "close 8", "the core's close reaches the transport")
         let afterClose = h.bridge.events.count
         let receivesAfterClose = h.bridge.receives.count
-        h.transport.onReceived?(8, Data([0x20, 0x02]))
+        h.transport.onReceived?(8, Data("{}".utf8))
         h.transport.onClosed?(8, nil)
         h.settle()
         expect(h.bridge.events.count == afterClose && h.bridge.receives.count == receivesAfterClose,
                "events for a connection the core closed are dropped")
+    }
+
+    /// A message the driver cannot pass on closes its connection before the core sees it: an empty message is a protocol
+    /// error, and a message above 16 MiB is closed as closed.
+    private static func refusedMessagesCloseTheConnection() {
+        let refusals: [(Data, String)] = [
+            (Data(), "protocol"),
+            (Data(count: HaBridge.maximumMessageBytes + 1), "closed")
+        ]
+        for (message, code) in refusals {
+            let h = Harness()
+            h.bridge.scriptedEffects = [[.open(connection: 7, url: testURL)]]
+            h.driver.configure(server: testServer, token: "", items: [])
+            h.settle()
+            h.transport.onOpened?(7)
+            h.transport.onReceived?(7, message)
+            h.settle()
+            expect(h.bridge.receives.isEmpty, "a refused message never reaches the core")
+            expect(h.recorder.entries.last == "close 7", "a refused message closes its connection")
+            expect((h.bridge.events.last?["error"] as? String) == code, "a refused message closes with its code")
+            h.transport.onReceived?(7, Data("{}".utf8))
+            h.settle()
+            expect(h.bridge.receives.isEmpty, "a connection closed for a refused message takes no more messages")
+        }
     }
 
     /// One deadline arms one timer, which sends `tick` at that time, and a nil deadline leaves no timer.
@@ -301,7 +327,7 @@ private struct MqttDriverTests {
         let h = Harness()
         h.clock.now = 150_000
         h.bridge.nextDeadline = 150_500
-        h.driver.configure(server: testServer, password: "", items: [])
+        h.driver.configure(server: testServer, token: "", items: [])
         h.settle()
         expect(h.scheduler.active == [0.5], "the timer waits for the deadline, in seconds")
 
@@ -318,7 +344,7 @@ private struct MqttDriverTests {
     private static func unchangedDeadlineKeepsItsTimer() {
         let h = Harness()
         h.bridge.nextDeadline = 5_000
-        h.driver.configure(server: testServer, password: "", items: [])
+        h.driver.configure(server: testServer, token: "", items: [])
         h.settle()
         h.driver.suspend()
         h.driver.resume()
@@ -336,33 +362,33 @@ private struct MqttDriverTests {
         expect((h.bridge.events.first?["now_ms"] as? Int) == 1_000, "every event carries now_ms")
     }
 
-    /// `configure` is sent only when the server, the password or the items differ from the last one sent.
+    /// `configure` is sent only when the server, the token or the items differ from the last one sent.
     private static func configureSendsOnlyRealChanges() {
         let h = Harness()
         let item = testItem()
-        h.driver.configure(server: testServer, password: "pw", items: [item])
-        h.driver.configure(server: testServer, password: "pw", items: [item])
+        h.driver.configure(server: testServer, token: "tv-token", items: [item])
+        h.driver.configure(server: testServer, token: "tv-token", items: [item])
         h.settle()
         expect(h.bridge.eventTypes == ["configure"], "an identical configuration is sent once")
-        expect((h.bridge.events.first?["password"] as? String) == "pw", "the password is passed to the core")
+        expect((h.bridge.events.first?["token"] as? String) == "tv-token", "the token is passed to the core")
 
-        h.driver.configure(server: testServer, password: "other", items: [item])
+        h.driver.configure(server: testServer, token: "other-token", items: [item])
         h.settle()
-        expect(h.bridge.eventTypes.count == 2, "a new password is a real change")
+        expect(h.bridge.eventTypes.count == 2, "a new token is a real change")
 
         var moved = testServer
-        moved.port = 8_883
-        h.driver.configure(server: moved, password: "other", items: [item])
+        moved.url = "http://192.168.1.10:8124"
+        h.driver.configure(server: moved, token: "other-token", items: [item])
         h.settle()
         expect(h.bridge.eventTypes.count == 3, "a new server address is a real change")
 
         var renamed = item
         renamed.name = "Desk"
-        h.driver.configure(server: moved, password: "other", items: [renamed])
+        h.driver.configure(server: moved, token: "other-token", items: [renamed])
         h.settle()
         expect(h.bridge.eventTypes.count == 4, "a changed item is a real change")
 
-        h.driver.configure(server: moved, password: "other", items: [renamed])
+        h.driver.configure(server: moved, token: "other-token", items: [renamed])
         h.settle()
         expect(h.bridge.eventTypes.count == 4, "repeating the last configuration sends nothing")
     }
@@ -424,11 +450,11 @@ private struct MqttDriverTests {
     /// The browse session is started, listed and stopped in order, and the list reaches the completion on the main queue.
     private static func browseSessionAndListReachTheMainQueue() {
         let h = Harness()
-        h.bridge.browse = SensorBrowseResult(state: "connected", error: nil, truncated: false, topics: [])
+        h.bridge.browse = SensorBrowseResult(state: "connected", error: nil, truncated: false, entities: [])
         var delivered = false
         var listed: SensorBrowseResult?
         var onMain = false
-        h.driver.browseStart(server: testServer, password: "pw")
+        h.driver.browseStart(server: testServer, token: "tv-token")
         h.driver.browseList { result in
             onMain = Thread.isMainThread
             listed = result
@@ -449,8 +475,8 @@ private struct MqttDriverTests {
     private static func shutdownStopsEverything() {
         let h = Harness()
         h.bridge.nextDeadline = 9_000
-        h.bridge.scriptedEffects = [[.open(connection: 7, host: "192.168.1.10", port: 1_883, tls: false)]]
-        h.driver.configure(server: testServer, password: "", items: [])
+        h.bridge.scriptedEffects = [[.open(connection: 7, url: testURL)]]
+        h.driver.configure(server: testServer, token: "", items: [])
         h.driver.setSensorTick(afterMs: 5_000)
         h.settle()
         expect(h.scheduler.active.count == 2, "the deadline and the sensor tick are waiting")
@@ -465,7 +491,7 @@ private struct MqttDriverTests {
         expect(h.scheduler.active.isEmpty, "shutdown cancels both timers")
 
         let eventsBefore = h.bridge.events.count
-        h.driver.configure(server: testServer, password: "new", items: [])
+        h.driver.configure(server: testServer, token: "new-token", items: [])
         h.driver.suspend()
         h.driver.setSensorTick(afterMs: 10)
         h.settle()
@@ -485,18 +511,17 @@ private struct MqttDriverTests {
         #if TELAVIVA_CORE
         let recorder = Recorder()
         let transport = TestTransport(recorder: recorder)
-        let driver = MqttDriver(bridge: MqttBridge(), transport: transport, submit: { _ in },
-                                clock: { 1_000 }, scheduler: { _, _ in return {} })
-        driver.configure(server: .defaults, password: "", items: [])
+        let driver = HaDriver(bridge: HaBridge(), transport: transport, submit: { _ in },
+                              clock: { 1_000 }, scheduler: { _, _ in return {} })
+        driver.configure(server: .defaults, token: "", items: [])
         driver.flush()
         expect(recorder.entries.isEmpty, "the default configuration opens no socket")
 
-        driver.configure(server: SensorServer(enabled: true, host: "127.0.0.1", port: 1_883, username: "",
-                                              tls: false),
-                         password: "", items: [])
+        driver.configure(server: SensorServer(enabled: true, url: "http://127.0.0.1:8123"), token: "", items: [])
         driver.flush()
-        expect(recorder.entries.count == 1 && recorder.entries[0].hasSuffix("127.0.0.1:1883 tls=false"),
-               "an enabled server opens one plain socket to its address")
+        expect(recorder.entries.count == 1 && recorder.entries[0].hasPrefix("open ")
+               && recorder.entries[0].contains("ws://127.0.0.1:8123"),
+               "an enabled server opens one socket to its address")
         driver.shutdown()
         driver.flush()
         #endif

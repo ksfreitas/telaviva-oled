@@ -367,7 +367,7 @@ struct CoreSnapshot: Decodable {
     var keepAwake: CoreKeepAwake = .disabled
     /// Lock-on-absence stage and request. Nil on snapshots produced by cores without the feature.
     var lock: CoreLock?
-    /// The MQTT sensor state. Nil on snapshots from cores without sensors, which still decode.
+    /// The Home Assistant sensor state. Nil on snapshots from cores without sensors, which still decode.
     var sensors: SensorsSnapshot?
     /// What decides presence now: the camera, a sensor, or both. Snapshots without it read as the camera.
     var presence: CorePresence = .camera
@@ -613,7 +613,7 @@ struct CoreSettings: Decodable {
     var absence_action: String?
     /// Minimum detector confidence for a face, 30 to 90. Optional to decode older snapshots; saves always emit it.
     var face_confidence_percent: Double?
-    /// The MQTT sensor settings, read from snapshots. Absent on snapshots from cores without sensors. `json` never
+    /// The Home Assistant sensor settings, read from snapshots. Absent on snapshots from cores without sensors. `json` never
     /// sends them: `updateSensors(_:)` is the only path that writes the object, so an unrelated save cannot replace it.
     var sensors: SensorSettings?
 

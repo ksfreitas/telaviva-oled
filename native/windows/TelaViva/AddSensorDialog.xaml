@@ -15,23 +15,20 @@
     <ScrollViewer MaxHeight="560" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="12">
             <TextBox x:Name="SearchBox" />
+            <CheckBox x:Name="ShowAllBox" />
             <InfoBar x:Name="ListingBar" IsClosable="False" IsOpen="False" />
-            <ListView x:Name="TopicList" SelectionMode="Single" MaxHeight="220" />
+            <ListView x:Name="EntityList" SelectionMode="Single" MaxHeight="260" />
             <TextBlock x:Name="TruncatedText" TextWrapping="Wrap" Visibility="Collapsed"
                        Style="{StaticResource CaptionTextBlockStyle}" />
             <Button x:Name="ManualButton" HorizontalAlignment="Left" />
             <StackPanel x:Name="ManualPanel" Spacing="8" Visibility="Collapsed">
-                <TextBox x:Name="TopicBox" />
-                <TextBox x:Name="FieldBox" />
+                <TextBox x:Name="EntityBox" />
+                <TextBlock x:Name="EntityErrorText" TextWrapping="Wrap" Visibility="Collapsed"
+                           Style="{StaticResource CaptionTextBlockStyle}" />
             </StackPanel>
             <StackPanel x:Name="DetailsPanel" Spacing="8" Visibility="Collapsed">
-                <ComboBox x:Name="TypeBox" HorizontalAlignment="Stretch" />
                 <TextBox x:Name="NameBox" />
-                <TextBox x:Name="PresentBox" />
-                <TextBox x:Name="AbsentBox" />
-                <TextBox x:Name="AvailabilityBox" />
                 <TextBlock x:Name="CurrentText" TextWrapping="Wrap" />
-                <TextBlock x:Name="ArrivalText" TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>
         </StackPanel>
     </ScrollViewer>

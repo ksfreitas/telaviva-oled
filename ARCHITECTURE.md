@@ -35,7 +35,7 @@ Both shells ship in 0.1.9. This document records the design and its implementati
 
 See [the archived feature architecture](specs/archived/external-monitor-control-and-oled-presence-protection/architecture.md) and [archived runtime contracts](specs/archived/external-monitor-control-and-oled-presence-protection/contracts.md) for decisions, alternatives, planned structure, acceptance budgets, and compatibility gates, and [api.md](api.md) for the implemented native consumer interfaces. These selections are design intent.
 
-A Cargo workspace now contains `telaviva-core` and `telaviva-inference`. The current Rust implementation groups policy in `crates/telaviva-core/src/core.rs`, settings in `settings.rs`, the ABI in `ffi.rs`, the camera lifecycle in `camera_lifecycle.rs`, the controls handle in `controls/`, the MQTT sensor client in `mqtt/` (no I/O, driven through the `tv_mqtt_*` handle), the sensor settings, brightness follow and presence rules in `sensors/`, the strict JSON parser in `strict_json.rs`, and image inference in `crates/telaviva-inference/src/lib.rs`. The planned module table in the feature architecture describes responsibility boundaries; further file splitting can follow complexity without changing the contracts.
+A Cargo workspace now contains `telaviva-core` and `telaviva-inference`. The current Rust implementation groups policy in `crates/telaviva-core/src/core.rs`, settings in `settings.rs`, the ABI in `ffi.rs`, the camera lifecycle in `camera_lifecycle.rs`, the controls handle in `controls/`, the Home Assistant sensor client in `ha/` (no I/O, driven through the `tv_ha_*` handle; it replaces the MQTT client of [ADR 0060](adr/0060-mqtt-sensor-sources.md), see [ADR 0061](adr/0061-home-assistant-sensors.md)), the sensor settings, brightness follow and presence rules in `sensors/`, the strict JSON parser in `strict_json.rs`, and image inference in `crates/telaviva-inference/src/lib.rs`. The planned module table in the feature architecture describes responsibility boundaries; further file splitting can follow complexity without changing the contracts.
 
 ## Modules
 
@@ -285,7 +285,7 @@ The platform HTTP stacks perform the single GET (`URLSession` on macOS, WinHTTP 
 
 The automatic check on macOS ([ADR 0048](adr/0048-automatic-update-check.md)) is a small scheduler in `native/macos/TelaViva/AutoUpdateScheduler.swift`. `AutoUpdatePolicy` is the pure rule: a check is due when the switch is on and either no attempt is recorded, the last attempt was 6 hours or more ago, or the clock moved backwards. `AutoUpdateScheduler` arms one one-shot timer for the due time, which the system may fire up to 60 s later, so the app never polls. When the timer fires it records the attempt time first, so a restart does not repeat the request, then calls `UpdateChecker.checkNow()` on the shared checker, so a due attempt never reuses a settled result, and it arms the next timer for 6 hours later whatever the result; a failure is silent and waits the same 6 hours. `UpdatePreferences` holds the switch (`autoUpdateCheck`, default on) and the attempt time (`lastUpdateAttempt`) in the macOS app preferences (`UserDefaults`), not in `settings.json`: the core's settings reject unknown keys, so an older build that finds a new key renames the whole file to `settings.json.corrupt` and resets every setting. The request, the Rust core, the C ABI and `settings.json` do not change. On Windows the same rule is implemented by `AutoUpdateScheduler` in `native/windows/Platform`, which reads and writes `RegistryUpdatePreferences` (the switch `AutoUpdateCheck`, default on, and the attempt time `LastUpdateAttempt`). A UI-thread timer in `AppController` drives it, with the same 6 hour interval, launch check, one-shot timer and attempt time stored before the request. The archived spec is at [specs/archived/automatic-update-check/spec.md](specs/archived/automatic-update-check/spec.md).
 
-The version has a single source, `crates/telaviva-core/Cargo.toml`. The other copies are checked by `crates/telaviva-core/tests/version_consistency.rs`, and the release rules are listed in [AGENTS.md](AGENTS.md#release-version). The update check is the first outbound request the app makes, and the optional MQTT sensor connection ([ADR 0060](adr/0060-mqtt-sensor-sources.md), off by default) is the second; the privacy wording in [README.md](README.md#privacy) describes both.
+The version has a single source, `crates/telaviva-core/Cargo.toml`. The other copies are checked by `crates/telaviva-core/tests/version_consistency.rs`, and the release rules are listed in [AGENTS.md](AGENTS.md#release-version). The update check is the first outbound request the app makes, and the optional sensor connection, off by default, is the second (it was MQTT under [ADR 0060](adr/0060-mqtt-sensor-sources.md), replaced by the Home Assistant connection of [ADR 0061](adr/0061-home-assistant-sensors.md)); the privacy wording in [README.md](README.md#privacy) describes both.
 
 
 ## Inference device selection — 2026-10-18
@@ -589,7 +589,7 @@ Status: the transition is implemented on macOS and Windows, and the camera order
 
 ## mqtt-sensor-sources — 2026-12-30
 
-[ADR 0060](adr/0060-mqtt-sensor-sources.md) records the decision; the archived specification is in [specs/archived/mqtt-sensor-sources/](specs/archived/mqtt-sensor-sources/).
+[ADR 0060](adr/0060-mqtt-sensor-sources.md) records the decision; the archived specification is in [specs/archived/mqtt-sensor-sources/](specs/archived/mqtt-sensor-sources/). Replaced by [ADR 0061](adr/0061-home-assistant-sensors.md): the MQTT transport was never published and is removed, as the section below records.
 
 What changed in the architecture:
 
@@ -598,3 +598,17 @@ What changed in the architecture:
 - **Network and dependencies.** This is the second network use: off by default and read only, never a publish. No new third-party dependency.
 
 Status: implemented on macOS and Windows; checked by automated tests and CI only. The screens have not been checked by hand, and there is no hardware verification (see [the validation results](specs/archived/mqtt-sensor-sources/validation/results.md)). The feature was not released; the owner decided to replace the MQTT transport with a Home Assistant integration.
+
+## home-assistant-sensors — 2027-01-01
+
+[ADR 0061](adr/0061-home-assistant-sensors.md) records the decision. It replaces the MQTT sensor source of [ADR 0060](adr/0060-mqtt-sensor-sources.md), which was never published. The archived specification is in [specs/archived/home-assistant-sensors/](specs/archived/home-assistant-sensors/), and the current public interface is in [api.md](api.md#home-assistant-sensors).
+
+What changed in the architecture:
+
+- **Shared logic.** The Home Assistant client is pure Rust in `crates/telaviva-core/src/ha/`: `url.rs` (address rules and the WebSocket address), `session.rs` (the main session over whole text messages, with keep-alive and retries), `browse.rs` (the one-shot entity list) and `mod.rs` (the `tv_ha_*` driver: events in, effects out). The sensor mapping, presence rules and brightness following stay in `crates/telaviva-core/src/sensors/`, with the settings changed to a server address and entity fields.
+- **Shell-owned I/O.** Each shell opens the WebSocket with operating system facilities and owns its timers and its token store. macOS uses `HaTransport` over Network.framework (`NWProtocolWebSocket`), with `HaDriver` and `HaBridge` in `native/macos/TelaViva/`, and the Keychain. Windows uses `WebSocketTransport` (`Windows.Networking.Sockets.MessageWebSocket`) behind `IHaTransport`, with `HaDriver` and `HaApi` in `native/windows/Platform/`, and Credential Manager.
+- **Data flow.** `settings` and token, then `configure`, then the effects `open` and `send`, then the WebSocket, then `tv_ha_receive`, then `submit_command` with `sensor_state`, then the core policy, then the monitor targets and presence, which are unchanged.
+- **Network and dependencies.** This is the app's second network use: off by default, and read only. The app sends `auth`, `subscribe_entities`, `get_states` and `ping`, and nothing else. No new third-party dependency is added, because the WebSocket comes from the operating system. ABI version 1 and settings schema 1 are kept; the `tv_mqtt_*` functions were never published and are removed.
+- **Replacement.** The `mqtt/` module, its contract tests and the MQTT shell files are removed, and so are the `mqtt-*` test scripts. An older `sensors` object with MQTT fields falls back to the default, and the other settings survive.
+
+Status: automated tests and CI only. There is no hardware or real-server verification, and the screens have not been checked by hand. The owner's checks are in [the hardware checklist](specs/archived/home-assistant-sensors/validation/hardware-checklist.md).

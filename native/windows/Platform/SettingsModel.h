@@ -73,7 +73,7 @@ std::string buildSelectCameraPayload(const std::optional<std::string>& cameraId)
 std::string buildSelectMonitoredDisplayPayload(const std::optional<std::string>& displayId);
 
 // Returns the update_settings message that replaces the whole sensors object. Only this payload carries it,
-// so an unrelated save never re-sends the MQTT configuration.
+// so an unrelated save never re-sends the Home Assistant configuration.
 std::string buildSensorsPayload(const SensorSettings& sensors);
 
 // Returns the one update_settings message that sets the Laptop following switch and the whole sensors object together, so

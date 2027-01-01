@@ -22,7 +22,7 @@ fn snapshot_sensors(core: &Core) -> Value {
 // The object as the snapshot shows it when nothing is configured.
 fn default_sensors_object() -> Value {
     json!({
-        "server": {"enabled": false, "host": "", "port": 1883, "username": "", "tls": false},
+        "server": {"enabled": false, "url": ""},
         "items": [],
         "brightness_enabled": false,
         "monitors": {},
@@ -35,10 +35,10 @@ fn default_sensors_object() -> Value {
 // A valid object. Every rule test changes one part of it.
 fn base_sensors() -> Value {
     json!({
-        "server": {"enabled": true, "host": "192.168.1.10", "port": 1883, "username": "telaviva", "tls": false},
+        "server": {"enabled": true, "url": "http://homeassistant.local:8123"},
         "items": [
-            {"id": "s-1f3a", "name": "Office light", "kind": "numeric", "topic": "zigbee2mqtt/office", "field": "/illuminance", "availability_topic": "zigbee2mqtt/office/availability"},
-            {"id": "s-88c0", "name": "Desk radar", "kind": "boolean", "topic": "zigbee2mqtt/desk", "field": "/occupancy", "availability_topic": "", "present": "true", "absent": "false"}
+            {"id": "s-1f3a", "name": "Office light", "kind": "numeric", "entity_id": "sensor.office_illuminance"},
+            {"id": "s-88c0", "name": "Desk radar", "kind": "boolean", "entity_id": "binary_sensor.desk_occupancy"}
         ],
         "brightness_enabled": true,
         "monitors": {"display-1": {"sensor_id": "s-1f3a", "curves": {"s-1f3a": [{"value": 5.0, "brightness": 12.0}, {"value": 800.0, "brightness": 85.0}]}}},
@@ -49,11 +49,11 @@ fn base_sensors() -> Value {
 }
 
 fn numeric_item(id: &str) -> Value {
-    json!({"id": id, "name": "Light", "kind": "numeric", "topic": "zigbee2mqtt/light", "field": "/illuminance", "availability_topic": ""})
+    json!({"id": id, "name": "Light", "kind": "numeric", "entity_id": "sensor.light"})
 }
 
 fn boolean_item(id: &str) -> Value {
-    json!({"id": id, "name": "Radar", "kind": "boolean", "topic": "zigbee2mqtt/radar", "field": "/occupancy", "availability_topic": "", "present": "true", "absent": "false"})
+    json!({"id": id, "name": "Radar", "kind": "boolean", "entity_id": "binary_sensor.radar"})
 }
 
 // The base object with other items. Its monitors are empty so that only the item rule is tested.
@@ -97,18 +97,17 @@ fn points(count: usize) -> Value {
     )
 }
 
-// Sixteen numeric items with the longest allowed topics, fields and availability topics, and a
-// curve of `points_per_curve` points for each of them on `monitor_count` monitors.
+// Sixteen numeric items with the longest allowed entity IDs, and a curve of `points_per_curve`
+// points for each of them on `monitor_count` monitors.
 fn long_sensors(points_per_curve: usize, monitor_count: usize) -> Value {
+    let long_entity = format!("sensor.{}", "a".repeat(248));
     let items: Vec<Value> = (0..16)
         .map(|i| {
             json!({
                 "id": format!("n-{i:02}"),
                 "name": "Light",
                 "kind": "numeric",
-                "topic": "a".repeat(256),
-                "field": format!("/{}", "b".repeat(255)),
-                "availability_topic": "c".repeat(256)
+                "entity_id": long_entity
             })
         })
         .collect();
@@ -165,85 +164,79 @@ fn valid_sensors_object_is_accepted_and_returned_in_full() {
 }
 
 #[test]
-fn server_host_is_limited_to_253_bytes() {
+fn server_url_must_be_in_the_normalized_form() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
-    let mut sensors = base_sensors();
-    sensors["server"]["host"] = json!("a".repeat(254));
-    assert_rejected(&mut core, sensors.clone());
-    sensors["server"]["host"] = json!("a".repeat(253));
-    update_sensors(&mut core, sensors).unwrap();
-}
-
-#[test]
-fn server_host_rejects_whitespace_slash_at_sign_and_scheme() {
-    let mut core = Core::new(CoreOptions::default()).unwrap();
-    for host in [
-        "mqtt host",
-        "192.168.1.10 ",
-        "mqtt://192.168.1.10",
-        "192.168.1.10/telaviva",
-        "user@192.168.1.10",
+    for url in [
+        "homeassistant.local:8123",
+        " http://homeassistant.local:8123",
+        "HTTP://homeassistant.local:8123",
+        "http://homeassistant.local:8123/",
+        "http://homeassistant.local:80",
+        "https://homeassistant.local:443",
+        "ws://homeassistant.local:8123",
+        "http://homeassistant.local/api",
+        "http://user@homeassistant.local:8123",
+        "http://homeassistant.local:8123?x=1",
+        "http://homeassistant.local:8123#top",
+        "http://bad host",
     ] {
         let mut sensors = base_sensors();
-        sensors["server"]["host"] = json!(host);
+        sensors["server"]["url"] = json!(url);
         assert_rejected(&mut core, sensors);
+    }
+    for url in [
+        "http://192.168.1.10",
+        "https://ha.example.com:8443",
+        "http://[::1]:8123",
+    ] {
+        let mut sensors = base_sensors();
+        sensors["server"]["url"] = json!(url);
+        update_sensors(&mut core, sensors).unwrap();
     }
 }
 
 #[test]
-fn server_host_is_required_when_the_server_is_enabled() {
+fn server_url_is_required_when_the_server_is_enabled() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     let mut sensors = base_sensors();
-    sensors["server"]["host"] = json!("");
+    sensors["server"]["url"] = json!("");
     assert_rejected(&mut core, sensors.clone());
     sensors["server"]["enabled"] = json!(false);
     update_sensors(&mut core, sensors).unwrap();
 }
 
 #[test]
-fn server_port_must_be_1_to_65535() {
-    let mut core = Core::new(CoreOptions::default()).unwrap();
-    for port in [0, 65536] {
-        let mut sensors = base_sensors();
-        sensors["server"]["port"] = json!(port);
-        assert_rejected(&mut core, sensors);
-    }
-    let mut sensors = base_sensors();
-    sensors["server"]["port"] = json!(65535);
-    update_sensors(&mut core, sensors).unwrap();
-}
-
-#[test]
-fn server_username_is_limited_to_128_bytes_without_nul() {
+fn server_and_brightness_flags_must_be_booleans() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     let mut sensors = base_sensors();
-    sensors["server"]["username"] = json!("a".repeat(129));
-    assert_rejected(&mut core, sensors.clone());
-    sensors["server"]["username"] = json!("ab\u{0}cd");
-    assert_rejected(&mut core, sensors.clone());
-    sensors["server"]["username"] = json!("a".repeat(128));
-    update_sensors(&mut core, sensors).unwrap();
-}
-
-#[test]
-fn server_flags_must_be_booleans() {
-    let mut core = Core::new(CoreOptions::default()).unwrap();
-    for field in ["enabled", "tls"] {
-        let mut sensors = base_sensors();
-        sensors["server"][field] = json!("yes");
-        assert_rejected(&mut core, sensors);
-    }
+    sensors["server"]["enabled"] = json!("yes");
+    assert_rejected(&mut core, sensors);
     let mut sensors = base_sensors();
     sensors["brightness_enabled"] = json!("yes");
     assert_rejected(&mut core, sensors);
 }
 
 #[test]
-fn password_is_not_part_of_the_sensors_object() {
+fn the_token_and_the_removed_mqtt_fields_are_not_part_of_the_sensors_object() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
-    let mut sensors = base_sensors();
-    sensors["server"]["password"] = json!("secret");
-    assert_rejected(&mut core, sensors);
+    // The token lives in the credential store; the host, port, user name and TLS settings were MQTT's.
+    for (key, value) in [
+        ("password", json!("secret")),
+        ("token", json!("secret")),
+        ("host", json!("192.168.1.10")),
+        ("port", json!(8123)),
+        ("username", json!("telaviva")),
+        ("tls", json!(false)),
+    ] {
+        let mut sensors = base_sensors();
+        sensors["server"][key] = value;
+        assert_rejected(&mut core, sensors);
+    }
+    for key in ["topic", "field", "availability_topic", "present", "absent"] {
+        let mut item = numeric_item("s-1f3a");
+        item[key] = json!("x");
+        assert_rejected(&mut core, with_items(vec![item]));
+    }
 }
 
 #[test]
@@ -288,89 +281,64 @@ fn item_kind_must_be_numeric_or_boolean() {
 }
 
 #[test]
-fn item_topic_is_required_and_limited_to_256_bytes_without_wildcards_or_nul() {
+fn item_entity_id_is_domain_dot_object_in_lowercase_letters_digits_and_underscores() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
-    for topic in ["", "zigbee2mqtt/#", "zigbee2mqtt/+/state", "zig\u{0}bee"] {
-        assert_rejected(&mut core, with_item_value("topic", json!(topic)));
+    for entity_id in [
+        "",
+        "sensor",
+        "sensor.",
+        ".office",
+        "Sensor.office",
+        "sensor.Office",
+        "sensor.office-light",
+        "sensor.office light",
+        "sensor.a.b",
+        "sensor.office/lux",
+        "sensor.café",
+    ] {
+        assert_rejected(&mut core, with_item_value("entity_id", json!(entity_id)));
     }
-    assert_rejected(&mut core, with_item_value("topic", json!("a".repeat(257))));
-    update_sensors(&mut core, with_item_value("topic", json!("a".repeat(256)))).unwrap();
+    // 255 bytes is the longest: "sensor." plus 248 characters.
+    let too_long = format!("sensor.{}", "a".repeat(249));
+    assert_rejected(&mut core, with_item_value("entity_id", json!(too_long)));
+    let longest = format!("sensor.{}", "a".repeat(248));
+    update_sensors(&mut core, with_item_value("entity_id", json!(longest))).unwrap();
 }
 
 #[test]
-fn availability_topic_may_be_empty_but_follows_the_topic_rules() {
+fn item_domain_must_match_its_kind() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
-    for topic in ["zigbee2mqtt/#", "zigbee2mqtt/+"] {
-        assert_rejected(
-            &mut core,
-            with_item_value("availability_topic", json!(topic)),
-        );
+    // Numeric: sensor, number, input_number. Boolean: binary_sensor, input_boolean, person,
+    // device_tracker. Other domains are never allowed.
+    for (kind, entity_id) in [
+        ("numeric", "binary_sensor.desk"),
+        ("numeric", "person.ana"),
+        ("numeric", "device_tracker.phone"),
+        ("boolean", "sensor.office_illuminance"),
+        ("boolean", "number.setpoint"),
+        ("numeric", "light.kitchen"),
+        ("boolean", "switch.fan"),
+        ("boolean", "climate.office"),
+    ] {
+        let mut item = numeric_item("s-1f3a");
+        item["kind"] = json!(kind);
+        item["entity_id"] = json!(entity_id);
+        assert_rejected(&mut core, with_items(vec![item]));
     }
-    assert_rejected(
-        &mut core,
-        with_item_value("availability_topic", json!("a".repeat(257))),
-    );
-    update_sensors(&mut core, with_item_value("availability_topic", json!(""))).unwrap();
-}
-
-#[test]
-fn item_field_must_be_empty_or_a_json_pointer_of_256_bytes() {
-    let mut core = Core::new(CoreOptions::default()).unwrap();
-    // Without a leading slash, or with a "~" that is not escaped as "~0" or "~1".
-    for field in ["illuminance", "/a~2", "/a~"] {
-        assert_rejected(&mut core, with_item_value("field", json!(field)));
+    for (kind, entity_id) in [
+        ("numeric", "sensor.a"),
+        ("numeric", "number.a"),
+        ("numeric", "input_number.a"),
+        ("boolean", "binary_sensor.a"),
+        ("boolean", "input_boolean.a"),
+        ("boolean", "person.a"),
+        ("boolean", "device_tracker.a"),
+    ] {
+        let mut item = numeric_item("s-1f3a");
+        item["kind"] = json!(kind);
+        item["entity_id"] = json!(entity_id);
+        update_sensors(&mut core, with_items(vec![item])).unwrap();
     }
-    assert_rejected(
-        &mut core,
-        with_item_value("field", json!(format!("/{}", "b".repeat(256)))),
-    );
-    for field in ["", "/", "/a~0/b~1"] {
-        update_sensors(&mut core, with_item_value("field", json!(field))).unwrap();
-    }
-    let longest = format!("/{}", "b".repeat(255));
-    update_sensors(&mut core, with_item_value("field", json!(longest))).unwrap();
-}
-
-fn boolean_with_states(present: Value, absent: Value) -> Value {
-    let mut item = boolean_item("s-88c0");
-    item["present"] = present;
-    item["absent"] = absent;
-    with_items(vec![item])
-}
-
-#[test]
-fn boolean_sensor_needs_distinct_present_and_absent_values_of_1_to_64_characters() {
-    let mut core = Core::new(CoreOptions::default()).unwrap();
-    let mut item = boolean_item("s-88c0");
-    item.as_object_mut().unwrap().remove("present");
-    assert_rejected(&mut core, with_items(vec![item]));
-    let mut item = boolean_item("s-88c0");
-    item.as_object_mut().unwrap().remove("absent");
-    assert_rejected(&mut core, with_items(vec![item]));
-    assert_rejected(&mut core, boolean_with_states(json!(""), json!("false")));
-    assert_rejected(&mut core, boolean_with_states(json!("true"), json!("True")));
-    assert_rejected(
-        &mut core,
-        boolean_with_states(json!("a".repeat(65)), json!("off")),
-    );
-    update_sensors(&mut core, boolean_with_states(json!("1"), json!("0"))).unwrap();
-    update_sensors(
-        &mut core,
-        boolean_with_states(json!("a".repeat(64)), json!("b")),
-    )
-    .unwrap();
-}
-
-#[test]
-fn numeric_sensor_forbids_present_and_absent_values() {
-    let mut core = Core::new(CoreOptions::default()).unwrap();
-    let mut item = numeric_item("s-1f3a");
-    item["present"] = json!("true");
-    assert_rejected(&mut core, with_items(vec![item]));
-    let mut item = numeric_item("s-1f3a");
-    item["absent"] = json!("false");
-    assert_rejected(&mut core, with_items(vec![item]));
-    update_sensors(&mut core, with_items(vec![numeric_item("s-1f3a")])).unwrap();
 }
 
 #[test]
@@ -501,7 +469,7 @@ fn absence_wait_must_be_a_whole_number_from_0_to_600() {
 #[test]
 fn serialized_sensors_object_is_limited_to_48_kib() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
-    let sensors = long_sensors(32, 2);
+    let sensors = long_sensors(27, 3);
     let size = serde_json::to_vec(&sensors).unwrap().len();
     // The fixture must be over the limit, and the whole command must still fit in 64 KiB, so the
     // rejection below is caused by the size rule alone.
@@ -514,23 +482,18 @@ fn serialized_sensors_object_is_limited_to_48_kib() {
 }
 
 #[test]
-fn sensor_errors_never_echo_the_host_user_topics_or_names() {
+fn sensor_errors_never_echo_the_address_entity_ids_or_names() {
     let mut core = Core::new(CoreOptions::default()).unwrap();
     let mut sensors = base_sensors();
-    sensors["server"]["host"] = json!("secret-host name");
+    sensors["server"]["url"] = json!("http://secret-host name");
     let err = update_sensors(&mut core, sensors).unwrap_err();
     assert!(!err.contains("secret-host"), "{err}");
 
-    let mut sensors = base_sensors();
-    sensors["server"]["username"] = json!("secret-user\u{0}");
-    let err = update_sensors(&mut core, sensors).unwrap_err();
-    assert!(!err.contains("secret-user"), "{err}");
-
     // A type error from serde would echo the value, so the message is fixed instead.
     let mut sensors = base_sensors();
-    sensors["items"] = json!("secret-topic/x");
+    sensors["items"] = json!("secret-entity/x");
     let err = update_sensors(&mut core, sensors).unwrap_err();
-    assert!(!err.contains("secret-topic"), "{err}");
+    assert!(!err.contains("secret-entity"), "{err}");
 
     let err = update_sensors(
         &mut core,
@@ -539,8 +502,18 @@ fn sensor_errors_never_echo_the_host_user_topics_or_names() {
     .unwrap_err();
     assert!(!err.contains("Secret"), "{err}");
 
-    let err = update_sensors(&mut core, with_item_value("topic", json!("secret/#"))).unwrap_err();
+    let err = update_sensors(
+        &mut core,
+        with_item_value("entity_id", json!("sensor.secret-entity")),
+    )
+    .unwrap_err();
     assert!(!err.contains("secret"), "{err}");
+
+    // An unknown field is refused without echoing its value, which here would be a token.
+    let mut sensors = base_sensors();
+    sensors["server"]["password"] = json!("secret-token");
+    let err = update_sensors(&mut core, sensors).unwrap_err();
+    assert!(!err.contains("secret-token"), "{err}");
 }
 
 #[test]
@@ -609,6 +582,44 @@ fn invalid_or_mistyped_sensors_in_file_load_as_default_and_keep_other_settings()
 }
 
 #[test]
+fn an_mqtt_shaped_sensors_object_in_a_file_loads_as_the_default_and_other_settings_survive() {
+    // The MQTT version was never published, but a settings file written by a development build may
+    // still hold its object. That object loads as the default, and the other settings are kept.
+    let mqtt_sensors = json!({
+        "server": {"enabled": true, "host": "192.168.1.10", "port": 1883, "username": "telaviva", "tls": false},
+        "items": [{"id": "s-1f3a", "name": "Office light", "kind": "numeric", "topic": "zigbee2mqtt/office",
+                   "field": "/illuminance", "availability_topic": "zigbee2mqtt/office/availability"}],
+        "brightness_enabled": true,
+        "monitors": {"display-1": {"sensor_id": "s-1f3a", "curves": {"s-1f3a": [{"value": 5.0, "brightness": 12.0}, {"value": 800.0, "brightness": 85.0}]}}},
+        "presence_source": "camera",
+        "presence_sensor_id": null,
+        "absence_wait_s": 5
+    });
+    let root = temp_root("mqtt-shaped");
+    let path = root.join("settings.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "locale": "pt-BR",
+            "presence_protection_enabled": true,
+            "absence_action": "screensaver",
+            "sensors": mqtt_sensors
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let core = core_at(&path);
+    let settings = core.snapshot_value().unwrap()["settings"].clone();
+    assert_eq!(settings["sensors"], default_sensors_object());
+    assert_eq!(settings["locale"], "pt-BR");
+    assert_eq!(settings["presence_protection_enabled"], true);
+    assert_eq!(settings["absence_action"], "screensaver");
+    assert!(!root.join("settings.json.corrupt").exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn settings_file_without_sensors_loads_unchanged() {
     let root = temp_root("no-sensors-key");
     let path = root.join("settings.json");
@@ -638,7 +649,7 @@ fn sensor_items_keep_the_camera_generation_but_presence_fields_change_it() {
 
     let mut sensors = base_sensors();
     sensors["items"][0]["name"] = json!("Hall light");
-    sensors["items"][1]["topic"] = json!("zigbee2mqtt/hall");
+    sensors["items"][1]["entity_id"] = json!("binary_sensor.hall");
     sensors["brightness_enabled"] = json!(false);
     let after = send(
         &mut core,

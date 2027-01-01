@@ -1,18 +1,19 @@
 //! Contract tests for the `sensor_state` and `sensor_tick` commands and the `sensors` key of the
 //! snapshot, through the public `Core` API. The rules follow
-//! specs/archived/mqtt-sensor-sources/contracts.md.
+//! specs/archived/home-assistant-sensors/contracts.md; the sensor_state rules are those of the
+//! archived MQTT contracts, which the replacement keeps.
 
 use serde_json::{json, Value};
 use telaviva_core::{Core, CoreOptions};
 
-const ERROR_CODES: [&str; 10] = [
+// The connection error codes of the Home Assistant contract. The MQTT code `rejected` is gone.
+const ERROR_CODES: [&str; 9] = [
     "unreachable",
     "host_not_found",
     "local_network_denied",
     "tls_untrusted",
     "tls_failed",
     "auth",
-    "rejected",
     "subscribe_denied",
     "protocol",
     "closed",
@@ -26,7 +27,7 @@ fn send(core: &mut Core, command: &Value) -> Result<(), String> {
     core.submit_json(&serde_json::to_vec(command).unwrap())
 }
 
-/// Configures the sensors. The MQTT server stays disabled.
+/// Configures the sensors. The Home Assistant server stays disabled.
 fn configure(core: &mut Core, items: Vec<Value>) {
     send(
         core,
@@ -39,14 +40,12 @@ fn sensors_of(core: &Core) -> Value {
     core.snapshot_value().unwrap()["sensors"].clone()
 }
 
-fn numeric(id: &str, name: &str, topic: &str) -> Value {
-    json!({"id": id, "name": name, "kind": "numeric", "topic": topic,
-           "field": "/illuminance", "availability_topic": ""})
+fn numeric(id: &str, name: &str, entity_id: &str) -> Value {
+    json!({"id": id, "name": name, "kind": "numeric", "entity_id": entity_id})
 }
 
 fn boolean(id: &str) -> Value {
-    json!({"id": id, "name": "Radar", "kind": "boolean", "topic": "zigbee/radar",
-           "field": "/occupancy", "availability_topic": "", "present": "true", "absent": "false"})
+    json!({"id": id, "name": "Radar", "kind": "boolean", "entity_id": "binary_sensor.radar"})
 }
 
 fn reading(id: &str, status: &str, value: Value, live: bool, received_at_ms: Value) -> Value {
@@ -76,7 +75,10 @@ fn before_any_state_the_snapshot_reports_a_disabled_connection_and_waiting_senso
     );
     configure(
         &mut core,
-        vec![numeric("s-1", "Office", "zigbee/office"), boolean("s-2")],
+        vec![
+            numeric("s-1", "Office", "sensor.office_illuminance"),
+            boolean("s-2"),
+        ],
     );
     assert_eq!(
         sensors_of(&core),
@@ -97,9 +99,9 @@ fn a_state_fills_the_configured_sensors_in_settings_order() {
     configure(
         &mut core,
         vec![
-            numeric("s-1", "Office", "zigbee/office"),
+            numeric("s-1", "Office", "sensor.office_illuminance"),
             boolean("s-2"),
-            numeric("s-3", "Desk", "zigbee/desk"),
+            numeric("s-3", "Desk", "sensor.desk_illuminance"),
         ],
     );
     send(
@@ -134,7 +136,10 @@ fn a_state_fills_the_configured_sensors_in_settings_order() {
 #[test]
 fn every_connection_error_code_is_accepted_and_reported() {
     let mut core = core();
-    configure(&mut core, vec![numeric("s-1", "Office", "zigbee/office")]);
+    configure(
+        &mut core,
+        vec![numeric("s-1", "Office", "sensor.office_illuminance")],
+    );
     for code in ERROR_CODES {
         send(
             &mut core,
@@ -165,7 +170,10 @@ fn a_state_may_list_up_to_32_values() {
 #[test]
 fn a_rejected_command_changes_nothing() {
     let mut core = core();
-    configure(&mut core, vec![numeric("s-1", "Office", "zigbee/office")]);
+    configure(
+        &mut core,
+        vec![numeric("s-1", "Office", "sensor.office_illuminance")],
+    );
     send(
         &mut core,
         &state(
@@ -201,6 +209,8 @@ fn a_rejected_command_changes_nothing() {
     );
     rejected.push(state(2_000, "online", Value::Null, vec![]));
     rejected.push(state(2_000, "disconnected", json!("timeout"), vec![]));
+    // The MQTT code that the Home Assistant contract removed.
+    rejected.push(state(2_000, "disconnected", json!("rejected"), vec![]));
     rejected.push(state(2_000, "disconnected", json!(1), vec![]));
     rejected.push(
         json!({"type": "sensor_state", "at_ms": 2000, "connection": "disconnected",
@@ -234,7 +244,7 @@ fn a_rejected_command_changes_nothing() {
 
     // Inside a value: unknown field, missing field, wrong types and combinations.
     let mut unknown = reading("s-1", "offline", Value::Null, false, json!(1_500));
-    unknown["topic"] = json!("zigbee/office");
+    unknown["entity_id"] = json!("sensor.office_illuminance");
     rejected.push(one_value(unknown));
     let mut no_receipt = reading("s-1", "offline", Value::Null, false, json!(1_500));
     no_receipt.as_object_mut().unwrap().remove("received_at_ms");
@@ -306,7 +316,10 @@ fn a_rejected_command_changes_nothing() {
 #[test]
 fn a_clock_that_goes_backward_counts_as_equal_and_a_tick_changes_no_value() {
     let mut core = core();
-    configure(&mut core, vec![numeric("s-1", "Office", "zigbee/office")]);
+    configure(
+        &mut core,
+        vec![numeric("s-1", "Office", "sensor.office_illuminance")],
+    );
     let value = reading("s-1", "ok", json!(142.0), true, json!(4_900));
     send(
         &mut core,
@@ -325,11 +338,11 @@ fn a_clock_that_goes_backward_counts_as_equal_and_a_tick_changes_no_value() {
 }
 
 #[test]
-fn connection_and_error_changes_are_logged_without_names_ids_topics_or_values() {
+fn connection_and_error_changes_are_logged_without_names_ids_entity_ids_or_values() {
     let mut core = core();
     configure(
         &mut core,
-        vec![numeric("secret-id", "Secret name", "secret/topic")],
+        vec![numeric("secret-id", "Secret name", "sensor.secret_entity")],
     );
     connection_lines(&mut core);
     send(
@@ -411,8 +424,8 @@ fn update_settings_drops_the_value_of_a_removed_or_changed_sensor_and_keeps_a_re
     configure(
         &mut core,
         vec![
-            numeric("s-1", "Office", "zigbee/office"),
-            numeric("s-2", "Desk", "zigbee/desk"),
+            numeric("s-1", "Office", "sensor.office_illuminance"),
+            numeric("s-2", "Desk", "sensor.desk_illuminance"),
         ],
     );
     send(
@@ -433,8 +446,8 @@ fn update_settings_drops_the_value_of_a_removed_or_changed_sensor_and_keeps_a_re
     configure(
         &mut core,
         vec![
-            numeric("s-1", "Office", "zigbee/office"),
-            numeric("s-2", "Desk", "zigbee/desk"),
+            numeric("s-1", "Office", "sensor.office_illuminance"),
+            numeric("s-2", "Desk", "sensor.desk_illuminance"),
         ],
     );
     assert_eq!(sensors_of(&core)["values"][1]["status"], "ok");
@@ -443,8 +456,8 @@ fn update_settings_drops_the_value_of_a_removed_or_changed_sensor_and_keeps_a_re
     configure(
         &mut core,
         vec![
-            numeric("s-1", "Desk lamp", "zigbee/office"),
-            numeric("s-2", "Desk", "zigbee/desk"),
+            numeric("s-1", "Desk lamp", "sensor.office_illuminance"),
+            numeric("s-2", "Desk", "sensor.desk_illuminance"),
         ],
     );
     assert_eq!(
@@ -455,12 +468,12 @@ fn update_settings_drops_the_value_of_a_removed_or_changed_sensor_and_keeps_a_re
         ])
     );
 
-    // A new topic drops the value of that sensor only.
+    // A new entity ID drops the value of that sensor only.
     configure(
         &mut core,
         vec![
-            numeric("s-1", "Desk lamp", "zigbee/office"),
-            numeric("s-2", "Desk", "zigbee/desk/state"),
+            numeric("s-1", "Desk lamp", "sensor.office_illuminance"),
+            numeric("s-2", "Desk", "sensor.desk_lux"),
         ],
     );
     assert_eq!(
@@ -472,12 +485,12 @@ fn update_settings_drops_the_value_of_a_removed_or_changed_sensor_and_keeps_a_re
     );
 
     // A removed sensor loses its value, so it is waiting when it comes back.
-    configure(&mut core, vec![numeric("s-2", "Desk", "zigbee/desk/state")]);
+    configure(&mut core, vec![numeric("s-2", "Desk", "sensor.desk_lux")]);
     configure(
         &mut core,
         vec![
-            numeric("s-1", "Desk lamp", "zigbee/office"),
-            numeric("s-2", "Desk", "zigbee/desk/state"),
+            numeric("s-1", "Desk lamp", "sensor.office_illuminance"),
+            numeric("s-2", "Desk", "sensor.desk_lux"),
         ],
     );
     assert_eq!(

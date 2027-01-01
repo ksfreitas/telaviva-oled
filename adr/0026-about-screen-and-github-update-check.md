@@ -57,3 +57,7 @@ The decision that there is no check at launch, no timer and no setting is supers
 ## Amendment 2026-12-31: VERSIONINFO resource on Windows
 
 The Consequences line "The exe has no VERSIONINFO resource, as before" describes the build at the time of this decision, and it is kept as written. The Windows `TelaViva.exe` now embeds a VERSIONINFO resource, compiled from `native/windows/TelaViva/TelaViva.rc` (`TelaViva.vcxproj` lists that file). The plist and the manifest are still hand-edited copies of the version, guarded by the consistency test.
+
+## Amendment 2027-01-01: second network use
+
+The Consequences statement that the update check is the app's only network request is no longer true. [ADR 0060](0060-mqtt-sensor-sources.md), which was never published, added an optional sensor connection, and [ADR 0061](0061-home-assistant-sensors.md) replaces it with an optional Home Assistant connection, off by default. The update check remains the first network use, and `AGENTS.md` still requires an ADR for any other network use.

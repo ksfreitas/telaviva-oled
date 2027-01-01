@@ -1,6 +1,8 @@
-//! Contract tests for presence from a boolean MQTT sensor, alone or with the camera, through the
-//! public `Core` API. The rules follow specs/archived/mqtt-sensor-sources/contracts.md (State
-//! Transitions and the combined verdict table) and architecture.md (Decisions 5 and 7).
+//! Contract tests for presence from a boolean Home Assistant sensor, alone or with the camera,
+//! through the public `Core` API. The rules follow
+//! specs/archived/home-assistant-sensors/contracts.md; the presence rules (State Transitions
+//! and the combined verdict table) are those of the archived MQTT contracts, which the
+//! replacement keeps.
 
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,9 +36,8 @@ fn configure(core: &mut Core, source: &str, wait_s: u64) -> Value {
         json!({
             "presence_protection_enabled": true,
             "sensors": {
-                "items": [{"id": DESK, "name": "Desk", "kind": "boolean", "topic": "zigbee/desk",
-                           "field": "/occupancy", "availability_topic": "", "present": "true",
-                           "absent": "false"}],
+                "items": [{"id": DESK, "name": "Desk", "kind": "boolean",
+                           "entity_id": "binary_sensor.desk"}],
                 "presence_source": source,
                 "presence_sensor_id": DESK,
                 "absence_wait_s": wait_s
@@ -787,9 +788,9 @@ fn presence_changes_are_logged_once_per_change_without_names_or_values() {
             "sensor_presence state=absent problem=none",
         ]
     );
-    assert!(lines
-        .iter()
-        .all(|line| !line.contains("desk") && !line.contains("Desk") && !line.contains("zigbee")));
+    assert!(lines.iter().all(|line| !line.contains("desk")
+        && !line.contains("Desk")
+        && !line.contains("binary_sensor")));
 }
 
 #[test]
@@ -937,9 +938,8 @@ fn a_camera_absence_long_after_the_last_sensor_command_waits_the_full_lock_delay
 
 #[test]
 fn a_sensor_source_without_a_chosen_sensor_releases_its_dims() {
-    let desk = json!({"id": DESK, "name": "Desk", "kind": "boolean", "topic": "zigbee/desk",
-                      "field": "/occupancy", "availability_topic": "", "present": "true",
-                      "absent": "false"});
+    let desk = json!({"id": DESK, "name": "Desk", "kind": "boolean",
+                      "entity_id": "binary_sensor.desk"});
 
     // The sensor is still listed, and the choice of it is set to none.
     let mut core = new_core();

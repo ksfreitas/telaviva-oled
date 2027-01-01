@@ -72,16 +72,16 @@ Use Settings > Apps, or run `Uninstall-TelaVivaOLED.ps1` from the install folder
 It stops the app, removes the launch-at-sign-in entry, the Start menu shortcut,
 the Settings > Apps entry and the install folder.
 
-Your settings, calibration, logs and saved MQTT sensor passwords are kept. To delete them too, run:
+Your settings, calibration, logs and saved Home Assistant access tokens are kept. To delete them too, run:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\TelaVivaOLED\Uninstall-TelaVivaOLED.ps1" -RemoveUserData
 ```
 
-`-RemoveUserData` also deletes the `HKCU\Software\TelaVivaOLED` registry key, which holds the automatic update check settings, and the saved MQTT sensor passwords in Windows Credential Manager (the generic entries named `TelaVivaOLED/mqtt/<host>:<port>`). Interactive runs ask you to type `DELETE` before the folder, the key and the passwords are removed.
+`-RemoveUserData` also deletes the `HKCU\Software\TelaVivaOLED` registry key, which holds the automatic update check settings, and the saved sensor credentials in Windows Credential Manager (the generic entries named `TelaVivaOLED/homeassistant/<address>`, and the credentials saved by an earlier version's sensor support). Interactive runs ask you to type `DELETE` before the folder, the key and the credentials are removed.
 
 For scripts and CI, add `-Quiet`. It never prompts and does not pause at the end.
-With `-Quiet -RemoveUserData` the data folder, the registry key and the saved passwords are deleted without the `DELETE`
+With `-Quiet -RemoveUserData` the data folder, the registry key and the saved credentials are deleted without the `DELETE`
 question, so only pass that pair when you mean it. The exit code is `0` when every
 step succeeded and `1` when one failed; the failed step is named on stderr. Add
 `-WhatIf` to preview the changes without making them.
@@ -101,7 +101,7 @@ against the SHA-256 printed by the build.
 - Launch at sign-in: the `TelaVivaOLED` value under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 - Settings > Apps entry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\TelaVivaOLED`
-- Saved MQTT sensor passwords: generic Windows Credential Manager entries named `TelaVivaOLED/mqtt/<host>:<port>`, one per server. They are not in `settings.json`.
+- Saved Home Assistant access tokens: generic Windows Credential Manager entries named `TelaVivaOLED/homeassistant/<address>`, one per Home Assistant address. They are not in `settings.json`.
 
 ## Pin the tray icon
 
@@ -119,10 +119,12 @@ automatically** in Settings > About. As with any request, GitHub sees your IP ad
 Apart from the standard HTTPS headers, it sends nothing but the app version in the
 `User-Agent` header, and it downloads nothing.
 
-The MQTT sensor connection is optional and off by default. When you turn it on, the app
-connects only to the one MQTT server you configure, optionally over TLS. It only reads from
-that server and never publishes. Without TLS, the user name, the password and the sensor
-values cross the network unencrypted. The password is kept in the Windows Credential
-Manager, never in `settings.json`.
+The Home Assistant sensor connection is optional and off by default. When you turn it on, the
+app connects only to the one Home Assistant server you configure, over `wss://` (HTTPS) or
+`ws://` (plain HTTP). It only reads the entities you choose and never calls a service or changes
+anything in Home Assistant. A certificate that Windows does not trust is refused; the app never
+ignores certificate errors. Without HTTPS, the access token and the sensor values cross the
+network unencrypted. The access token is kept in the Windows Credential Manager, never in
+`settings.json`.
 
 Camera frames never leave the device; they are processed locally.

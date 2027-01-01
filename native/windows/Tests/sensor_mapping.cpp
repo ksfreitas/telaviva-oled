@@ -31,8 +31,8 @@ SensorItem numericItem(const std::string& id)
     item.id = id;
     item.name = "Light " + id;
     item.kind = SensorKind::Numeric;
-    item.topic = "zigbee2mqtt/" + id;
-    item.field = "/illuminance";
+    // Ids are "<letter>-<number>"; the entity ID is built from the number.
+    item.entityId = "sensor.light_" + id.substr(2);
     return item;
 }
 
@@ -42,10 +42,7 @@ SensorItem booleanItem(const std::string& id)
     item.id = id;
     item.name = "Presence " + id;
     item.kind = SensorKind::Boolean;
-    item.topic = "zigbee2mqtt/" + id;
-    item.field = "/occupancy";
-    item.present = "true";
-    item.absent = "false";
+    item.entityId = "binary_sensor.presence_" + id.substr(2);
     return item;
 }
 

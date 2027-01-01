@@ -8,6 +8,7 @@
 #include "Host/SettingRow.h"
 #include "Host/SettingsPageSupport.h"
 #include "Host/Strings.h"
+#include "Platform/HaApi.h"
 #include "Platform/SensorSettings.h"
 #include "Platform/SettingsModel.h"
 
@@ -57,18 +58,19 @@ std::string trimmed(std::string text)
     return text.substr(first, last - first + 1);
 }
 
-// The port from its text: digits only, and 1 to 65535.
-std::optional<int> parsePort(const std::string& text)
+// True when the address, as typed, uses plain http: the token then crosses the network unencrypted.
+bool isPlainHttp(const std::string& address)
 {
-    if (text.empty() || text.size() > 5 ||
-        !std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
-        return std::nullopt;
+    constexpr std::string_view prefix = "http://";
+    if (address.size() < prefix.size()) {
+        return false;
     }
-    const int value = std::stoi(text);
-    if (!telaviva::isValidMqttPort(value)) {
-        return std::nullopt;
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(address[i])) != prefix[i]) {
+            return false;
+        }
     }
-    return value;
+    return true;
 }
 
 std::wstring wide(const winrt::hstring& text)
@@ -177,7 +179,7 @@ namespace winrt::TelaViva::implementation
         const telaviva::SensorServerSettings server = snapshot.settings.sensors.server;
         builtRevision_ = snapshot.revision;
         rowsSignature_.clear();
-        passwordKey_.clear();
+        tokenKey_.clear();
         sensorRows_.clear();
 
         RowsPanel().Children().Append(telaviva::host::MakeSectionHeader(loc("sensors.server.title"), true));
@@ -199,72 +201,45 @@ namespace winrt::TelaViva::implementation
             telaviva::host::MakeSettingRow(L"antenna", loc("sensors.server.toggle"), winrt::hstring{}, enabledSwitch_);
         std::vector<xaml::FrameworkElement> serverRows;
 
-        // The text fields commit when they lose focus or when Enter is pressed.
+        // The address commits when it loses focus or when Enter is pressed. Its text is normalized by the core then.
         addressBox_ = xc::TextBox{};
         addressBox_.Width(260);
-        addressBox_.Text(utf8(server.host));
-        xaml::Automation::AutomationProperties::SetName(addressBox_, loc("sensors.address"));
+        // The placeholder is an example address, not a translated sentence, so it is not a resource key.
+        addressBox_.PlaceholderText(L"http://homeassistant.local:8123");
+        addressBox_.Text(utf8(server.url));
+        xaml::Automation::AutomationProperties::SetName(addressBox_, loc("sensors.address.label"));
+        addressBox_.TextChanged([this](auto const&, auto const&) {
+            insecureBar_.IsOpen(isPlainHttp(trimmed(winrt::to_string(addressBox_.Text()))));
+        });
         addressBox_.LostFocus([this](auto const&, auto const&) { commitServer(); });
         addressBox_.KeyDown([this](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
             if (args.Key() == winrt::Windows::System::VirtualKey::Enter) {
                 commitServer();
             }
         });
-        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.address"), winrt::hstring{}, addressBox_));
+        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.address.label"), winrt::hstring{}, addressBox_));
 
-        portBox_ = xc::TextBox{};
-        portBox_.Width(120);
-        portBox_.Text(utf8(std::to_string(server.port)));
-        xaml::Automation::AutomationProperties::SetName(portBox_, loc("sensors.port"));
-        portBox_.LostFocus([this](auto const&, auto const&) { commitServer(); });
-        portBox_.KeyDown([this](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
+        insecureBar_ = xc::InfoBar{};
+        insecureBar_.Severity(xc::InfoBarSeverity::Warning);
+        insecureBar_.IsClosable(false);
+        insecureBar_.Message(loc("sensors.address.insecure"));
+        insecureBar_.IsOpen(isPlainHttp(server.url));
+
+        // The stored token is never shown: the box stays empty, and its placeholder says that one is saved.
+        tokenBox_ = xc::PasswordBox{};
+        tokenBox_.Width(260);
+        xaml::Automation::AutomationProperties::SetName(tokenBox_, loc("sensors.token.label"));
+        tokenBox_.LostFocus([this](auto const&, auto const&) { onTokenCommit(); });
+        tokenBox_.KeyDown([this](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
             if (args.Key() == winrt::Windows::System::VirtualKey::Enter) {
-                commitServer();
+                onTokenCommit();
             }
         });
-        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.port"), winrt::hstring{}, portBox_));
-
-        userBox_ = xc::TextBox{};
-        userBox_.Width(260);
-        userBox_.Text(utf8(server.username));
-        xaml::Automation::AutomationProperties::SetName(userBox_, loc("sensors.user"));
-        userBox_.LostFocus([this](auto const&, auto const&) { commitServer(); });
-        userBox_.KeyDown([this](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
-            if (args.Key() == winrt::Windows::System::VirtualKey::Enter) {
-                commitServer();
-            }
-        });
-        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.user"), winrt::hstring{}, userBox_));
-
-        // The stored password is never shown: the box stays empty, and its placeholder says that one is saved.
-        passwordBox_ = xc::PasswordBox{};
-        passwordBox_.Width(260);
-        xaml::Automation::AutomationProperties::SetName(passwordBox_, loc("sensors.password.label"));
-        passwordBox_.LostFocus([this](auto const&, auto const&) { onPasswordCommit(); });
-        passwordBox_.KeyDown([this](auto const&, xaml::Input::KeyRoutedEventArgs const& args) {
-            if (args.Key() == winrt::Windows::System::VirtualKey::Enter) {
-                onPasswordCommit();
-            }
-        });
-        // Shown under the box while the saved password cannot be read. It stays hidden until the page reads the store.
-        passwordLine_ = telaviva::host::MakeStatusLine(StatusKind::Warning, loc("sensors.password.unreadable"), true);
-        passwordLine_.Visibility(xaml::Visibility::Collapsed);
-        serverRows.push_back(
-            telaviva::host::MakeChildRow(loc("sensors.password.label"), winrt::hstring{}, passwordBox_, passwordLine_));
-
-        tlsSwitch_ = makeSwitch(server.tls, loc("sensors.tls.toggle"));
-        tlsSwitch_.Toggled([this](auto const&, auto const&) {
-            tlsNoticeBar_.IsOpen(!tlsSwitch_.IsOn());
-            if (!suppress_ && !rebuilding_) {
-                commitServer();
-            }
-        });
-        serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.tls.toggle"), winrt::hstring{}, tlsSwitch_));
-        tlsNoticeBar_ = xc::InfoBar{};
-        tlsNoticeBar_.Severity(xc::InfoBarSeverity::Warning);
-        tlsNoticeBar_.IsClosable(false);
-        tlsNoticeBar_.Message(loc("sensors.tls.notice"));
-        tlsNoticeBar_.IsOpen(!server.tls);
+        // Shown under the box while the saved token cannot be read. It stays hidden until the page reads the store.
+        tokenLine_ = telaviva::host::MakeStatusLine(StatusKind::Warning, loc("sensors.token.unreadable"), true);
+        tokenLine_.Visibility(xaml::Visibility::Collapsed);
+        serverRows.push_back(telaviva::host::MakeChildRow(
+            loc("sensors.token.label"), loc("sensors.token.help"), tokenBox_, tokenLine_));
 
         testButton_ = xc::Button{};
         testButton_.Content(winrt::box_value(loc("sensors.test.button")));
@@ -279,8 +254,8 @@ namespace winrt::TelaViva::implementation
         serverRows.push_back(telaviva::host::MakeChildRow(loc("sensors.server.remove"), winrt::hstring{}, removeServerButton_));
         RowsPanel().Children().Append(telaviva::host::MakeSettingGroup(serverCard, serverRows));
 
-        // The TLS notice and the connection state follow the card.
-        RowsPanel().Children().Append(tlsNoticeBar_);
+        // The insecure notice and the connection state follow the card.
+        RowsPanel().Children().Append(insecureBar_);
         stateLine_ = telaviva::host::MakeStatusLine(StatusKind::Neutral, winrt::hstring{}, false);
         RowsPanel().Children().Append(stateLine_);
         errorLine_ = telaviva::host::MakeStatusLine(StatusKind::Warning, winrt::hstring{}, false);
@@ -331,7 +306,7 @@ namespace winrt::TelaViva::implementation
         }
     }
 
-    // Copies the connection state and the switches that follow the settings. The text fields are left as the user typed them.
+    // Copies the connection state and the switches that follow the settings. The address text is left as the user typed it.
     void SensorsPage::syncServerState(const telaviva::Snapshot& snapshot)
     {
         if (!enabledSwitch_) {
@@ -343,7 +318,7 @@ namespace winrt::TelaViva::implementation
             setSwitchQuietly(suppress_, enabledSwitch_, server.enabled);
         }
 
-        const bool connected = server.enabled && state.connection == telaviva::MqttConnection::Connected;
+        const bool connected = server.enabled && state.connection == telaviva::HaConnection::Connected;
         StatusKind kind = StatusKind::Neutral;
         if (connected) {
             kind = StatusKind::Ok;
@@ -362,33 +337,30 @@ namespace winrt::TelaViva::implementation
             errorLine_.Visibility(xaml::Visibility::Visible);
         }
 
-        const bool hostValid = !server.host.empty() && telaviva::isValidMqttHost(server.host);
         // The Add sensor dialog shares the browse session with the connection test, so it waits for the test to end.
         addSensorButton_.IsEnabled(server.enabled && !testing_);
-        testButton_.IsEnabled(server.enabled && hostValid && !testing_);
-        updatePasswordPlaceholder(server);
+        testButton_.IsEnabled(server.enabled && !server.url.empty() && !testing_);
+        updateTokenPlaceholder(server);
     }
 
-    void SensorsPage::updatePasswordPlaceholder(const telaviva::SensorServerSettings& server)
+    void SensorsPage::updateTokenPlaceholder(const telaviva::SensorServerSettings& server)
     {
         if (!host_) {
             return;
         }
-        const std::string key = server.host + ":" + std::to_string(server.port);
-        if (key == passwordKey_) {
+        if (server.url == tokenKey_) {
             return;
         }
-        passwordKey_ = key;
-        showPasswordStatus(server.host.empty() ? telaviva::SensorPasswordStatus::Absent
-                                               : host_->sensorPasswordStatus(server.host, server.port));
+        tokenKey_ = server.url;
+        showTokenStatus(server.url.empty() ? telaviva::SensorTokenStatus::Absent : host_->sensorTokenStatus(server.url));
     }
 
-    void SensorsPage::showPasswordStatus(telaviva::SensorPasswordStatus status)
+    void SensorsPage::showTokenStatus(telaviva::SensorTokenStatus status)
     {
-        passwordBox_.PlaceholderText(
-            status == telaviva::SensorPasswordStatus::Present ? loc("sensors.password.saved") : winrt::hstring{});
-        passwordLine_.Visibility(
-            status == telaviva::SensorPasswordStatus::Unreadable ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
+        tokenBox_.PlaceholderText(
+            status == telaviva::SensorTokenStatus::Present ? loc("sensors.token.saved") : winrt::hstring{});
+        tokenLine_.Visibility(
+            status == telaviva::SensorTokenStatus::Unreadable ? xaml::Visibility::Visible : xaml::Visibility::Collapsed);
     }
 
     void SensorsPage::buildSensorRows(const telaviva::Snapshot& snapshot)
@@ -451,44 +423,39 @@ namespace winrt::TelaViva::implementation
         }
     }
 
-    // Reads the server fields and checks them. A field that is not valid is put back, and the reason is shown.
+    // Reads the server fields. The typed address is normalized by the core: a refused one is put back and its reason is
+    // shown. An empty address is allowed only with the server off, and clears the address.
     std::optional<telaviva::SensorServerSettings> SensorsPage::readServerFields(const telaviva::SensorServerSettings& base)
     {
         telaviva::SensorServerSettings next = base;
         next.enabled = enabledSwitch_.IsOn();
-        next.tls = tlsSwitch_.IsOn();
-        next.host = trimmed(winrt::to_string(addressBox_.Text()));
-        next.username = winrt::to_string(userBox_.Text());
 
-        const std::optional<int> port = parsePort(trimmed(winrt::to_string(portBox_.Text())));
-        if (!port) {
-            showNotice("sensors.invalid.port");
-            portBox_.Text(utf8(std::to_string(base.port)));
-            return std::nullopt;
-        }
-        next.port = static_cast<std::uint16_t>(*port);
-
-        if (next.host.empty()) {
+        const std::string typed = trimmed(winrt::to_string(addressBox_.Text()));
+        if (typed.empty()) {
             if (next.enabled) {
                 showNotice("sensors.needAddress");
-                addressBox_.Text(utf8(base.host));
+                addressBox_.Text(utf8(base.url));
                 setSwitchQuietly(suppress_, enabledSwitch_, false);
                 return std::nullopt;
             }
-        } else if (!telaviva::isValidMqttHost(next.host)) {
-            showNotice("sensors.invalid.address");
-            addressBox_.Text(utf8(base.host));
-            return std::nullopt;
+            next.url.clear();
+        } else {
+            const std::optional<std::string> url = telaviva::normalizeHaAddress(typed);
+            if (!url) {
+                showNotice("sensors.address.invalid");
+                addressBox_.Text(utf8(base.url));
+                return std::nullopt;
+            }
+            next.url = *url;
         }
-        if (!telaviva::isValidMqttUsername(next.username)) {
-            userBox_.Text(utf8(base.username));
-            return std::nullopt;
-        }
+        // The normalized form replaces what the user typed, so the address always reads as the core keeps it.
+        addressBox_.Text(utf8(next.url));
+        insecureBar_.IsOpen(isPlainHttp(next.url));
         clearNotice();
         return next;
     }
 
-    // Submits the server fields in one settings update. A changed address or port takes the password of the old one with it.
+    // Submits the server fields in one settings update. A changed address takes the token of the old one with it.
     bool SensorsPage::commitServer()
     {
         if (!host_ || rebuilding_) {
@@ -500,15 +467,14 @@ namespace winrt::TelaViva::implementation
             return false;
         }
         const telaviva::SensorServerSettings& old = base.server;
-        if (next->host == old.host && next->port == old.port && next->username == old.username &&
-            next->tls == old.tls && next->enabled == old.enabled) {
+        if (next->url == old.url && next->enabled == old.enabled) {
             return true;
         }
-        // The host erases the password of the old address and port when the rule says so (passwordKeysToErase).
+        // The host erases the token of the old address when the address changed (tokenToErase).
         host_->sensorServerChanged(old, *next);
-        if (next->host != old.host || next->port != old.port) {
-            passwordKey_.clear();
-            updatePasswordPlaceholder(*next);
+        if (next->url != old.url) {
+            tokenKey_.clear();
+            updateTokenPlaceholder(*next);
         }
         telaviva::SensorSettings sensors = base;
         sensors.server = *next;
@@ -516,42 +482,33 @@ namespace winrt::TelaViva::implementation
         return true;
     }
 
-    void SensorsPage::onPasswordCommit()
+    // Saves the typed token under the saved address. The box is cleared at once: the token is never shown again.
+    void SensorsPage::onTokenCommit()
     {
         if (!host_ || rebuilding_) {
             return;
         }
-        const std::string password = winrt::to_string(passwordBox_.Password());
-        if (password.empty()) {
+        const std::string token = winrt::to_string(tokenBox_.Password());
+        if (token.empty()) {
             return;
         }
-        const std::string host = trimmed(winrt::to_string(addressBox_.Text()));
-        const std::optional<int> port = parsePort(trimmed(winrt::to_string(portBox_.Text())));
-        // The box is cleared at once: the password is never shown again, whether it was saved or not.
-        passwordBox_.Password(winrt::hstring{});
-        if (host.empty()) {
+        tokenBox_.Password(winrt::hstring{});
+        const std::string url = host_->latestSnapshot().settings.sensors.server.url;
+        if (url.empty()) {
             showNotice("sensors.needAddress");
             return;
         }
-        if (!telaviva::isValidMqttHost(host)) {
-            showNotice("sensors.invalid.address");
-            return;
-        }
-        if (!port) {
-            showNotice("sensors.invalid.port");
-            return;
-        }
-        if (host_->saveSensorPassword(host, static_cast<std::uint16_t>(*port), password)) {
+        if (host_->saveSensorToken(url, token)) {
             clearNotice();
-            passwordKey_ = host + ":" + std::to_string(*port);
-            showPasswordStatus(telaviva::SensorPasswordStatus::Present);
+            tokenKey_ = url;
+            showTokenStatus(telaviva::SensorTokenStatus::Present);
         } else {
             // The store kept the old entry, if there was one, so the placeholder and the warning stay as they were.
-            showNotice("sensors.password.saveFailed");
+            showNotice("sensors.token.saveFailed");
         }
     }
 
-    // Disables the server and clears its address and user name, and deletes the password stored for it.
+    // Disables the server, clears its address, and deletes the token stored for it.
     void SensorsPage::onRemoveServer()
     {
         if (!host_) {
@@ -560,9 +517,8 @@ namespace winrt::TelaViva::implementation
         telaviva::SensorSettings sensors = host_->latestSnapshot().settings.sensors;
         const telaviva::SensorServerSettings previous = sensors.server;
         sensors.server.enabled = false;
-        sensors.server.host.clear();
-        sensors.server.username.clear();
-        // Clearing the address is a change of address, so the host erases the password of the old one when the rule says so.
+        sensors.server.url.clear();
+        // Clearing the address is a change of address, so the host erases the token of the old one.
         host_->sensorServerChanged(previous, sensors.server);
         submitSensors(sensors);
 
@@ -570,13 +526,14 @@ namespace winrt::TelaViva::implementation
         addSensorButton_.IsEnabled(false);
         setSwitchQuietly(suppress_, enabledSwitch_, false);
         addressBox_.Text(winrt::hstring{});
-        userBox_.Text(winrt::hstring{});
-        passwordBox_.Password(winrt::hstring{});
-        passwordKey_.clear();
-        showPasswordStatus(telaviva::SensorPasswordStatus::Absent);
+        insecureBar_.IsOpen(false);
+        tokenBox_.Password(winrt::hstring{});
+        tokenKey_.clear();
+        showTokenStatus(telaviva::SensorTokenStatus::Absent);
         clearNotice();
     }
 
+    // The connection test uses the typed token, or the saved one when none is typed.
     void SensorsPage::startTest()
     {
         if (!host_ || testing_) {
@@ -584,7 +541,7 @@ namespace winrt::TelaViva::implementation
         }
         const telaviva::SensorSettings base = host_->latestSnapshot().settings.sensors;
         const std::optional<telaviva::SensorServerSettings> server = readServerFields(base.server);
-        if (!server || !server->enabled || server->host.empty()) {
+        if (!server || !server->enabled || server->url.empty()) {
             return;
         }
         testing_ = true;
@@ -593,7 +550,7 @@ namespace winrt::TelaViva::implementation
         addSensorButton_.IsEnabled(false);
         telaviva::host::UpdateStatusLine(testLine_, StatusKind::Neutral, loc("sensors.test.testing"));
         testLine_.Visibility(xaml::Visibility::Visible);
-        host_->startSensorBrowse(*server);
+        host_->startSensorBrowse(server->url, winrt::to_string(tokenBox_.Password()));
 
         if (!testTimer_) {
             testTimer_ = DispatcherQueue().CreateTimer();
@@ -615,19 +572,19 @@ namespace winrt::TelaViva::implementation
         }
         // The host delivers the result on the UI thread; the alive flag covers a page that is already gone.
         const std::shared_ptr<std::atomic<bool>> alive = alive_;
-        host_->listSensorTopics([this, alive](const telaviva::MqttBrowseSnapshot& result) {
+        host_->listSensorEntities([this, alive](const telaviva::HaBrowseSnapshot& result) {
             if (alive->load()) {
                 onTestResult(result);
             }
         });
     }
 
-    void SensorsPage::onTestResult(const telaviva::MqttBrowseSnapshot& result)
+    void SensorsPage::onTestResult(const telaviva::HaBrowseSnapshot& result)
     {
         if (!testing_) {
             return;
         }
-        if (result.state == telaviva::MqttConnection::Connected) {
+        if (result.state == telaviva::HaConnection::Connected) {
             finishTest(true, {});
             return;
         }

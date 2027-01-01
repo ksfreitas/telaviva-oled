@@ -564,7 +564,7 @@ The strict command `{"type":"keep_awake_session","active":true}` reports native 
 
 The additive `keep_awake` snapshot contains `enabled`, `requested`, `observation_id`, `generation`, `valid_for_ms` and `reason`. `requested` means current-generation positive evidence with an unexpired monotonic lease, not proof of OS acceptance. `observation_id` is the accepted positive capture timestamp (zero without evidence); pair it with camera `generation`. A positive sample grants the normal sampling interval plus 15000 ms, capped at 315000 ms. `valid_for_ms` reports only the remaining duration. Snapshot reads never renew it. A confirmed absence, not a single no-face check, revokes the request, as do low light, unavailable detection, generation invalidation, disabled setting or inactive session. `usable_light` alone cannot grant it.
 
-With a sensor source (`presence_source` `sensor` or `camera_and_sensor`, see [mqtt-sensor-sources](#mqtt-sensor-sources)), the core renews this evidence itself, every 10 s on the sensor clock, while the sensor state is `present`, or `waiting` after a `present`. The camera light does not apply. Silence is not a failure: a sensor that last reported `present` keeps the evidence, with no time bound, until its state becomes `absent` or `unknown`. `unknown` covers a status other than `ok`, an unreadable value and a lost server connection.
+With a sensor source (`presence_source` `sensor` or `camera_and_sensor`, see [home-assistant-sensors](#home-assistant-sensors)), the core renews this evidence itself, every 10 s on the sensor clock, while the sensor state is `present`, or `waiting` after a `present`. The camera light does not apply. Silence is not a failure: a sensor that last reported `present` keeps the evidence, with no time bound, until its state becomes `absent` or `unknown`. `unknown` covers a status other than `ok`, an unreadable value and a lost server connection.
 
 Native drivers mirror the remaining lease with independent monotonic expiry and cannot extend it from a repeated token. They own temporary energy requests and guarded activity pulses, stop on explicit session/saver/power transitions, and expose local permission/policy status. These do not change global OS settings or the ABI version. The Windows shell consumes the same settings key, `keep_awake` snapshot and `keep_awake_session` command; it uses `SetThreadExecutionState` and zero-displacement `SendInput` mouse moves, reports a policy-blocked status when synthetic input resets are blocked, and is covered by native fake-backend tests. See [ADR 0040](adr/0040-presence-driven-idle-inhibition.md) and the [detailed contracts](specs/archived/keep-awake-with-presence/contracts.md).
 
@@ -697,32 +697,34 @@ Both platforms. The decision is recorded in [ADR 0055](adr/0055-user-adjustable-
 
 Both additions are additive: `TV_CORE_ABI_VERSION` stays `1` and settings schema stays `1`. An older build that rejects unknown fields treats a `settings.json` that contains `face_confidence_percent` as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults.
 
-## mqtt-sensor-sources
+## home-assistant-sensors
 
-MQTT sensors as brightness and presence sources. The design reference is [specs/archived/mqtt-sensor-sources/contracts.md](specs/archived/mqtt-sensor-sources/contracts.md), and the hardware status is in [validation/hardware-checklist.md](specs/archived/mqtt-sensor-sources/validation/hardware-checklist.md). Everything here is additive to ABI version 1 and settings schema 1.
+Home Assistant entity states as brightness and presence sources. The decision is recorded in [ADR 0061](adr/0061-home-assistant-sensors.md), which replaces the MQTT sensor source of [ADR 0060](adr/0060-mqtt-sensor-sources.md). The design reference is [specs/archived/home-assistant-sensors/contracts.md](specs/archived/home-assistant-sensors/contracts.md), and the hardware status is in [validation/hardware-checklist.md](specs/archived/home-assistant-sensors/validation/hardware-checklist.md). Everything here is additive to ABI version 1 and settings schema 1.
 
-### Native shell MQTT ABI
+### Native shell Home Assistant ABI
 
 Header: [`include/telaviva_core.h`](include/telaviva_core.h). The handle opens no socket, starts no thread, does no I/O and reads no clock. The shell reports its socket events, passes `now_ms` from its own monotonic clock, and performs the returned effects in order.
 
 ```c
-int32_t tv_mqtt_create(uint32_t abi_version, TvMqtt **out_mqtt);
-int32_t tv_mqtt_step(TvMqtt *mqtt, const uint8_t *event, size_t event_len, TvBuffer *out);
-int32_t tv_mqtt_receive(TvMqtt *mqtt, uint64_t connection, uint64_t now_ms,
-                        const uint8_t *data, size_t data_len, TvBuffer *out);
-void tv_mqtt_destroy(TvMqtt *mqtt);
+typedef struct TvHa TvHa;
+int32_t tv_ha_create(uint32_t abi_version, TvHa **out_ha);
+int32_t tv_ha_step(TvHa *ha, const uint8_t *event, size_t event_len, TvBuffer *out);
+int32_t tv_ha_receive(TvHa *ha, uint64_t connection, uint64_t now_ms,
+                      const uint8_t *data, size_t data_len, TvBuffer *out);
+void tv_ha_destroy(TvHa *ha);
 ```
 
 | Function | Contract |
 |---|---|
-| `tv_mqtt_create` | Creates an idle handle: nothing configured, nothing connected. Returns `TV_ABI_MISMATCH` when `abi_version` is not 1, and `TV_INVALID_ARGUMENT` when `out_mqtt` is NULL. |
-| `tv_mqtt_step` | Applies one UTF-8 JSON event (at most 64 KiB) and writes the JSON result to `out`. |
-| `tv_mqtt_receive` | Feeds the bytes received on one `connection` (at most 1 MiB per call) and writes the JSON result to `out`. |
-| `tv_mqtt_destroy` | Destroys the handle; NULL is ignored. Sockets the shell still holds are not closed. |
+| `tv_ha_create` | Creates an idle handle: nothing configured, nothing connected. Returns `TV_ABI_MISMATCH` when `abi_version` is not 1, and `TV_INVALID_ARGUMENT` when `out_ha` is NULL. |
+| `tv_ha_step` | Applies one UTF-8 JSON event (at most 64 KiB) and writes the JSON result to `out`. |
+| `tv_ha_receive` | Feeds one complete WebSocket text message received on one `connection` (at most 16 MiB per call) and writes the JSON result to `out`. |
+| `tv_ha_destroy` | Destroys the handle; NULL is ignored. Sockets the shell still holds are not closed. |
 
-- Every written buffer is Rust-owned; free it with `tv_buffer_free`. A rejected event changes nothing and writes no buffer.
+- Every written buffer is Rust-owned; free it with `tv_buffer_free`. A rejected event or message changes nothing and writes no buffer.
 - The caller serializes calls on one handle. Do not destroy a handle while other calls run, and do not use it afterwards.
-- `TV_INVALID_ARGUMENT`: malformed JSON, an unknown type or field, invalid server or sensor settings, or a NULL pointer. `TV_SIZE_LIMIT`: an event over 64 KiB, a password over 512 bytes, or a `receive` chunk over 1 MiB. `TV_INTERNAL`: a panic or a poisoned lock.
+- `TV_INVALID_ARGUMENT`: malformed JSON, an unknown type or field, invalid server or sensor settings, or a NULL pointer. `TV_SIZE_LIMIT`: an event over 64 KiB, a token over 2048 bytes, or a message over 16 MiB. `TV_INTERNAL`: a panic or a poisoned lock.
+- A message that arrives on a connection that is no longer current is ignored.
 
 ### Events
 
@@ -730,47 +732,53 @@ Each event is a JSON object with a `type` and a `now_ms` (unsigned integer). Unk
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `configure` | `server`, `password`, `items` | Sets the main session. It connects only when `server.enabled` is true and `server.host` is not empty. A change other than a sensor's name restarts the connection; a name-only change keeps it. |
-| `browse_start` | `server`, `password` | Opens the browse session, which lists topics and also serves as the connection test. It connects only when `server.enabled` is true. The same server and password keep the running session; otherwise it restarts and its list is cleared. |
-| `browse_stop` | none | Closes the browse session and forgets its list. |
+| `configure` | `server`, `token`, `items` | Sets the main session. It connects only when `server.enabled` is true and `server.url` is not empty. A changed address or token connects at once, and a changed set of entity IDs reconnects; a sensor's name alone keeps the connection. `enabled: false` stops it. |
+| `browse_start` | `url`, `token` | Opens the temporary session, which reads all entities once and also serves as the connection test. `url` must be normalized (see `normalize_url`). The same address and token keep a test that is already running; otherwise it restarts and its list is cleared. |
+| `browse_stop` | none | Closes the temporary session and forgets its list. |
 | `browse_list` | none | Returns the current list in `browse` of the same result. |
-| `opened` | `connection` | The socket, and TLS when used, is ready. The core then sends CONNECT. |
-| `closed` | `connection`, `error` | The socket failed or closed. `error` is `unreachable`, `host_not_found`, `local_network_denied`, `tls_untrusted`, `tls_failed`, `closed`, or null. Any other value becomes `unreachable` if the socket was not ready, and `closed` otherwise. |
+| `normalize_url` | `text` | Returns `url` in the result: the normalized address, or null when the input is refused. |
+| `opened` | `connection` | The WebSocket is open. The core then waits for `auth_required`. |
+| `closed` | `connection`, `error` | The WebSocket failed or closed. `error` is one of the codes in [Errors](#errors), or null. |
 | `tick` | none | A deadline elapsed. |
-| `suspend`, `resume` | none | Sleep and wake. `suspend` closes both sessions with no retry. `resume` reconnects both at once and clears their failure history. |
+| `suspend` | none | Sleep. Both sessions close their sockets with no retry, and a browse list still being read fails. |
+| `resume` | none | Wake. The main session reconnects at once and clears its failure history, unless the token was refused. |
 
-Result of `tv_mqtt_step` and `tv_mqtt_receive`:
+Result of `tv_ha_step` and `tv_ha_receive`:
 
 ```json
 { "effects": [
-    { "type": "open", "connection": 7, "host": "broker.local", "port": 1883, "tls": false },
-    { "type": "send", "connection": 7, "hex": "c000" },
+    { "type": "open", "connection": 7, "url": "ws://homeassistant.local:8123/api/websocket" },
+    { "type": "send", "connection": 7, "text": "{\"type\":\"ping\",\"id\":3}" },
     { "type": "close", "connection": 7 },
     { "type": "submit_command", "command_json": "{\"type\":\"sensor_state\", ...}" } ],
   "next_deadline_ms": 150500,
-  "browse": null }
+  "browse": null,
+  "url": null }
 ```
 
 | Effect | Fields | Shell action |
 |---|---|---|
-| `open` | `connection`, `host`, `port`, `tls` | Open a TCP socket. With `tls`, negotiate TLS 1.2 or later with the operating system's certificate check. |
-| `send` | `connection`, `hex` | Write these bytes to the socket. |
-| `close` | `connection` | Close the socket. |
+| `open` | `connection`, `url` | Open a WebSocket to `url`: the normalized address with `ws` or `wss` in place of `http` or `https`, and the path `/api/websocket`. With `wss`, the operating system checks the certificate. |
+| `send` | `connection`, `text` | Send one text message on the WebSocket. |
+| `close` | `connection` | Close the WebSocket. |
 | `submit_command` | `command_json` | Pass `command_json` verbatim to `tv_submit`. |
 
 - Effects are performed in order. `next_deadline_ms` is the absolute time of the next `tick`, or null: keep one timer armed for it and re-arm it from every result.
-- `browse` is null except after `browse_list`.
-- `tv_mqtt_receive` ignores bytes for a connection that is not current or has not been reported `opened`.
-- The core sends only CONNECT, SUBSCRIBE, PINGREQ and DISCONNECT. It never sends an MQTT PUBLISH and sets no last will.
+- `browse` is null except after `browse_list`. `url` is set only by `normalize_url`.
+- `tv_ha_receive` ignores messages for a connection that is not current or has not been reported `opened`.
 - A result can end with a `submit_command` carrying a `sensor_state`, when one is due: at once when the connection, the error, or a sensor's status, `live` flag or boolean value changed; a numeric value or a `received_at_ms` change is sent at most once a second (see `sensor_state` under Core commands). Nothing is reported before the first `configure`.
 - `now_ms` and the `at_ms` of the sensor commands must come from the same monotonic millisecond clock, which does not advance while the computer sleeps.
 
 ### Connection
 
-- MQTT 3.1.1 over TCP or TLS. CONNECT uses a clean session, a 30 s keep-alive, and the client id `telaviva` plus 12 random hexadecimal digits, chosen for each launch. The browse session has its own id.
-- The main session subscribes at QoS 0 to the sorted, non-empty `topic` and `availability_topic` values of its items. The browse session subscribes to `#`, which never matches `$` topics.
-- Timeouts: the socket must be ready within 15 s, CONNACK must arrive within 10 s after CONNECT, and PINGREQ is sent every 25 s, with 10 s allowed for PINGRESP.
-- Inbound packets may be CONNACK, SUBACK, PINGRESP and QoS 0 PUBLISH. A malformed or oversized (over 256 KiB) packet, or one the server may not send at that point, closes the connection with `protocol`. A message over 64 KiB makes its sensor `invalid`.
+- The Home Assistant WebSocket API only, from Home Assistant 2022.4. The app sends `auth`, `subscribe_entities`, `get_states` and `ping`, and nothing else. It never calls a service and never changes anything in Home Assistant.
+- Handshake: the server sends `auth_required`, and the core answers `{"type":"auth","access_token":"..."}`. `auth_ok` makes the session connected. `auth_invalid` ends it with `auth`, and the core does not try again until the address or the token changes, or a browse test with the same address and token succeeds.
+- The main session, with at least one item, sends `subscribe_entities` with the sorted, unique entity IDs of its items. With no item it sends nothing, because an empty filter would mean every entity. A `result` with `success: false` for the subscription ends the session with `subscribe_denied`.
+- Events arrive as `event` messages. `a` maps each entity ID to its state (`s`) and attributes (`a`); `c` maps each entity ID to changes (`+` and `-`) received on this connection; `r` lists removed entity IDs. Unknown keys are ignored. Coalesced array messages are not requested.
+- Keep-alive: after 30 s without a message the core sends `{"id":N,"type":"ping"}`, and 10 s more without any message closes the connection with `closed`. No `auth_ok` within 10 s of `opened` closes it with `closed`. A connection that is not open 15 s after `open` fails with `unreachable`.
+- Message IDs increase from 1 on each connection. A message that is not the expected JSON, or is too large, closes the connection with `protocol`.
+
+### Errors
 
 | `error` | Source | Retry |
 |---|---|---|
@@ -779,37 +787,41 @@ Result of `tv_mqtt_step` and `tv_mqtt_receive`:
 | `local_network_denied` | transport, macOS only | normal |
 | `tls_untrusted` | transport: certificate not trusted, expired or for another name | slow |
 | `tls_failed` | transport: other TLS failure | slow |
-| `auth` | CONNACK 4 or 5 | slow |
-| `rejected` | CONNACK 1, 2 or 3 | slow |
-| `subscribe_denied` | SUBACK 0x80 | none: the connection stays, and affected sensors are `invalid` |
-| `protocol` | malformed, oversized or unexpected packet | normal |
+| `auth` | `auth_invalid`, or an empty token | none |
+| `subscribe_denied` | refused subscription | slow |
+| `protocol` | a message that is not the expected JSON, or too large | normal |
 | `closed` | the server closed, or stopped answering | normal |
 
-Normal retries wait 1, 2, 5, 10 and 20 s, then 30 s. Slow retries wait 300 s. A failure after a connection that lasted 60 s starts again at 1 s. A new configuration or a resume retries at once.
+Normal retries wait 1, 2, 5, 10 and 20 s, then every 30 s. Slow retries wait 300 s. `auth` never retries. A failure after a connection that lasted 60 s starts again at 1 s. A new configuration retries at once, and a resume retries at once unless the token was refused. Errors never repeat the address or the token.
 
-### Reading values
+### Reading states
 
-- The message must be UTF-8. With a `field`, it must be JSON that contains that JSON Pointer. An empty `field` reads the whole trimmed message.
-- Numeric: a JSON number, or text that parses as a finite number. Otherwise the reading is `invalid`.
-- Boolean: the text (a JSON boolean reads as `true` or `false`) is compared with `present` and `absent`, ignoring case and surrounding spaces. Otherwise `invalid`.
-- On `availability_topic`: `online` or `offline`, as plain text or `{"state": ...}`, ignoring case. Other messages are ignored.
-- `status` is `ok`, `waiting` (no message since this connection), `offline` (the availability topic says so), or `invalid` (last message not usable, or its topic's subscription was refused). `live` is false for a retained message and for any status other than `ok`.
+| State | Numeric | Boolean |
+|---|---|---|
+| `unavailable` | `offline` | `offline` |
+| `unknown` or empty | `waiting` | `waiting` |
+| entity absent from the first event, or listed in `r` | `offline` | `offline` |
+| other | finite number → `ok`, otherwise `invalid` | `binary_sensor` and `input_boolean`: `on` → present, `off` → absent, otherwise `invalid`. `person` and `device_tracker`: `home` → present, anything else → absent |
+
+- `live` is true only after a `c` message changed the state of that entity on this connection. A state received in `a` is not live. `received_at_ms` is the time of the last message that carried the entity's state.
+- A sensor's status is `ok`, `waiting`, `offline` or `invalid`, as in `sensor_state` below. A lost connection counts as the sensor being unavailable, never as absence.
 
 ### Browse session
 
 ```json
 { "state": "connected", "error": null, "truncated": false,
-  "topics": [ { "topic": "zigbee2mqtt/office", "retained": true, "received_at_ms": 120500,
-    "fields": [ { "field": "/illuminance", "text": "142", "kinds": ["numeric"] },
-                { "field": "/occupancy", "text": "true", "kinds": ["boolean"], "pair": ["true", "false"] } ],
-    "availability_topic": "zigbee2mqtt/office/availability" } ] }
+  "entities": [
+    { "entity_id": "sensor.office_illuminance", "name": "Office light", "kind": "numeric",
+      "device_class": "illuminance", "unit": "lx", "text": "52", "relevant": true } ] }
 ```
 
-- Topics are sorted. A plain-text message has one field with an empty pointer. Leaves of a JSON message are fields, with JSON Pointers that escape `~` and `/`; nulls are skipped.
-- `kinds` lists `numeric` for a finite number, and `boolean` for a value that matches one of the pairs offered when adding a sensor: on/off, true/false, 1/0, yes/no, occupied/clear, detected/clear, home/not_home, present/absent. `pair` is given for those.
-- Each topic has `received_at_ms`: the time its last message arrived, on the same monotonic millisecond clock as the `now_ms` passed to the handle.
-- Limits: 500 topics, 64 fields per topic, 4 levels of nesting, 64 characters of shown text. A message over 64 KiB lists its topic without fields. `truncated` is true when a limit was reached.
-- `availability_topic` suggests the first listed topic that carries an online or offline message, tried in this order: `<topic>/availability`; then, for each parent, nearest first, `/availability`, `/status` and `/LWT`; for `tele/<device>/SENSOR` or `/STATE`, `tele/<device>/LWT`.
+- `state` is `connecting`, `connected` (the list is ready) or `failed`, and `disabled` when there is no temporary session. `error` is a code from [Errors](#errors), or null.
+- The temporary session reads the states once with `get_states`, then closes its connection. It does not retry: a refused token, a refused subscription or a connection cut off before the list is complete fails it at once.
+- Listed: `numeric` entities in the domains `sensor`, `number` and `input_number` whose state is a finite number or that have a `unit_of_measurement`; `boolean` entities in the domains `binary_sensor`, `input_boolean`, `person` and `device_tracker`.
+- `name` is the `friendly_name`, or else the entity ID. `name`, `text` and `unit` are cut at 64 characters on a character boundary.
+- `relevant`: a numeric entity with `device_class` `illuminance` or unit `lx`; a `binary_sensor` with `device_class` `occupancy`, `motion` or `presence`; every `person` and `input_boolean`.
+- Order: relevant first, then `name` ignoring case, then `entity_id`. At most 1000 entities are kept, relevant ones first; `truncated` is true when some were left out.
+- A message over 16 MiB makes the shell close the socket and report `closed`.
 
 ### Core commands
 
@@ -823,17 +835,14 @@ Normal retries wait 1, 2, 5, 10 and 20 s, then 30 s. Slow retries wait 300 s. A 
 
 ### Settings `sensors`
 
-The object is the `sensors` key of the settings. It is written to `settings.json` only when it differs from the default, so the key is absent while it is default. The snapshot always carries it as `settings.sensors`. `update_settings` replaces the whole object. An invalid object rejects the update with a fixed message that names no host, user, topic or sensor. On load, an invalid or mistyped object becomes the default and the other settings survive. The password is not part of the object: the shell keeps it in the operating system's credential store.
+The object is the `sensors` key of the settings. It is written to `settings.json` only when it differs from the default, so the key is absent while it is default. The snapshot always carries it as `settings.sensors`. `update_settings` replaces the whole object. An invalid object rejects the update with a fixed message that names no address, token, entity ID or sensor. On load, an invalid or mistyped object becomes the default and the other settings survive. The token is not part of the object: the shell keeps it in the operating system's credential store.
 
 ```json
 "sensors": {
-  "server": { "enabled": true, "host": "broker.local", "port": 1883, "username": "user", "tls": false },
+  "server": { "enabled": true, "url": "http://homeassistant.local:8123" },
   "items": [
-    { "id": "s-1f3a", "name": "Office light", "kind": "numeric",
-      "topic": "zigbee2mqtt/office", "field": "/illuminance", "availability_topic": "zigbee2mqtt/office/availability" },
-    { "id": "s-88c0", "name": "Desk radar", "kind": "boolean",
-      "topic": "zigbee2mqtt/desk", "field": "/occupancy", "availability_topic": "",
-      "present": "true", "absent": "false" } ],
+    { "id": "s-1f3a", "name": "Office light", "kind": "numeric", "entity_id": "sensor.office_illuminance" },
+    { "id": "s-88c0", "name": "Desk radar", "kind": "boolean", "entity_id": "binary_sensor.desk_occupancy" } ],
   "brightness_enabled": true,
   "monitors": { "<monitor id>": { "sensor_id": "s-1f3a",
     "curves": { "s-1f3a": [ { "value": 5, "brightness": 12 }, { "value": 800, "brightness": 85 } ] } } },
@@ -845,18 +854,13 @@ The object is the `sensors` key of the settings. It is written to `settings.json
 
 | Field | Rule | Default |
 |---|---|---|
-| `server.enabled`, `server.tls` | Boolean | `false` |
-| `server.host` | 0 to 253 bytes, no whitespace, control characters, `/` or `@`; required when `enabled` | `""` |
-| `server.port` | 1 to 65535 | `1883` |
-| `server.username` | 0 to 128 bytes, no NUL | `""` |
-| `items` | At most 32; `id` unique | `[]` |
+| `server.enabled` | Boolean | `false` |
+| `server.url` | `""`, or the normalized address (see [Address and token](#address-and-token)); required when `enabled`; at most 300 bytes | `""` |
+| `items` | At most 32; `id` unique; the list is at most 48 KiB serialized | `[]` |
 | `items[].id` | 1 to 32 bytes of `a-z`, `0-9` and `-` | required |
 | `items[].name` | 1 to 64 characters after trimming, no control characters | required |
-| `items[].kind` | `numeric` or `boolean` | required |
-| `items[].topic` | Not empty, at most 256 bytes, no `#`, `+` or NUL | required |
-| `items[].availability_topic` | At most 256 bytes, same characters; empty means none | `""` |
-| `items[].field` | `""` (whole message) or a JSON Pointer, at most 256 bytes | `""` |
-| `items[].present`, `absent` | Boolean sensors only, both required; 1 to 64 characters; different ignoring case | none |
+| `items[].kind` | `numeric` or `boolean`, and it must fit the domain of `entity_id` (below) | required |
+| `items[].entity_id` | `<domain>.<object>`, both `[a-z0-9_]+`, at most 255 bytes | required |
 | `brightness_enabled` | Boolean: the sensors drive monitor brightness | `false` |
 | `monitors` | At most 128 entries keyed by monitor id (1 to 512 bytes); each has `sensor_id` (null or a numeric item) and `curves` (at most 16, keyed by numeric item id) | `{}` |
 | curve points | At most 32; `value` finite and strictly ascending; `brightness` 1 to 100, in any direction | none |
@@ -864,6 +868,14 @@ The object is the `sensors` key of the settings. It is written to `settings.json
 | `presence_sensor_id` | Null or the id of a boolean item | `null` |
 | `absence_wait_s` | Whole number, 0 to 600 | `5` |
 | whole object | At most 48 KiB serialized; unknown fields are rejected at every level | none |
+
+- `items[].kind` must fit the domain of `entity_id`: `numeric` needs the domain `sensor`, `number` or `input_number`; `boolean` needs `binary_sensor`, `input_boolean`, `person` or `device_tracker`. Other domains are rejected.
+
+#### Address and token
+
+The settings hold the normalized address: `http://host[:port]` or `https://host[:port]`, with a lower-case scheme and host, and no user info, path, query or fragment. IPv6 hosts are in brackets, and a port equal to the scheme's default (80, 443) is left out. The `normalize_url` event applies the input rules: surrounding spaces and one trailing `/` are ignored; without a scheme the scheme is `http` and the port is 8123 unless one is given; with a scheme and no port, the scheme's default port applies. `ws`, `wss`, any path other than `/`, user info, a query and a fragment are refused. The WebSocket address is the normalized address with `ws` or `wss` in place of `http` or `https`, plus `/api/websocket`.
+
+The token is kept in the operating system's credential store, keyed by the normalized address. On macOS it is a Keychain generic password with the service `com.telaviva.oled.homeassistant` and the address as the account. On Windows it is a generic Credential Manager entry with the target `TelaVivaOLED/homeassistant/<normalized address>`, persisted on the local machine. It is at most 2048 UTF-8 bytes. Changing the address, or removing the server, deletes the old entry.
 
 ### Snapshot
 
@@ -882,6 +894,6 @@ The object is the `sensors` key of the settings. It is written to `settings.json
 
 ### Compatibility
 
-- ABI version stays `1`. `TV_CORE_ABI_VERSION` is unchanged, `tv_mqtt_create` accepts version 1, and no existing function or struct changes.
-- Settings schema stays `1`. `sensors` is optional and absent while default. As with the earlier additive keys, an older build that rejects unknown fields treats a `settings.json` that contains `sensors` as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults.
+- ABI version stays `1`. `TV_CORE_ABI_VERSION` is unchanged, `tv_ha_create` accepts version 1, and no existing function or struct changes. The `tv_mqtt_*` functions of ADR 0060 were never published and are removed.
+- Settings schema stays `1`. `sensors` is optional and absent while default. A `sensors` object that holds the removed MQTT fields falls back to the default, and the other settings survive. As with the earlier additive keys, an older build that rejects unknown fields treats a `settings.json` that contains `sensors` as corrupt: it renames the file to `settings.json.corrupt` and starts from defaults.
 - The new snapshot keys and sensor command types are additive JSON. A reader that ignores unknown snapshot keys is unaffected.

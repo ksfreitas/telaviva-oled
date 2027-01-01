@@ -80,7 +80,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     lazy var builtInControls = BuiltInControls(protection: protection,
                                                        readLevel: { [weak self] in self?.builtInBackend.readLevel() },
                                                        writeLevel: { [weak self] in self?.builtInBackend.writeLevel($0) ?? false })
-    /// The MQTT sensor service: its driver and sensor passwords. The snapshot sink feeds it, the sleep and wake observers
+    /// The Home Assistant sensor service: its driver and sensor access tokens. The snapshot sink feeds it, the sleep and wake observers
     /// pause and resume it, and quit stops it. Internal: the Settings scene in App.swift and the Settings window read it.
     lazy var sensorService = SensorService(submit: { [weak core = self.core] json in _ = core?.submitJSON(json) })
     /// The sensor point session of the Automatic brightness page. Internal: the Settings scene and the Settings window read it.

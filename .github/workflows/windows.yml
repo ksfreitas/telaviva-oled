@@ -27,7 +27,7 @@ on:
       - 'include/**'
       - 'tools/windows/**'
       - 'tools/inference/**'
-      - 'tools/tests/mqtt-test-server.mjs'
+      - 'tools/tests/ha-test-server.mjs'
       - 'packaging/windows/**'
       - 'assets/**'
       - 'Cargo.toml'
@@ -43,7 +43,7 @@ on:
       - 'include/**'
       - 'tools/windows/**'
       - 'tools/inference/**'
-      - 'tools/tests/mqtt-test-server.mjs'
+      - 'tools/tests/ha-test-server.mjs'
       - 'packaging/windows/**'
       - 'assets/**'
       - 'Cargo.toml'
@@ -203,7 +203,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "msbuild failed with exit code $LASTEXITCODE" }
 
       # Tests read fixtures from the repository; the Rust DLLs folder is on PATH so the test host finds telaviva_core.dll.
-      # TELAVIVA_REQUIRE_NODE makes the Node-backed MQTT tests fail, instead of skipping, when node is missing.
+      # TELAVIVA_REQUIRE_NODE makes the Node-backed Home Assistant tests fail, instead of skipping, when node is missing.
       - name: Run native tests
         shell: pwsh
         env:

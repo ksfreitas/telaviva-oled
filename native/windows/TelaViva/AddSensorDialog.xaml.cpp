@@ -17,7 +17,6 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,9 +40,6 @@ using telaviva::host::utf8;
 constexpr std::int64_t kListIntervalTicks = 10'000'000;
 // The most sensors the core keeps in one list. addSensor applies the same limit.
 constexpr std::size_t kMaxSensors = 32;
-// Indexes of the type list: the numeric type first, then the boolean one.
-constexpr int kTypeNumber = 0;
-constexpr int kTypeBoolean = 1;
 
 std::wstring wide(const winrt::hstring& text)
 {
@@ -69,11 +65,6 @@ bool containsText(const std::string& haystack, const std::string& needle)
     return haystack.find(needle) != std::string::npos;
 }
 
-bool hasKind(const std::vector<telaviva::SensorKind>& kinds, telaviva::SensorKind kind)
-{
-    return std::find(kinds.begin(), kinds.end(), kind) != kinds.end();
-}
-
 xaml::Visibility visibilityOf(bool shown)
 {
     return shown ? xaml::Visibility::Visible : xaml::Visibility::Collapsed;
@@ -84,19 +75,14 @@ xaml::Style captionStyle()
     return xaml::Application::Current().Resources().Lookup(winrt::box_value(winrt::hstring{ L"CaptionTextBlockStyle" })).as<xaml::Style>();
 }
 
-// Sets a text box from a suggestion. A text the user changed is kept, unless force is set by a new list choice.
-// Empty text, or text that still equals the previous suggestion, takes the new one.
-void applySuggestion(const xc::TextBox& box, const std::string& previous, const std::string& next, bool force)
+// Sets a text box from a suggestion. A text the user changed is kept: the box takes the new suggestion only when it is empty
+// or still holds the previous suggestion.
+void applySuggestion(const xc::TextBox& box, const std::string& previous, const std::string& next)
 {
     const std::string current = textOf(box);
-    if (force || current.empty() || current == previous) {
+    if (current.empty() || current == previous) {
         box.Text(utf8(next));
     }
-}
-
-void setTypeEnabled(const xc::ComboBox& box, int index, bool enabled)
-{
-    box.Items().GetAt(static_cast<std::uint32_t>(index)).as<xc::ComboBoxItem>().IsEnabled(enabled);
 }
 
 void showListing(const xc::InfoBar& bar, xc::InfoBarSeverity severity, std::string_view key)
@@ -121,6 +107,28 @@ namespace winrt::TelaViva::implementation
         alive_->store(false);
     }
 
+    std::string AddSensorDialog::Candidate::displayName() const
+    {
+        return name.empty() ? entityId : name;
+    }
+
+    std::string AddSensorDialog::Candidate::valueLine() const
+    {
+        if (text.empty()) {
+            return {};
+        }
+        if (unit && !unit->empty()) {
+            return text + " " + *unit;
+        }
+        return text;
+    }
+
+    bool AddSensorDialog::Candidate::sameAs(const Candidate& other) const
+    {
+        return entityId == other.entityId && name == other.name && kind == other.kind && unit == other.unit &&
+               text == other.text && relevant == other.relevant;
+    }
+
     void AddSensorDialog::Start(telaviva::host::ISettingsHost* host)
     {
         host_ = host;
@@ -135,56 +143,47 @@ namespace winrt::TelaViva::implementation
         // Texts and headers. Every control gets its label from its header or placeholder, and the list and search get names too.
         SearchBox().PlaceholderText(loc("sensors.add.search"));
         winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(SearchBox(), loc("sensors.add.search"));
-        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(TopicList(), loc("sensors.add.topics"));
+        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(EntityList(), loc("sensors.add.entities"));
+        ShowAllBox().Content(winrt::box_value(loc("sensors.add.showAll")));
         TruncatedText().Text(loc("sensors.add.truncated"));
-        ManualButton().Content(winrt::box_value(loc("sensors.add.typeTopic")));
-        TopicBox().Header(winrt::box_value(loc("sensors.add.topic")));
-        FieldBox().Header(winrt::box_value(loc("sensors.add.field")));
-        TypeBox().Header(winrt::box_value(loc("sensors.add.type")));
-        xc::ComboBoxItem numberItem;
-        numberItem.Content(winrt::box_value(loc("sensors.kind.number")));
-        TypeBox().Items().Append(numberItem);
-        xc::ComboBoxItem booleanItem;
-        booleanItem.Content(winrt::box_value(loc("sensors.kind.boolean")));
-        TypeBox().Items().Append(booleanItem);
+        ManualButton().Content(winrt::box_value(loc("sensors.add.typeEntity")));
+        EntityBox().Header(winrt::box_value(loc("sensors.add.entityId.label")));
+        EntityErrorText().Text(loc("sensors.add.entityId.invalid"));
         NameBox().Header(winrt::box_value(loc("sensors.add.name")));
-        PresentBox().Header(winrt::box_value(loc("sensors.add.present")));
-        AbsentBox().Header(winrt::box_value(loc("sensors.add.absent")));
-        AvailabilityBox().Header(winrt::box_value(loc("sensors.add.availability")));
 
         ManualButton().Click([this](auto const&, auto const&) {
             ManualPanel().Visibility(xaml::Visibility::Visible);
             ManualButton().Visibility(xaml::Visibility::Collapsed);
-            TopicBox().Focus(xaml::FocusState::Programmatic);
+            EntityBox().Focus(xaml::FocusState::Programmatic);
         });
         SearchBox().TextChanged([this](auto const&, auto const&) {
             if (!suppress_) {
                 rebuildList();
             }
         });
-        TopicList().SelectionChanged([this](auto const&, auto const&) {
+        ShowAllBox().Checked([this](auto const&, auto const&) {
+            showAll_ = true;
+            rebuildList();
+        });
+        ShowAllBox().Unchecked([this](auto const&, auto const&) {
+            showAll_ = false;
+            rebuildList();
+        });
+        EntityList().SelectionChanged([this](auto const&, auto const&) {
             if (suppress_) {
                 return;
             }
-            const int row = TopicList().SelectedIndex();
+            const int row = EntityList().SelectedIndex();
             if (row >= 0 && static_cast<std::size_t>(row) < rows_.size()) {
                 onPick(static_cast<std::size_t>(row));
             }
         });
-        TopicBox().TextChanged([this](auto const&, auto const&) { onManualChanged(); });
-        FieldBox().TextChanged([this](auto const&, auto const&) { onManualChanged(); });
-        TypeBox().SelectionChanged([this](auto const&, auto const&) {
+        EntityBox().TextChanged([this](auto const&, auto const&) { onManualChanged(); });
+        NameBox().TextChanged([this](auto const&, auto const&) {
             if (!suppress_) {
-                onKindChanged();
+                updateAddEnabled();
             }
         });
-        for (const xc::TextBox& box : { NameBox(), PresentBox(), AbsentBox(), AvailabilityBox() }) {
-            box.TextChanged([this](auto const&, auto const&) {
-                if (!suppress_) {
-                    updateAddEnabled();
-                }
-            });
-        }
 
         // Add saves the sensor and sends the list. A check that fails here cancels the close, so the dialog stays open.
         PrimaryButtonClick([this](xc::ContentDialog const&, xc::ContentDialogButtonClickEventArgs const& args) {
@@ -201,14 +200,11 @@ namespace winrt::TelaViva::implementation
             }
         });
 
-        host_->startSensorBrowse(host_->latestSnapshot().settings.sensors.server);
+        // The address comes from the saved server; the stored token is used, since the dialog has no token field of its own.
+        host_->startSensorBrowse(host_->latestSnapshot().settings.sensors.server.url, std::string{});
         timer_ = DispatcherQueue().CreateTimer();
         timer_.Interval(winrt::Windows::Foundation::TimeSpan{ kListIntervalTicks });
-        timer_.Tick([this](auto const&, auto const&) {
-            // The arrival line counts up with the clock, so it is refreshed on every tick, before the next answer.
-            updateArrivalText();
-            requestList();
-        });
+        timer_.Tick([this](auto const&, auto const&) { requestList(); });
         timer_.Start();
         updateListing();
         updateDetails();
@@ -221,21 +217,19 @@ namespace winrt::TelaViva::implementation
             return;
         }
         std::shared_ptr<std::atomic<bool>> alive = alive_;
-        host_->listSensorTopics([this, alive](const telaviva::MqttBrowseSnapshot& snapshot) {
+        host_->listSensorEntities([this, alive](const telaviva::HaBrowseSnapshot& snapshot) {
             if (alive->load()) {
                 onList(snapshot);
             }
         });
     }
 
-    void AddSensorDialog::onList(const telaviva::MqttBrowseSnapshot& snapshot)
+    void AddSensorDialog::onList(const telaviva::HaBrowseSnapshot& snapshot)
     {
         std::vector<Candidate> next;
-        for (const telaviva::MqttBrowseTopic& topic : snapshot.topics) {
-            for (const telaviva::MqttBrowseField& field : topic.fields) {
-                next.push_back(Candidate{ topic.topic, field.field, field.text, field.kinds, field.pair, topic.availabilityTopic,
-                                          topic.receivedAtMs });
-            }
+        next.reserve(snapshot.entities.size());
+        for (const telaviva::HaBrowseEntity& entity : snapshot.entities) {
+            next.push_back(Candidate{ entity.entityId, entity.name, entity.kind, entity.unit, entity.text, entity.relevant });
         }
         // An answer equal to the last one changes nothing, so it does no work at all.
         const bool same = snapshot.state == state_ && snapshot.error == error_ && snapshot.truncated == truncated_ &&
@@ -257,11 +251,6 @@ namespace winrt::TelaViva::implementation
 
     void AddSensorDialog::updateListing()
     {
-        if (error_ && *error_ == "subscribe_denied") {
-            // The server refuses the wildcard subscription that lists topics. The user can still type a topic.
-            showListing(ListingBar(), xc::InfoBarSeverity::Warning, "sensors.add.refused");
-            return;
-        }
         if (error_) {
             const std::string_view key = telaviva::host::connectionErrorKey(*error_);
             if (!key.empty()) {
@@ -269,12 +258,17 @@ namespace winrt::TelaViva::implementation
                 return;
             }
         }
-        if (state_ == telaviva::MqttConnection::Disconnected) {
+        if (state_ == telaviva::HaConnection::Disconnected) {
             showListing(ListingBar(), xc::InfoBarSeverity::Warning, "sensors.state.disconnected");
             return;
         }
-        if (state_ != telaviva::MqttConnection::Connected || candidates_.empty()) {
+        if (state_ != telaviva::HaConnection::Connected) {
             showListing(ListingBar(), xc::InfoBarSeverity::Informational, "sensors.add.listing");
+            return;
+        }
+        // Connected, but no row is shown: the server has no entity, or the search and Show all filters hide them all.
+        if (rows_.empty()) {
+            showListing(ListingBar(), xc::InfoBarSeverity::Informational, "sensors.add.empty");
             return;
         }
         ListingBar().IsOpen(false);
@@ -282,61 +276,33 @@ namespace winrt::TelaViva::implementation
 
     void AddSensorDialog::syncRows()
     {
-        const std::vector<std::size_t> wanted = visibleCandidates();
-        // Every row must still be a visible candidate, in the same order. A removed or moved row is not an append, so it rebuilds.
-        bool keepsRows = true;
-        std::size_t next = 0;
-        for (const Row& row : rows_) {
-            while (next < wanted.size() && !sameRow(row, candidates_[wanted[next]])) {
-                ++next;
-            }
-            if (next == wanted.size()) {
-                keepsRows = false;
-                break;
-            }
-            ++next;
+        const std::vector<std::size_t> visible = visibleCandidates();
+        // The rows are kept when the same entities are visible in the same order; their texts follow the answer.
+        bool sameRows = visible.size() == rows_.size();
+        for (std::size_t i = 0; sameRows && i < visible.size(); ++i) {
+            sameRows = rows_[i].entityId == candidates_[visible[i]].entityId;
         }
-        if (!keepsRows) {
+        if (!sameRows) {
             rebuildList();
             return;
         }
-
-        // Only new topics (or changed values) arrived. The list itself is kept, so its selection and scroll position stay.
-        // The new order is walked once: a row that stays is reused where it already is, and a new candidate is inserted at
-        // its position. After each step the list holds the rows walked so far, then the rows not yet reached.
-        std::vector<Row> previous = std::move(rows_);
-        rows_.clear();
-        rows_.reserve(wanted.size());
-        std::size_t reused = 0;
-        suppress_ = true;
-        for (std::size_t position = 0; position < wanted.size(); ++position) {
-            const Candidate& candidate = candidates_[wanted[position]];
-            if (reused < previous.size() && sameRow(previous[reused], candidate)) {
-                Row row = std::move(previous[reused]);
-                ++reused;
-                setRowText(row, candidate.text);
-                rows_.push_back(std::move(row));
-                continue;
-            }
-            Row row = makeRow(candidate);
-            TopicList().Items().InsertAt(static_cast<std::uint32_t>(position), row.item);
-            rows_.push_back(std::move(row));
+        for (std::size_t i = 0; i < visible.size(); ++i) {
+            setRowText(rows_[i], candidates_[visible[i]]);
         }
-        selectChosen();
-        suppress_ = false;
     }
 
     void AddSensorDialog::rebuildList()
     {
         suppress_ = true;
-        TopicList().Items().Clear();
+        EntityList().Items().Clear();
         rows_.clear();
         for (const std::size_t index : visibleCandidates()) {
             rows_.push_back(makeRow(candidates_[index]));
-            TopicList().Items().Append(rows_.back().item);
+            EntityList().Items().Append(rows_.back().item);
         }
         selectChosen();
         suppress_ = false;
+        updateListing();
     }
 
     std::vector<std::size_t> AddSensorDialog::visibleCandidates()
@@ -345,7 +311,12 @@ namespace winrt::TelaViva::implementation
         std::vector<std::size_t> visible;
         for (std::size_t i = 0; i < candidates_.size(); ++i) {
             const Candidate& candidate = candidates_[i];
-            if (needle.empty() || containsText(lowered(candidate.topic), needle) || containsText(lowered(candidate.field), needle)) {
+            if (!showAll_ && !candidate.relevant) {
+                continue;
+            }
+            // The search matches the name, the entity ID and the value, ignoring case.
+            if (needle.empty() || containsText(lowered(candidate.name), needle) ||
+                containsText(lowered(candidate.entityId), needle) || containsText(lowered(candidate.valueLine()), needle)) {
                 visible.push_back(i);
             }
         }
@@ -355,61 +326,74 @@ namespace winrt::TelaViva::implementation
     AddSensorDialog::Row AddSensorDialog::makeRow(const Candidate& candidate)
     {
         Row row;
-        row.topic = candidate.topic;
-        row.field = candidate.field;
-        row.text = candidate.text;
+        row.entityId = candidate.entityId;
+        row.name = candidate.displayName();
+        row.value = candidate.valueLine();
 
-        xc::StackPanel panel;
-        panel.Spacing(2);
-        xc::TextBlock topicText;
-        topicText.Text(utf8(candidate.topic));
-        topicText.TextWrapping(xaml::TextWrapping::Wrap);
-        panel.Children().Append(topicText);
-        if (!candidate.field.empty()) {
-            xc::TextBlock fieldText;
-            fieldText.Text(utf8(candidate.field));
-            fieldText.TextWrapping(xaml::TextWrapping::Wrap);
-            panel.Children().Append(fieldText);
-        }
+        // The name is the main text, with the entity ID under it; the value and its unit sit on the right.
+        xc::StackPanel labels;
+        labels.Spacing(2);
+        xc::TextBlock nameText;
+        nameText.Text(utf8(row.name));
+        nameText.TextWrapping(xaml::TextWrapping::Wrap);
+        labels.Children().Append(nameText);
+        xc::TextBlock idText;
+        idText.Text(utf8(candidate.entityId));
+        idText.TextWrapping(xaml::TextWrapping::Wrap);
+        idText.Style(captionStyle());
+        labels.Children().Append(idText);
+
         xc::TextBlock valueText;
-        valueText.Text(utf8(candidate.text));
-        valueText.TextWrapping(xaml::TextWrapping::Wrap);
-        valueText.Style(captionStyle());
-        panel.Children().Append(valueText);
+        valueText.Text(utf8(row.value));
+        valueText.VerticalAlignment(xaml::VerticalAlignment::Center);
+        valueText.Margin(xaml::Thickness{ 12.0, 0.0, 0.0, 0.0 });
 
-        row.item = panel;
+        xc::ColumnDefinition labelColumn;
+        labelColumn.Width(xaml::GridLength{ 1.0, xaml::GridUnitType::Star });
+        xc::ColumnDefinition valueColumn;
+        valueColumn.Width(xaml::GridLength{ 0.0, xaml::GridUnitType::Auto });
+        xc::Grid item;
+        item.ColumnDefinitions().Append(labelColumn);
+        item.ColumnDefinitions().Append(valueColumn);
+        xc::Grid::SetColumn(labels, 0);
+        xc::Grid::SetColumn(valueText, 1);
+        item.Children().Append(labels);
+        item.Children().Append(valueText);
+
+        row.item = item;
+        row.nameText = nameText;
         row.valueText = valueText;
         return row;
     }
 
-    void AddSensorDialog::setRowText(Row& row, const std::string& text)
+    void AddSensorDialog::setRowText(Row& row, const Candidate& candidate)
     {
-        // Only a changed text is written, so a row whose value did not move costs nothing.
-        if (row.text == text) {
-            return;
+        // Only a changed text is written, so a row whose entity did not change costs nothing.
+        const std::string name = candidate.displayName();
+        if (row.name != name) {
+            row.name = name;
+            row.nameText.Text(utf8(name));
         }
-        row.text = text;
-        row.valueText.Text(utf8(text));
-    }
-
-    bool AddSensorDialog::sameRow(const Row& row, const Candidate& candidate)
-    {
-        return row.topic == candidate.topic && row.field == candidate.field;
+        const std::string value = candidate.valueLine();
+        if (row.value != value) {
+            row.value = value;
+            row.valueText.Text(utf8(value));
+        }
     }
 
     void AddSensorDialog::selectChosen()
     {
-        // The chosen source stays selected across a change of rows.
+        // The chosen entity stays selected across a change of rows.
         int selected = -1;
         if (hasChoice_) {
             for (std::size_t r = 0; r < rows_.size(); ++r) {
-                if (rows_[r].topic == chosenTopic_ && rows_[r].field == chosenField_) {
+                if (rows_[r].entityId == chosenEntity_) {
                     selected = static_cast<int>(r);
                     break;
                 }
             }
         }
-        TopicList().SelectedIndex(selected);
+        EntityList().SelectedIndex(selected);
     }
 
     void AddSensorDialog::onPick(std::size_t row)
@@ -417,18 +401,16 @@ namespace winrt::TelaViva::implementation
         if (row >= rows_.size()) {
             return;
         }
-        const std::string topic = rows_[row].topic;
-        const std::string field = rows_[row].field;
+        const std::string entityId = rows_[row].entityId;
         // A row that is already the choice, selected again by a rebuild, must not overwrite what the user typed.
-        if (hasChoice_ && topic == chosenTopic_ && field == chosenField_) {
+        if (hasChoice_ && entityId == chosenEntity_) {
             return;
         }
-        // The manual boxes mirror the pick, so the topic and field read the same whichever way it was made.
+        // The entity ID box mirrors the pick, so the choice reads the same whichever way it was made.
         suppress_ = true;
-        TopicBox().Text(utf8(topic));
-        FieldBox().Text(utf8(field));
+        EntityBox().Text(utf8(entityId));
         suppress_ = false;
-        chooseSource(topic, field, true);
+        chooseEntity(entityId);
     }
 
     void AddSensorDialog::onManualChanged()
@@ -436,73 +418,49 @@ namespace winrt::TelaViva::implementation
         if (suppress_) {
             return;
         }
-        const std::string topic = textOf(TopicBox());
-        const std::string field = textOf(FieldBox());
-        if (!telaviva::isValidSensorTopic(topic) || !telaviva::isValidSensorField(field)) {
+        const std::string entityId = textOf(EntityBox());
+        const Candidate* candidate = findCandidate(entityId);
+        // The dialog accepts an ID the list holds, or one whose domain gives a sensor kind.
+        const bool accepted = candidate || telaviva::sensorKindForEntity(entityId).has_value();
+        if (entityId.empty() || !accepted) {
             hasChoice_ = false;
+            EntityErrorText().Visibility(visibilityOf(!entityId.empty()));
+            suppress_ = true;
+            selectChosen();
+            suppress_ = false;
             updateDetails();
             return;
         }
-        chooseSource(topic, field, false);
+        chooseEntity(entityId);
     }
 
-    void AddSensorDialog::chooseSource(const std::string& topic, const std::string& field, bool fromList)
+    void AddSensorDialog::chooseEntity(const std::string& entityId)
     {
+        const Candidate* candidate = findCandidate(entityId);
+        const std::optional<telaviva::SensorKind> kind =
+            candidate ? std::optional<telaviva::SensorKind>{ candidate->kind } : telaviva::sensorKindForEntity(entityId);
+        if (!kind) {
+            return;
+        }
         hasChoice_ = true;
-        chosenTopic_ = topic;
-        chosenField_ = field;
-        const Candidate* candidate = findCandidate(topic, field);
-        // A field the browse list knows allows only the kinds its messages fit. A typed one allows both.
-        const bool numericOk = !candidate || hasKind(candidate->kinds, telaviva::SensorKind::Numeric);
-        const bool booleanOk = !candidate || hasKind(candidate->kinds, telaviva::SensorKind::Boolean);
+        chosenEntity_ = entityId;
+        chosenKind_ = *kind;
+        EntityErrorText().Visibility(xaml::Visibility::Collapsed);
 
+        // The name follows the entity's friendly name, unless the user has typed a name of their own.
+        const std::string name = candidate ? candidate->displayName() : entityId;
         suppress_ = true;
-        setTypeEnabled(TypeBox(), kTypeNumber, numericOk);
-        setTypeEnabled(TypeBox(), kTypeBoolean, booleanOk);
-        const int index = TypeBox().SelectedIndex();
-        const bool current = (index == kTypeNumber && numericOk) || (index == kTypeBoolean && booleanOk);
-        if (fromList || !current) {
-            TypeBox().SelectedIndex(numericOk ? kTypeNumber : (booleanOk ? kTypeBoolean : -1));
-        }
-
-        Suggestion next;
-        next.name = telaviva::host::defaultSensorName(topic, field);
-        if (candidate && candidate->pair) {
-            next.present = candidate->pair->first;
-            next.absent = candidate->pair->second;
-        } else {
-            next.present = "true";
-            next.absent = "false";
-        }
-        if (candidate) {
-            next.availability = candidate->availabilityTopic;
-        }
-        const Suggestion previous = suggested_;
-        applySuggestion(NameBox(), previous.name, next.name, fromList);
-        applySuggestion(PresentBox(), previous.present, next.present, fromList);
-        applySuggestion(AbsentBox(), previous.absent, next.absent, fromList);
-        applySuggestion(AvailabilityBox(), previous.availability, next.availability, fromList);
-        suggested_ = next;
+        applySuggestion(NameBox(), suggestedName_, name);
+        suggestedName_ = name;
+        selectChosen();
         suppress_ = false;
         updateDetails();
     }
 
-    void AddSensorDialog::onKindChanged()
-    {
-        // A boolean sensor needs its two texts; they are filled only where the user has not typed one.
-        if (isBoolean()) {
-            suppress_ = true;
-            applySuggestion(PresentBox(), std::string{}, suggested_.present, false);
-            applySuggestion(AbsentBox(), std::string{}, suggested_.absent, false);
-            suppress_ = false;
-        }
-        updateDetails();
-    }
-
-    const AddSensorDialog::Candidate* AddSensorDialog::findCandidate(const std::string& topic, const std::string& field) const
+    const AddSensorDialog::Candidate* AddSensorDialog::findCandidate(const std::string& entityId) const
     {
         for (const Candidate& candidate : candidates_) {
-            if (candidate.topic == topic && candidate.field == field) {
+            if (candidate.entityId == entityId) {
                 return &candidate;
             }
         }
@@ -511,40 +469,19 @@ namespace winrt::TelaViva::implementation
 
     void AddSensorDialog::updateDetails()
     {
-        const bool boolean = isBoolean();
         DetailsPanel().Visibility(visibilityOf(hasChoice_));
-        PresentBox().Visibility(visibilityOf(boolean));
-        AbsentBox().Visibility(visibilityOf(boolean));
 
-        // The current value is the last message the browse session saw for the field. It is not shown when there is none.
-        const Candidate* candidate = hasChoice_ ? findCandidate(chosenTopic_, chosenField_) : nullptr;
+        // The current value is the last state the browse session saw for the entity. It is not shown when there is none.
+        const Candidate* candidate = hasChoice_ ? findCandidate(chosenEntity_) : nullptr;
         if (candidate && !candidate->text.empty()) {
-            CurrentText().Text(winrt::hstring{ telaviva::host::fillPlaceholder(telaviva::host::Str("sensors.add.current"), L"{0}", wide(utf8(candidate->text))) });
+            const std::wstring text = telaviva::host::fillPlaceholder(telaviva::host::Str("sensors.add.current"), L"{0}",
+                                                                      wide(utf8(candidate->valueLine())));
+            CurrentText().Text(winrt::hstring{ text });
             CurrentText().Visibility(xaml::Visibility::Visible);
         } else {
             CurrentText().Visibility(xaml::Visibility::Collapsed);
         }
-        // The arrival line uses the topic's time from the list, worded as the Sensors page words a saved sensor's last message.
-        ArrivalText().Visibility(visibilityOf(candidate && candidate->receivedAtMs));
-        updateArrivalText();
         updateAddEnabled();
-    }
-
-    void AddSensorDialog::updateArrivalText()
-    {
-        const Candidate* candidate = hasChoice_ && host_ ? findCandidate(chosenTopic_, chosenField_) : nullptr;
-        if (!candidate || !candidate->receivedAtMs) {
-            return;
-        }
-        const winrt::hstring text{ telaviva::host::receivedAgoText(*candidate->receivedAtMs, host_->sensorNowMs()) };
-        if (ArrivalText().Text() != text) {
-            ArrivalText().Text(text);
-        }
-    }
-
-    bool AddSensorDialog::isBoolean()
-    {
-        return TypeBox().SelectedIndex() == kTypeBoolean;
     }
 
     bool AddSensorDialog::isValid()
@@ -552,26 +489,10 @@ namespace winrt::TelaViva::implementation
         if (!host_ || !hasChoice_) {
             return false;
         }
-        const int index = TypeBox().SelectedIndex();
-        if (index != kTypeNumber && index != kTypeBoolean) {
-            return false;
-        }
-        if (!telaviva::isValidSensorTopic(chosenTopic_) || !telaviva::isValidSensorField(chosenField_)) {
-            return false;
-        }
-        const Candidate* candidate = findCandidate(chosenTopic_, chosenField_);
-        const telaviva::SensorKind kind = index == kTypeBoolean ? telaviva::SensorKind::Boolean : telaviva::SensorKind::Numeric;
-        if (candidate && !hasKind(candidate->kinds, kind)) {
-            return false;
-        }
-        const std::string availability = textOf(AvailabilityBox());
-        if (!availability.empty() && !telaviva::isValidSensorTopic(availability)) {
+        if (!telaviva::isValidEntityId(chosenEntity_)) {
             return false;
         }
         if (!telaviva::normalizeSensorName(textOf(NameBox()))) {
-            return false;
-        }
-        if (kind == telaviva::SensorKind::Boolean && !telaviva::isValidBooleanPair(textOf(PresentBox()), textOf(AbsentBox()))) {
             return false;
         }
         return host_->latestSnapshot().settings.sensors.items.size() < kMaxSensors;
@@ -588,18 +509,11 @@ namespace winrt::TelaViva::implementation
             args.Cancel(true);
             return;
         }
-        const bool boolean = isBoolean();
         telaviva::SensorItem item;
         // isValid has checked the name, so it normalizes here.
         item.name = *telaviva::normalizeSensorName(textOf(NameBox()));
-        item.kind = boolean ? telaviva::SensorKind::Boolean : telaviva::SensorKind::Numeric;
-        item.topic = chosenTopic_;
-        item.field = chosenField_;
-        item.availabilityTopic = textOf(AvailabilityBox());
-        if (boolean) {
-            item.present = textOf(PresentBox());
-            item.absent = textOf(AbsentBox());
-        }
+        item.kind = chosenKind_;
+        item.entityId = chosenEntity_;
 
         telaviva::SensorSettings sensors = host_->latestSnapshot().settings.sensors;
         // addSensor refuses only what isValid already refused (a full list or an invalid name), so the cancel is a safety net.
