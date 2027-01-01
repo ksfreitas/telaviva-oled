@@ -274,7 +274,7 @@ private final class SensorEntityList: ObservableObject {
     /// A connected or failed list is final: the session closes after it, so nothing more is read.
     private var isFinal: Bool {
         guard let result else { return false }
-        return result.state == "connected" || result.state == "failed"
+        return SensorEntityFilter.browseStateIsFinal(result.state)
     }
 
     private func read() {

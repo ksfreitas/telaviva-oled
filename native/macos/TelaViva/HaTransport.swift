@@ -162,11 +162,16 @@ final class NetworkHaTransport: HaTransport {
         onClosed?(id, reported)
     }
 
-    /// Maps a failure to the transport code of contracts.md. A path that is unsatisfied because local network access
-    /// is denied is `local_network_denied` whatever the error says. Name resolution is `host_not_found`, TLS failures
-    /// go to `tlsCode`, and everything else (refused, no route, timeout) is `unreachable`.
+    /// Maps a failure to the transport code of contracts.md, reading the local network denial from the path.
     static func failureCode(_ error: NWError, path: NWPath?) -> String {
-        if isLocalNetworkDenied(path) {
+        failureCode(error, localNetworkDenied: isLocalNetworkDenied(path))
+    }
+
+    /// The mapping itself, with the one path fact it reads. A denied local network is `local_network_denied` whatever the
+    /// error says. Name resolution is `host_not_found`, TLS failures go to `tlsCode`, and everything else (refused, no
+    /// route, timeout) is `unreachable`. A test passes the flag, because it cannot build an NWPath.
+    static func failureCode(_ error: NWError, localNetworkDenied: Bool) -> String {
+        if localNetworkDenied {
             return "local_network_denied"
         }
         switch error {

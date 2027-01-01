@@ -440,6 +440,11 @@ std::vector<SensorCurvePoint> sensorCurveFor(const SensorSettings& settings, con
     return points;
 }
 
+bool wholePercent(double value)
+{
+    return std::isfinite(value) && std::floor(value) == value;
+}
+
 bool addSensorCurvePoint(SensorSettings& settings, const std::string& monitorId, const std::string& sensorId, double value,
                          double brightness)
 {

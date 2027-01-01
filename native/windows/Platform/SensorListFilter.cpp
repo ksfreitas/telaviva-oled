@@ -47,6 +47,11 @@ std::wstring lowercase(const std::wstring& text)
 
 }  // namespace
 
+bool browseAnswerIsFinal(HaConnection state)
+{
+    return state == HaConnection::Connected || state == HaConnection::Disconnected;
+}
+
 SensorSearchEntry makeSensorSearchEntry(std::string_view name, std::string_view entityId, std::string_view text, bool relevant)
 {
     SensorSearchEntry entry;

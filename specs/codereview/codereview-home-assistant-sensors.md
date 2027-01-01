@@ -1,6 +1,6 @@
 # Tasks: Code review — home-assistant-sensors
 
-**Branch**: home-assistant-sensors **Context**: specs/archived/home-assistant-sensors/ **Target**: branch home-assistant-sensors, 178 files **Base**: main @ 9a2123e **Head**: 2ed554a **Reviewed**: 2027-01-01 **Status**: In Progress ⏰
+**Branch**: home-assistant-sensors **Context**: specs/archived/home-assistant-sensors/ **Target**: branch home-assistant-sensors, 178 files **Base**: main @ 9a2123e **Head**: 2ed554a **Reviewed**: 2027-01-01 **Status**: In Progress ⏰ (27 of 29 done; T012 open, T021 dropped)
 
 ## Summary
 
@@ -84,12 +84,12 @@ Units or checks that could not be completed, and why:
 
 ## Phase 2: Low and conventions ⏳
 
-- [ ] T006 [Low] Stop both Add sensor dialogs from polling browse_list once the browse is connected or failed, in native/windows/TelaViva/AddSensorDialog.xaml.cpp (timer 205-207; compare 227-241) and native/macos/TelaViva/AddSensorView.swift (timer 256-258; compare 270-275).
+- [x] T006 [Low] Stop both Add sensor dialogs from polling browse_list once the browse is connected or failed, in native/windows/TelaViva/AddSensorDialog.xaml.cpp (timer 205-207; compare 227-241) and native/macos/TelaViva/AddSensorView.swift (timer 256-258; compare 270-275).
   - Problem: Both dialogs re-read the whole entity list every second, although the list cannot change after the first complete answer.
   - Why (trace): The browse session is one-shot and closes after the list (crates/telaviva-core/src/ha/session.rs:730-737). The dialog timers keep calling browse_list (AddSensorDialog.xaml.cpp:205-207; AddSensorView.swift:256-258). Each call rebuilds and serializes up to 1000 entities (crates/telaviva-core/src/ha/browse.rs:53-55; ha/mod.rs:230-244), and the shell parses them and compares them with the previous list (AddSensorDialog.xaml.cpp:227-241; AddSensorView.swift:270-275).
   - Fix direction: Stop the timer once the state is connected or failed, on both platforms.
   - Verify: Count browse_list events in a driver test after a connected answer; expect none on both platforms.
-  - Not confirmed: the timer stop is in both dialogs (AddSensorDialog.xaml.cpp:273-275; AddSensorView.swift:281-284), but the driver test that Verify names (count browse_list after a connected answer) is not in the tree.
+  - Done: the final-answer decision is a pure function on each platform, with tests: browseAnswerIsFinal (native/windows/Platform/SensorListFilter.h, tested in native/windows/Tests/sensor_list_filter.cpp) and SensorEntityFilter.browseStateIsFinal (native/macos/TelaViva/SensorEntityFilter.swift, tested in native/macos/Tests/SensorEntityFilterTests.swift). The macOS part is to be confirmed by CI. The driver test that counts browse_list calls (Verify) is still not in the tree.
 
 - [x] T007 [Low] Do not start an Add sensor browse with a token the server just refused, in native/windows/TelaViva/AddSensorDialog.xaml.cpp (204) and native/macos/TelaViva/AddSensorView.swift (255).
   - Problem: Opening Add sensor after the server refused the token sends the refused token again.
@@ -128,12 +128,12 @@ Units or checks that could not be completed, and why:
   - Verify: Fake server answers the upgrade with 302 to a second listener on 127.0.0.1. The second listener must receive no auth message. Run it on Windows and on a Mac.
   - Partly resolved. Windows: MessageWebSocket follows a 302 whose Location is http:// (verified with the fake server's --redirect: the second server received the auth message); a ws:// Location fails. The WinRT API has no redirect control, so closing this needs a transport rewrite on WinHTTP. Left open as a known limitation (see ADR 0061). macOS: covered by the redirect scenario in native/macos/Tests/HaEndToEndTests.swift, to be confirmed by CI.
 
-- [ ] T013 [Low] Curve brightness is a whole percent on both platforms, in native/macos/TelaViva/SensorMappingView.swift (parse 198-207; 202) and native/windows/TelaViva/SensorPointDialog.xaml.cpp (formatter 173-175; stored value 128).
+- [x] T013 [Low] Curve brightness is a whole percent on both platforms, in native/macos/TelaViva/SensorMappingView.swift (parse 198-207; 202) and native/windows/TelaViva/SensorPointDialog.xaml.cpp (formatter 173-175; stored value 128).
   - Problem: A typed curve brightness with decimals is refused on macOS and accepted on Windows. "42.5" leaves Save disabled on macOS; Windows accepts it and stores the raw value. The contract only says "1 to 100".
   - Why (trace): macOS parses with Int(...) (SensorMappingView.swift:198-207). Windows gives the NumberBox a formatter with fractional increments (SensorPointDialog.xaml.cpp:173-175) and stores the raw value (:128).
   - Fix direction: Pick one rule (a whole percent is what both sliders produce) and apply it on both platforms.
   - Verify: Type 42.5 as the monitor brightness in "Add a value" on each platform; each platform has a test for the rule.
-  - Not confirmed: Windows has no test of the whole-percent rule. wholePercent is in SensorPointDialog.xaml.cpp, a WinUI file that the Tests project does not build. macOS has one (native/macos/Tests/SensorSettingsTests.swift:583-593).
+  - Done: wholePercent moved from SensorPointDialog.xaml.cpp to native/windows/Platform/SensorSettings and is tested in native/windows/Tests/sensor_settings.cpp (sensor_settings_curve_brightness_is_a_whole_percent); the dialog uses it for both of its checks. macOS has no change here: its rule and test are in native/macos/Tests/SensorSettingsTests.swift:583-593, to be confirmed by CI.
 
 - [x] T014 [Low] macOS: an empty message takes the same path as Windows, in native/macos/TelaViva/HaDriver.swift (286-295; comment 287) and native/windows/Platform/HaDriver.cpp (300-309).
   - Problem: macOS reports an empty message as protocol, but the core drops that code and records closed, while Windows records protocol. The status text differs, and the comment at HaDriver.swift:287 is false.
@@ -182,6 +182,7 @@ Units or checks that could not be completed, and why:
   - Why (trace): SensorPointSession::begin ignores the outcome of submit and goes Active (SensorPointSession.cpp:14-23); the dialog then moves the monitor (SensorPointDialog.xaml.cpp:199-205, 158-166). macOS returns nil when the core refuses (native/macos/TelaViva/SensorPointController.swift:51) and closes the sheet (native/macos/TelaViva/SensorMappingView.swift:294-297). Reachability was not traced.
   - Fix direction: First find the cases in which the core refuses sensor_calibration. If none is reachable, drop this task. Otherwise return the submit result through ISensorPointMonitor and close or block the dialog.
   - Verify: A test like native/macos/Tests/SensorPointControllerTests.swift:121-127, on Windows, for a refused start.
+  - Dropped: the core refuses sensor_calibration only once it is shut down, when no dialog can be open, or for a malformed payload, which the shell builds itself; unreachable in practice.
 
 - [x] T022 [Low] Uninstaller: a failure to list saved credentials fails the run only with -RemoveUserData, in packaging/windows/Uninstall-TelaVivaOLED.ps1 (345-351).
   - Problem: A failure to list the saved sensor credentials fails the uninstall run even when -RemoveUserData is not given.
@@ -197,7 +198,7 @@ Units or checks that could not be completed, and why:
 
 **Checkpoint**: ✋ Run the related specs only: cargo test -p telaviva-core for the touched modules; the Windows tests for the touched files; the macOS tests and a Swift build on a Mac. Run lint and typecheck for the changed files. Never the full suite.
 
-## Phase 3: Tests and docs ⏳
+## Phase 3: Tests and docs ✅
 
 - [x] T024 [Medium] Add token handling tests for SensorService on macOS (new native/macos/Tests/SensorServiceTests.swift, run by macos.yml) and on Windows (new case in native/windows/Tests), after making the classes testable.
   - Problem: Neither platform tests SensorService token handling: which token goes with which address, cache invalidation, and deletion when the address changes or the server is removed.
@@ -223,12 +224,12 @@ Units or checks that could not be completed, and why:
   - Fix direction: Windows: assert the drop time, about 41 s with a margin. macOS: port the secrets scenario and the stall and resume scenarios to HaEndToEndTests.swift.
   - Verify: Run the Windows ha_end_to_end and tools/tests/test-ha-end-to-end.sh; the macOS scenarios run in macOS CI.
 
-- [ ] T028 [Low] Transport tests: close cancels a pending connect, and the error code mapping, in native/windows/Tests/ha_transport.cpp (482-494), native/macos/TelaViva/HaTransport.swift (168) and native/windows/Platform/WebSocketTransport.cpp (72).
+- [x] T028 [Low] Transport tests: close cancels a pending connect, and the error code mapping, in native/windows/Tests/ha_transport.cpp (482-494), native/macos/TelaViva/HaTransport.swift (168) and native/windows/Platform/WebSocketTransport.cpp (72).
   - Problem: The Windows test that close cancels a pending connect would pass if close did nothing. No test covers the mapping to host_not_found and tls_failed on either platform, or to local_network_denied on macOS.
   - Why (trace): The test connects to the non-routable 10.255.255.1, calls close and counts events for 300 ms (ha_transport.cpp:482-494); a connect normally stays pending longer than 300 ms either way. The mapped codes choose the screen message and the retry class (crates/telaviva-core/src/ha/session.rs:927-939). No transport, driver or end-to-end test mentions host_not_found or tls_failed.
   - Fix direction: Close: use a loopback listener that accepts and never answers, and assert that the accepted socket is closed after close. Mapping: make the mapping functions visible to tests and assert them with constructed error values, on both platforms (a new Swift transport test; a new case in ha_transport.cpp).
   - Verify: Make close a no-op locally and confirm the new test fails. Run both transport test suites.
-  - Not confirmed: macOS has no test for the local_network_denied mapping, which the Problem names. The mapping reads an NWPath that the test cannot build (native/macos/Tests/HaTransportTests.swift:5-6). The Windows close test and the mapping tests on both platforms are in place.
+  - Done: the macOS local_network_denied mapping is tested. The decision is failureCode(_:localNetworkDenied:) in native/macos/TelaViva/HaTransport.swift, which the path-reading wrapper calls; native/macos/Tests/HaTransportTests.swift checks a denied path and a path that is not denied. To be confirmed by CI. The Windows close test and the other mapping tests were, as the earlier note said, already in place; they were not re-verified here.
 
 - [x] T029 [Low] Docs corrections: api.md, README.md (uninstall and tests), docs/user-guide.md (icon and Show all), adr/0061-home-assistant-sensors.md and docs/styleguide.md.
   - Problem: Several docs do not match the code: api.md (779, 792) says a too-large message closes the connection with protocol, but both shells report closed. README.md (71) omits the saved Home Assistant tokens from -RemoveUserData. The user guide and README describe the menu bar and tray icon only by face detection (docs/user-guide.md:37; README.md:91). The user guide (266) says Show all reveals people and input booleans. ADR 0061 (39) says Show all reveals every numeric and on/off entity. README.md (142) does not mention Node.js for the end-to-end tests. The styleguide calls the Sensors section "Server" (171) and limits the popup subtitle to a monitor that follows the MacBook screen (63).
@@ -294,13 +295,13 @@ Files not covered by any source: the Rust, Swift, C++/header/IDL, XAML/resw, Pow
 
 ## Progress Tracking
 
-| Phase | Tasks | Done |
-|---|---|---|
-| 1: Medium | 5 | 5 |
-| 2: Low and conventions | 18 | 14 |
-| 3: Tests and docs | 6 | 5 |
-| Total | 29 | 24 |
+| Phase | Tasks | Done | Dropped | Open |
+|---|---|---|---|---|
+| 1: Medium | 5 | 5 | 0 | 0 |
+| 2: Low and conventions | 18 | 16 | 1 (T021) | 1 (T012, partly resolved) |
+| 3: Tests and docs | 6 | 6 | 0 | 0 |
+| Total | 29 | 27 | 1 | 1 |
 
 ---
 
-_Generated by /ks-codereview. Read-only review; nothing implemented. Next step: `/codeadvisor-dev:implement specs/codereview/codereview-home-assistant-sensors.md`_
+_Generated by /ks-codereview as a read-only review of 2ed554a. Fixes since then are recorded on the checked tasks: 27 of 29 done, T021 dropped, T012 open (partly resolved; Windows limitation in ADR 0061). The macOS parts of the checked tasks are to be confirmed by CI._

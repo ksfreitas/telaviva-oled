@@ -187,6 +187,10 @@ inline constexpr std::size_t kMaxCurvesPerMonitor = 16;
 inline constexpr double kMinCurveBrightness = 1.0;
 inline constexpr double kMaxCurveBrightness = 100.0;
 
+// Whether a typed curve brightness is a whole percent, the only brightness a point can have: a finite number with no
+// fraction. 42.5, NaN and infinity are refused, as the macOS field refuses them; the slider gives whole numbers.
+bool wholePercent(double value);
+
 // The Automatic brightness source the Settings page offers. The three choices map to two switches (contracts.md):
 // ambient_follow_enabled (the Laptop screen) and sensors.brightness_enabled (the sensor).
 enum class BrightnessSource { Off, LaptopScreen, Sensor };

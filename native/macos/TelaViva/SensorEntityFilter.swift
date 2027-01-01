@@ -1,9 +1,15 @@
 import Foundation
 
-// The pure rules of the Add sensor list: which entities it shows, what a search matches, and the name a chosen entity
-// suggests. Nothing here draws or calls the core, so the tests compile these rules alone.
+// The pure rules of the Add sensor list: which entities it shows, what a search matches, the name a chosen entity
+// suggests, and whether a browse answer is final. Nothing here draws or calls the core, so the tests compile these rules alone.
 
 enum SensorEntityFilter {
+    /// Whether a browse answer is final: a connected list does not change, and a failed session never will, so the list is
+    /// not read again. A connecting or disabled answer is not final.
+    static func browseStateIsFinal(_ state: String) -> Bool {
+        state == "connected" || state == "failed"
+    }
+
     /// The entities the list shows: the relevant ones unless `showAll` is on, narrowed by `search`. The search keeps an
     /// entity whose name, entity ID or state text contains the search text, ignoring case. The unit is not searched.
     static func visible(_ entities: [SensorBrowseEntity], showAll: Bool, search: String) -> [SensorBrowseEntity] {

@@ -3,7 +3,7 @@ import Network
 import Security
 
 // The mapping of a connection failure to the transport code of the core (contracts.md). The mapping takes a constructed
-// error and no path, so the local-network check is not reached. Nothing here opens a socket.
+// error and the local-network denial as a flag, since a test cannot build an NWPath. Nothing here opens a socket.
 
 private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
     guard condition() else { fatalError("HaTransportTests: \(message)") }
@@ -16,6 +16,8 @@ private struct HaTransportTests {
         certificateFailuresAreTlsUntrusted()
         otherTlsFailuresAreTlsFailed()
         connectionFailuresAreUnreachable()
+        deniedLocalNetworkIsLocalNetworkDenied()
+        otherPathsKeepTheErrorCode()
         print("Home Assistant transport tests passed")
     }
 
@@ -44,5 +46,23 @@ private struct HaTransportTests {
                "a refused connection is unreachable")
         expect(NetworkHaTransport.failureCode(.posix(.ETIMEDOUT), path: nil) == "unreachable",
                "a timeout is unreachable")
+    }
+
+    /// A path whose local network access is denied is local_network_denied whatever the error says.
+    private static func deniedLocalNetworkIsLocalNetworkDenied() {
+        expect(NetworkHaTransport.failureCode(.posix(.ECONNREFUSED), localNetworkDenied: true) == "local_network_denied",
+               "a denied local network is local_network_denied, even for a refused connection")
+        expect(NetworkHaTransport.failureCode(.dns(1), localNetworkDenied: true) == "local_network_denied",
+               "a denied local network is local_network_denied, even for a name that does not resolve")
+    }
+
+    /// A path that is not denied for local network access leaves the code to the error, as before the check existed.
+    private static func otherPathsKeepTheErrorCode() {
+        expect(NetworkHaTransport.failureCode(.dns(1), localNetworkDenied: false) == "host_not_found",
+               "a name that does not resolve is host_not_found when the local network is not denied")
+        expect(NetworkHaTransport.failureCode(.posix(.ECONNREFUSED), localNetworkDenied: false) == "unreachable",
+               "a refused connection is unreachable when the local network is not denied")
+        expect(NetworkHaTransport.failureCode(.tls(errSSLBadCert), localNetworkDenied: false) == "tls_untrusted",
+               "a refused certificate is tls_untrusted when the local network is not denied")
     }
 }

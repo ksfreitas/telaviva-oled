@@ -54,12 +54,6 @@ std::wstring percentText(double value)
     return std::to_wstring(static_cast<int>(roundedBrightness(value))) + L"%";
 }
 
-// True for a whole number, the only brightness a point can have (as on macOS, where "42.5" keeps Save disabled).
-bool wholePercent(double value)
-{
-    return std::isfinite(value) && std::floor(value) == value;
-}
-
 // The sensor's current value, when it has an ok numeric reading. Empty for waiting, offline, invalid or boolean readings.
 std::optional<double> currentValueOf(const telaviva::Snapshot& snapshot, const std::string& sensorId)
 {
@@ -132,7 +126,7 @@ namespace winrt::TelaViva::implementation
                 value = ValueBox().Value();
             }
             const double brightness = currentLight_ ? roundedBrightness(BrightnessSlider().Value()) : TypedBrightnessBox().Value();
-            if (!wholePercent(brightness)) {
+            if (!telaviva::wholePercent(brightness)) {
                 args.Cancel(true);
                 return;
             }
@@ -260,7 +254,7 @@ namespace winrt::TelaViva::implementation
             const double typedBrightness = TypedBrightnessBox().Value();
             valueKnown = std::isfinite(typedValue);
             // A brightness with a fraction keeps Save disabled, as on macOS.
-            const bool brightnessKnown = wholePercent(typedBrightness);
+            const bool brightnessKnown = telaviva::wholePercent(typedBrightness);
             if (editing_) {
                 canSave = valueKnown && brightnessKnown &&
                           telaviva::canReplaceSensorCurvePoint(sensors, monitorId_, sensorId_, editing_->value, typedValue, typedBrightness);

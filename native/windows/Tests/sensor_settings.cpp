@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -852,6 +853,18 @@ TEST(sensor_settings_sensor_kind_follows_the_domain)
     CHECK(!telaviva::sensorKindForEntity("light.kitchen").has_value());
     CHECK(!telaviva::sensorKindForEntity("sensor").has_value());
     CHECK(!telaviva::sensorKindForEntity("Sensor.office").has_value());
+}
+
+TEST(sensor_settings_curve_brightness_is_a_whole_percent)
+{
+    // The slider and the typed field give whole numbers; a fraction, NaN and infinity are refused.
+    CHECK(telaviva::wholePercent(1.0));
+    CHECK(telaviva::wholePercent(42.0));
+    CHECK(telaviva::wholePercent(100.0));
+    CHECK(!telaviva::wholePercent(42.5));
+    CHECK(!telaviva::wholePercent(std::numeric_limits<double>::quiet_NaN()));
+    CHECK(!telaviva::wholePercent(std::numeric_limits<double>::infinity()));
+    CHECK(!telaviva::wholePercent(-std::numeric_limits<double>::infinity()));
 }
 
 // Server address: the core's normalization is the contract; the sensor name rules are checked above.

@@ -22,7 +22,18 @@ private struct SensorEntityFilterTests {
         showAllAddsTheIrrelevantEntities()
         suggestedNameUsesTheListedNameOrTheObjectPart()
         nameAfterChoiceKeepsATypedName()
+        browseStateIsFinalOnceConnectedOrFailed()
         print("Sensor entity filter tests passed")
+    }
+
+    /// A connecting or disabled browse is still on its way, so the sheet keeps reading it. A connected list and a failed
+    /// session are final, so the sheet stops reading.
+    private static func browseStateIsFinalOnceConnectedOrFailed() {
+        expect(!SensorEntityFilter.browseStateIsFinal("connecting"), "a connecting browse is not final")
+        expect(!SensorEntityFilter.browseStateIsFinal("disabled"), "a disabled browse is not final")
+        expect(!SensorEntityFilter.browseStateIsFinal(""), "an empty state is not final")
+        expect(SensorEntityFilter.browseStateIsFinal("connected"), "a connected browse is final")
+        expect(SensorEntityFilter.browseStateIsFinal("failed"), "a failed browse is final")
     }
 
     /// "área" finds "Área" and "ÁREA" finds it too: the case of every letter is ignored, accented ones included.

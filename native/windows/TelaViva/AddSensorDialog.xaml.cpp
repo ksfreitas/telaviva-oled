@@ -270,7 +270,7 @@ namespace winrt::TelaViva::implementation
             searchEntries_.push_back(telaviva::makeSensorSearchEntry(candidate.name, candidate.entityId, candidate.text, candidate.relevant));
         }
         // A connected list does not change any more, and a session that failed never will: the refresh stops here.
-        if ((state_ == telaviva::HaConnection::Connected || state_ == telaviva::HaConnection::Disconnected) && timer_) {
+        if (telaviva::browseAnswerIsFinal(state_) && timer_) {
             timer_.Stop();
         }
         updateRows();

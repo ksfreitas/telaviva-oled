@@ -82,6 +82,16 @@ TEST(sensor_list_show_all_adds_the_entities_that_are_not_relevant)
     CHECK(visibleSensorEntries(entries, sensorSearchKey(""), true) == (Positions{ 0, 1, 2, 3 }));
 }
 
+TEST(sensor_list_browse_answer_is_final_once_connected_or_failed)
+{
+    // A connecting or disabled browse is still on its way, so the dialog keeps reading the list.
+    CHECK(!telaviva::browseAnswerIsFinal(telaviva::HaConnection::Disabled));
+    CHECK(!telaviva::browseAnswerIsFinal(telaviva::HaConnection::Connecting));
+    // A connected list does not change, and a failed session never will, so both are final.
+    CHECK(telaviva::browseAnswerIsFinal(telaviva::HaConnection::Connected));
+    CHECK(telaviva::browseAnswerIsFinal(telaviva::HaConnection::Disconnected));
+}
+
 TEST(sensor_list_suggested_name_is_the_friendly_name_or_the_part_after_the_dot)
 {
     CHECK(suggestedSensorName("Office illuminance", "sensor.office_illuminance") == std::string("Office illuminance"));
